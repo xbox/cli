@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit.Sdk;
 
 namespace XboxDevCLI.E2ETest;
@@ -105,8 +106,8 @@ internal sealed class CliResult(string commandLine, int? exitCode, string stdout
 
     /// <summary>
     /// Checks that the command failed because the service answered HTTP <paramref name="status"/>: exit code 1,
-    /// nothing on stdout, and the request's correlation ID and the status on stderr, as text or as the fields of the
-    /// compact JSON error that the <c>xbl</c> and <c>test-account</c> commands write.
+    /// nothing on stdout, and the request's correlation ID and the status on stderr, as the JSON error's
+    /// <c>correlationId</c> and <c>status</c>, or as the error's <c>Correlation ID</c> and <c>Status</c> rows.
     /// </summary>
     public void CheckServiceError(int status)
     {
@@ -114,8 +115,8 @@ internal sealed class CliResult(string commandLine, int? exitCode, string stdout
         Check(string.IsNullOrWhiteSpace(stdout), "Expected nothing on stdout.");
         string code = status.ToString(CultureInfo.InvariantCulture);
         Check(
-            (stderr.Contains("x-ms-correlation-id:", StringComparison.Ordinal) && stderr.Contains($"HTTP {code}", StringComparison.Ordinal)) ||
-                (stderr.Contains("\"correlationId\":", StringComparison.Ordinal) && stderr.Contains($"\"status\":{code}", StringComparison.Ordinal)),
+            (Regex.IsMatch(stderr, @"""correlationId"": ?""\S") && Regex.IsMatch(stderr, $@"""status"": ?{code}\b")) ||
+                (Regex.IsMatch(stderr, @"(?m)^. Correlation ID +\S") && Regex.IsMatch(stderr, $@"(?m)^. Status +HTTP {code}\b")),
             $"Expected the correlation ID and HTTP {code} on stderr.");
     }
 

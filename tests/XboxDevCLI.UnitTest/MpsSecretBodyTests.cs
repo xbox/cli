@@ -1,13 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.CommandLine;
 using System.Net;
 using System.Text;
-using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Commands;
-using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
 using Xunit;
 
@@ -192,71 +189,18 @@ public class MpsSecretBodyTests
         Assert.DoesNotContain("--body <", help, StringComparison.Ordinal);
     }
 
-    private static async Task<InvocationResult> InvokeAsync(
+    private static Task<PlayFabInvocation> InvokeAsync(
         string noun,
         string[] arguments,
         Stream? stdin,
         HttpStatusCode status,
-        bool telemetryEnabled = false)
-    {
-        var originalInputFactory = Program.StandardInputFactory;
-        var originalClientFactory = Program.ApiClientFactory;
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var handler = new MockHttpMessageHandler(new HttpResponseMessage(status)
-        {
-            Content = new StringContent(status == HttpStatusCode.OK
-                ? """{"code":200,"status":"OK","data":{}}"""
-                : """{"code":400,"status":"BadRequest","error":"InvalidRequest","errorMessage":"Invalid input parameters"}"""),
-        });
-        using var httpClient = new HttpClient(handler);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["PlayFab:TitleId"] = "ABC123",
-            ["Telemetry:Enabled"] = telemetryEnabled.ToString(),
-            ["AuditLog:Enabled"] = "false",
-        }).Build();
-
-        try
-        {
-            Program.StandardInputFactory = () => stdin
-                ?? throw new InvalidOperationException("Stdin must not be read for this invocation.");
-            Program.ApiClientFactory = _ => new PlayFabApiClient(
-                configuration,
-                new FakeAuthenticationService(FakeAuthenticationService.CreateToken()),
-                httpClient);
-            Console.SetOut(stdout);
-            Console.SetError(stderr);
-
-            var root = Program.BuildRootCommand();
-            var parseResult = root.Parse(
-                ["--playfab-title-id", "ABC123", "playfab", "mps", noun, "upload", .. arguments],
-                Program.NoResponseFileConfig);
-            var exitCode = await parseResult.InvokeAsync();
-            return new InvocationResult(
-                exitCode,
-                stdout.ToString(),
-                stderr.ToString(),
-                handler,
-                root,
-                parseResult);
-        }
-        finally
-        {
-            Program.StandardInputFactory = originalInputFactory;
-            Program.ApiClientFactory = originalClientFactory;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
-    }
-
-    private sealed record InvocationResult(
-        int ExitCode,
-        string Stdout,
-        string Stderr,
-        MockHttpMessageHandler Handler,
-        RootCommand Root,
-        ParseResult ParseResult);
+        bool telemetryEnabled = false) =>
+        PlayFabCommandRunner.InvokeAsync(
+            ["playfab", "mps", noun, "upload", .. arguments],
+            stdin,
+            status,
+            status == HttpStatusCode.OK
+                ? PlayFabCommandRunner.OkResponse
+                : """{"code":400,"status":"BadRequest","error":"InvalidRequest","errorMessage":"Invalid input parameters"}""",
+            telemetryEnabled);
 }

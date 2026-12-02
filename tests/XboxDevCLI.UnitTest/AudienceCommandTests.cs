@@ -8,7 +8,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -165,7 +167,7 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains(message, result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     // The list is wrapped in one more object for output, so it can be one level less deep than
@@ -181,7 +183,7 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("not valid JSON", result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Theory]
@@ -225,6 +227,28 @@ public class AudienceCommandTests
         Assert.Equal("?sellerId=1234567", request.RequestUri!.Query);
         Assert.DoesNotContain(request.Headers.Keys, key => key.Equals("X-DeveloperAccountId", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task Get_ShowsTheAudienceAndEachMemberByDefault()
+    {
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(Handler(Testers), ["audience", "get", Id]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "Name          Nod Arena testers",
+                "Type          User",
+                $"Audience ID   {Id}",
+                "Members       2 members",
+                "              dev@nodpublishers.com",
+                "              Tester@NodPublishers.com"),
+            result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task Get_NullAndEmptyValuesAreOutputAsReturned()
@@ -341,7 +365,7 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains(message, result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Fact]
@@ -440,7 +464,7 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("not valid JSON", result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Theory]
@@ -455,7 +479,7 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("not valid JSON", result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Theory]
@@ -688,11 +712,11 @@ public class AudienceCommandTests
         Assert.Empty(result.Stdout);
         Assert.EndsWith(
             string.Join(Environment.NewLine,
-                $"The members file '{file}' has lines to fix, so nothing was sent:",
-                "  line 4: not a plain email address",
-                "  line 6: not a plain email address",
-                "  line 8: has an invisible character",
-                "  line 10: has an invisible character"),
+                $"✗ Error       The members file '{file}' has lines to fix, so nothing was sent:",
+                "                line 4: not a plain email address",
+                "                line 6: not a plain email address",
+                "                line 8: has an invisible character",
+                "                line 10: has an invisible character"),
             result.Stderr.Trim());
     }
 
@@ -808,7 +832,7 @@ public class AudienceCommandTests
         Assert.Equal(1, handler.Requests);
         Assert.Contains("it is unknown whether", result.Stderr);
         Assert.Contains(recovery, result.Stderr);
-        Assert.Contains($"{XboxPartnerClient.CorrelationIdHeader}: ", result.Stderr);
+        Assert.Contains("Correlation ID  ", result.Stderr);
         Assert.Contains("Request canceled.", result.Stderr);
     }
 
@@ -880,7 +904,7 @@ public class AudienceCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("--dry-run writes JSON only", result.Stderr);
+        Assert.Contains("--dry-run can't write a table", result.Stderr);
         Assert.Empty(handler.Requests);
     }
 
@@ -1009,7 +1033,7 @@ public class AudienceCommandTests
         using var httpClient = new HttpClient(handler);
         var root = Program.BuildRootCommand(audienceCommandFactory: () => AudienceCommandFactory.Create(
             configuration => new XboxPartnerClient(configuration, httpClient, auth.Object),
-            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, () => interactive)));
+            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => interactive })));
         var args = new List<string>(arguments);
         if (addScope)
         {

@@ -158,7 +158,7 @@ public class ConfigurationTests
             Environment.SetEnvironmentVariable(variable, initialEndpoint);
             var root = Program.BuildRootCommand();
             var parseResult = root.Parse(
-                "--playfab-title-id TEST123 auth status", Program.NoResponseFileConfig);
+                "playfab title-data get --playfab-title-id TEST123", Program.NoResponseFileConfig);
             var startupConfig = Program.LoadConfiguration(parseResult);
             var initialWarning = EndpointOverrideWarning.GetWarning(initialEndpoint);
             Assert.Equal(initialWarning, PlayFabWarning(parseResult));
@@ -172,7 +172,7 @@ public class ConfigurationTests
             Assert.Equal(new Uri(initialEndpoint + "/"), httpClient.BaseAddress);
             Assert.Equal(initialWarning, PlayFabWarning(parseResult));
 
-            var nextParseResult = root.Parse("--playfab-title-id TEST123 auth status", Program.NoResponseFileConfig);
+            var nextParseResult = root.Parse("playfab title-data get --playfab-title-id TEST123", Program.NoResponseFileConfig);
             var nextConfig = Program.LoadConfiguration(nextParseResult);
             Assert.NotSame(startupConfig, nextConfig);
             Assert.Equal("https://changed.example.com", nextConfig[EndpointOverrideWarning.ConfigurationKey]);
@@ -224,7 +224,7 @@ public class ConfigurationTests
         try
         {
             var configuration = Program.LoadConfiguration(Program.BuildRootCommand().Parse(
-                "--tenant-id option-tenant auth status", Program.NoResponseFileConfig));
+                "auth status --tenant-id option-tenant", Program.NoResponseFileConfig));
 
             Assert.Equal("option-tenant", configuration["AzureAd:TenantId"]);
             Assert.Equal("variable-client", configuration["AzureAd:ClientId"]);

@@ -1,12 +1,13 @@
 ---
 title: Getting started
-description: Install the XBOX CLI, sign in, select a Partner Center seller, and list its games.
+description: Install the XBOX CLI, sign in, select a Partner Center seller, list its games, and save the one you work with.
 ---
 
 # Getting started
 
 Set up the XBOX CLI and check that you can reach your organization's Partner Center
-games. By the end, you'll have signed in, saved a default seller, and listed its games.
+games. By the end, you'll have signed in, saved a default seller, listed its games, and saved the
+game you work with.
 
 ## Before you begin
 
@@ -32,8 +33,8 @@ xbox auth login
 The CLI shows the account you signed in as:
 
 ```text
-Successfully signed in as: dev@nodpublishers.com
-Token expires at: YYYY-MM-DD HH:MM:SS
+✓ Signed in   dev@nodpublishers.com
+  Expires     Dec 1, 2026 19:45 UTC
 ```
 
 If it's the wrong account, run `xbox auth login` again and choose the right one. See
@@ -45,7 +46,7 @@ A seller is the Partner Center organization whose games you work with. List the 
 account can use:
 
 ```bash
-xbox seller list --output table
+xbox seller list
 ```
 
 Find your organization in the `NAME` column, and copy its `SELLER ID`.
@@ -65,11 +66,25 @@ To use another seller for one command, pass `--seller-id`. See [Context](command
 List the seller's games:
 
 ```bash
-xbox game list --output table
+xbox game list
 ```
 
 If the list shows another seller's games, see the known issue
 [`xbox game` commands ignore `--seller-id`](known-issues.md#xbox-game-commands-ignore---seller-id).
+
+## 6. Save the title
+
+To work with one game, save its XBOX title ID from the `TITLE ID` column as your default:
+
+```bash
+xbox context set title-id <TITLE_ID>
+```
+
+The [`package`](commands/package.md), [`playtest`](commands/playtest.md), and
+[`store-listing`](commands/store-listing.md) commands, and the [`xbl`](commands/xbl.md#title-targeting)
+commands that take a title, then use it without `--title-id`, and find the game's Store ID or
+service configuration identifier (SCID) from it. To use another game for one command, pass
+`--title-id`. See [Context](commands/context.md).
 
 ## Next steps
 

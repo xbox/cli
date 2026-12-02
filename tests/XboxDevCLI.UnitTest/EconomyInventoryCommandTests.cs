@@ -45,7 +45,7 @@ public class EconomyInventoryCommandTests
             }
         }
 
-        AssertHas(Verb("list"), "--entity-id", "--entity-type", "--collection-id", "--limit", "--continuation-token", "--filter");
+        AssertHas(Verb("list"), "--entity", "--entity-id", "--entity-type", "--collection-id", "--limit", "--continuation-token", "--filter");
         AssertHas(Verb("collection list"), "--entity-id", "--entity-type", "--limit", "--continuation-token");
         AssertHas(Verb("transaction list"), "--entity-id", "--entity-type", "--collection-id", "--limit", "--continuation-token", "--filter", "--order-by");
         AssertHas(Verb("add"), "--entity-id", "--entity-type", "--collection-id", "--item-id", "--item", "--stack-id", "--amount", "--idempotency-id");
@@ -53,13 +53,6 @@ public class EconomyInventoryCommandTests
         AssertHas(Verb("operation status"), "--entity-id", "--entity-type", "--collection-id", "--operation-token");
 
         Assert.True(Verb("operation status").Options.First(o => o.Name == "--operation-token").Required);
-
-        // Without an entity PlayFab targets the caller, the title, which has no inventory.
-        foreach (var verb in new[] { "list", "collection list", "transaction list", "add", "operation execute", "operation status" })
-        {
-            Assert.True(Verb(verb).Options.First(o => o.Name == "--entity-id").Required, verb);
-            Assert.True(Verb(verb).Options.First(o => o.Name == "--entity-type").Required, verb);
-        }
 
         // Paging vocabulary is normalized; the retired spelling must be gone everywhere.
         foreach (var paged in new[] { "list", "collection list", "transaction list" })
@@ -70,16 +63,38 @@ public class EconomyInventoryCommandTests
 
     #endregion
 
-    #region TryBuildEntity
+    #region Entity
 
-    [Fact]
-    public void TryBuildEntity_BothOmitted_ReturnsError()
+    [Theory]
+    [InlineData("list", "--entity title_player_account/E1")]
+    [InlineData("list", "--entity-type title_player_account --entity-id E1")]
+    [InlineData("operation status", "--entity title_player_account/E1 --operation-token tok")]
+    public void Inventory_AcceptsEitherEntityForm(string verb, string entity)
     {
-        Assert.False(EconomyCommandFactory.TryBuildEntity(null, "  ", out var entity, out var err));
-        Assert.Null(entity);
-        Assert.Contains("--entity-id", err);
-        Assert.Contains("--entity-type", err);
+        var result = Parse($"playfab economy inventory {verb} {entity}");
+
+        Assert.Empty(result.Errors);
     }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("collection list")]
+    [InlineData("transaction list")]
+    [InlineData("add --item-id sword")]
+    [InlineData("operation execute --operations []")]
+    [InlineData("operation status --operation-token tok")]
+    public void Inventory_WithoutEntity_IsAParseError(string verb)
+    {
+        // Without an entity PlayFab targets the caller, the title, which has no inventory.
+        var result = Parse($"playfab economy inventory {verb}");
+
+        Assert.Contains(result.Errors, e => e.Message == EntityOptions.RequiredError);
+    }
+
+    private static ParseResult Parse(string args) =>
+        Program.BuildRootCommand().Parse(args, Program.NoResponseFileConfig);
+
+    private static readonly EntityRef Player = new("title_player_account", "E1");
 
     #endregion
 
@@ -136,7 +151,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunListAsync(
-            client, "E1", "title_player_account", "coll1", 25, "tok", "type eq 'currency'",
+            client, Player, "coll1", 25, "tok", "type eq 'currency'",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -160,7 +175,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunListAsync(
-            client, "E1", "title_player_account", null, null, null, null,
+            client, Player, null, null, null, null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -173,23 +188,6 @@ public class EconomyInventoryCommandTests
     }
 
     [Fact]
-    public async Task RunListAsync_HalfEntity_ReturnsOneWithoutCalling()
-    {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
-
-        var exit = await EconomyCommandFactory.RunListAsync(
-            client, "E1", null, null, null, null, null,
-            OutputOptions.Json, new StringWriter(), stderr,
-            CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
-        Assert.Contains("--entity-type", stderr.ToString());
-    }
-
-    [Fact]
     public async Task RunListAsync_NonPositiveCount_ReturnsOneWithoutCalling()
     {
         var handler = new MockHttpMessageHandler(Ok());
@@ -197,7 +195,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunListAsync(
-            client, "E1", "title_player_account", null, 0, null, null,
+            client, Player, null, 0, null, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -217,7 +215,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunCollectionsAsync(
-            client, "E1", "title_player_account", 5, "tok",
+            client, Player, 5, "tok",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -239,7 +237,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunHistoryAsync(
-            client, "E1", "title_player_account", "coll1", 15, null,
+            client, Player, "coll1", 15, null,
             "apiname eq 'AddInventoryItems'", "timestamp desc",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
@@ -263,7 +261,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunHistoryAsync(
-            client, "E1", "title_player_account", collectionId, null, null, null, null,
+            client, Player, collectionId, null, null, null, null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -283,7 +281,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunAddAsync(
-            client, "E1", "title_player_account", "coll1", "sword", null, "stack7", 3, "idem1",
+            client, Player, "coll1", "sword", null, "stack7", 3, "idem1",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -305,7 +303,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunAddAsync(
-            client, "E1", "title_player_account", null, null, """{"Id":"potion","StackId":"s1"}""", null, null, null,
+            client, Player, null, null, """{"Id":"potion","StackId":"s1"}""", null, null, null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -323,7 +321,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunAddAsync(
-            client, "E1", "title_player_account", null, null, "{bad json", null, null, null,
+            client, Player, null, null, "{bad json", null, null, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -340,7 +338,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunAddAsync(
-            client, "E1", "title_player_account", null, null, null, null, 1, null,
+            client, Player, null, null, null, null, 1, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -361,7 +359,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Add":{"Item":{"Id":"sword"},"Amount":1}},{"Subtract":{"Item":{"Id":"gold"},"Amount":5}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", "coll1", json, null, "idem2",
+            client, Player, "coll1", json, null, "idem2",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -387,7 +385,7 @@ public class EconomyInventoryCommandTests
         try
         {
             var exit = await EconomyCommandFactory.RunOpsAsync(
-                client, "E1", "title_player_account", null, null, path, null,
+                client, Player, null, null, path, null,
                 OutputOptions.Json, new StringWriter(), new StringWriter(),
                 CancellationToken.None);
 
@@ -409,7 +407,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, "[{\"Add\":{}}]", "some-file.json", null,
+            client, Player, null, "[{\"Add\":{}}]", "some-file.json", null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -426,7 +424,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, "[{bad}]", null, null,
+            client, Player, null, "[{bad}]", null, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -444,7 +442,7 @@ public class EconomyInventoryCommandTests
         var missing = Path.Combine(Directory.GetCurrentDirectory(), $"missing-{Guid.NewGuid():N}.json");
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, null, missing, null,
+            client, Player, null, null, missing, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
@@ -465,7 +463,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, json, null, null,
+            client, Player, null, json, null, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None, confirmed: false);
 
@@ -482,7 +480,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, json, null, null,
+            client, Player, null, json, null, null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None, confirmed: true);
 
@@ -500,7 +498,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Add":{"Item":{"Id":"gold"},"Amount":1}},{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, json, null, null,
+            client, Player, null, json, null, null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None, confirmed: false);
 
@@ -517,7 +515,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Add":{"Item":{"Id":"sword"},"Amount":1}},{"Subtract":{"Item":{"Id":"gold"},"Amount":5}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, "E1", "title_player_account", null, json, null, null,
+            client, Player, null, json, null, null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None, confirmed: false);
 
@@ -537,7 +535,7 @@ public class EconomyInventoryCommandTests
         var stdout = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunStatusAsync(
-            client, "E1", "title_player_account", "coll1", "op-token-123",
+            client, Player, "coll1", "op-token-123",
             OutputOptions.Json, stdout, new StringWriter(),
             CancellationToken.None);
 
@@ -559,7 +557,7 @@ public class EconomyInventoryCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await EconomyCommandFactory.RunStatusAsync(
-            client, "E1", "title_player_account", collectionId, "op-token-123",
+            client, Player, collectionId, "op-token-123",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
@@ -576,7 +574,7 @@ public class EconomyInventoryCommandTests
         var stderr = new StringWriter();
 
         var exit = await EconomyCommandFactory.RunStatusAsync(
-            client, "E1", "title_player_account", null, "   ",
+            client, Player, null, "   ",
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 

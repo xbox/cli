@@ -38,6 +38,7 @@ The seller, PlayFab title, XBOX title, and sandbox aren't settings; see
 | `XblPCSandbox:Path` | `XBOX_XBLPCSANDBOX__PATH` | None | Not set |
 | `AuditLog:Enabled` | `XBOX_AUDITLOG__ENABLED` | None | `false` |
 | `Telemetry:Enabled` | `XBOX_TELEMETRY__ENABLED` | `--disable-telemetry` sets `false` | `true` |
+| `Output` | `XBOX_OUTPUT` | `--output` | `terminal` |
 
 - `AzureAd:*` configure user sign-in; see [Authentication](authentication.md#overriding-entra-id-settings).
 - `PlayFab:StudioBaseUrl` is the PlayFab endpoint for studio APIs (`/Studio/*`), such as
@@ -48,6 +49,8 @@ The seller, PlayFab title, XBOX title, and sandbox aren't settings; see
   commands run. When it isn't set, the CLI looks in its own directory and then on `PATH`.
 - `AuditLog:Enabled` turns on the [audit log](audit-log.md).
 - `Telemetry:*` are described in [Telemetry](telemetry.md).
+- `Output` is the format commands write when you don't pass `--output`: `terminal`, `table`,
+  `json`, or `json-compact`. See [Output formats](commands.md#output-formats).
 
 When `PlayFab:BaseUrlTemplate`, `PlayFab:StudioBaseUrl`, or `XboxPartner:BaseUrl` isn't the
 built-in default, every command that sends a token to that endpoint first writes a warning to
@@ -56,8 +59,7 @@ stderr.
 ## Environment variables
 
 A setting's variable is `XBOX_` and its key, with `__` (two underscores) in place of each `:`,
-so `Telemetry:Enabled` is `XBOX_TELEMETRY__ENABLED`. Write names in capitals. A variable applies
-to the shell that sets it and every command that shell starts. In bash or zsh:
+so `Telemetry:Enabled` is `XBOX_TELEMETRY__ENABLED`. Write names in uppercase. In bash or zsh:
 
 ```bash
 export XBOX_XBOXPARTNER__TIMEOUTSECONDS=300
@@ -95,6 +97,7 @@ Options override every other source, for one command.
 | `--scopes` | `AzureAd:Scopes` |
 | `--base-url` | `XboxPartner:BaseUrl`, on the commands that accept it, such as [`game`](commands/game.md) and [`seller`](commands/seller.md) |
 | `--disable-telemetry` | Sets `Telemetry:Enabled=false` for this command |
+| `--output` | `Output` |
 
 See [Commands](commands.md) for the other global options.
 

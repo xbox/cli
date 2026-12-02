@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using XboxDevCLI.CommandLine;
 
 namespace XboxDevCLI.Services;
 
@@ -19,7 +20,7 @@ internal static class ContextProfiles
 
     private const int MaxNameLength = 64;
 
-    /// <summary>The global <c>--profile</c> option.</summary>
+    /// <summary>The <c>--profile</c> option, on the commands that read saved context.</summary>
     public static Option<string?> Option { get; } = CreateOption();
 
     /// <summary>
@@ -29,7 +30,7 @@ internal static class ContextProfiles
     /// </summary>
     public static string From(ParseResult parseResult)
     {
-        if (Normalize(parseResult.GetValue(Option)) is { } option)
+        if (Normalize(parseResult.GetSharedValue(Option)) is { } option)
         {
             return option;
         }
@@ -66,21 +67,22 @@ internal static class ContextProfiles
     public static string NotFoundMessage(string profile) =>
         $"No profile named '{profile}'. Run '{CliIdentity.CommandName} context profile list' to "
         + "see yours, or save a value to it with "
-        + $"'{CliIdentity.CommandName} --profile {profile} context set <key> <value>'.";
+        + $"'{CliIdentity.CommandName} context set <key> <value> --profile {profile}'.";
 
     /// <summary>
-    /// The start of a <c>context</c> command that acts on <paramref name="profile"/>, for messages
-    /// that suggest one. It names the profile unless it's the default one and
+    /// A <c>context</c> command, <paramref name="arguments"/>, that acts on <paramref name="profile"/>,
+    /// for messages that suggest one. It names the profile unless it's the default one and
     /// <see cref="EnvironmentVariable"/> doesn't pick another, so the suggestion acts on the
     /// profile it's about rather than on whatever the shell selects.
     /// </summary>
-    public static string ContextCommand(string profile) =>
-        profile == Default
-        && (Normalize(Environment.GetEnvironmentVariable(EnvironmentVariable)) ?? Default) == Default
-            ? $"{CliIdentity.CommandName} context"
-            : $"{CliIdentity.CommandName} --profile {profile} context";
+    public static string ContextCommand(string profile, string arguments) =>
+        $"{CliIdentity.CommandName} context {arguments}"
+        + (profile == Default
+           && (Normalize(Environment.GetEnvironmentVariable(EnvironmentVariable)) ?? Default) == Default
+            ? ""
+            : $" --profile {profile}");
 
-    private static Option<string?> CreateOption()
+    internal static Option<string?> CreateOption()
     {
         var option = new Option<string?>("--profile")
         {
@@ -88,8 +90,7 @@ internal static class ContextProfiles
                 $"Use the context values saved in this profile. Defaults to {EnvironmentVariable}, "
                 + $"then '{Default}'.",
             HelpName = "name",
-            Recursive = true,
-        };
+        }.WithAudience(OptionAudience.SavedContext);
         option.Validators.Add(result =>
         {
             if (result.Tokens.Count > 0 && Validate(result.Tokens[0].Value) is { } problem)

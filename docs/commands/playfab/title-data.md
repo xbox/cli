@@ -21,24 +21,23 @@ title data. You need **Admin** permission on the title; see
 ## `playfab title-data get`
 
 ```text
-xbox --playfab-title-id ABC123 playfab title-data get [key] [flags]
+xbox playfab title-data get [key] --playfab-title-id ABC123 [flags]
 ```
 
 | Argument / option | Description |
 | --- | --- |
 | `[key]` | One key to read. Same as `--key`; pass one or the other. A blank key is refused, rather than read as every key. |
-| `--key <key>` | One key to read. |
-| `--keys <a,b,c>` | Comma-separated keys to read. Can't be combined with a single key. |
+| `--key <key>` | A key to read. Repeat it to read several keys. |
 | `--internal` | Read internal title data instead of client-readable title data. |
 
-Omit the key and `--keys` to read every key.
+Omit the key and `--key` to read every key.
 
-A `get` for one key prints the key's bare value. To get JSON instead, pass `--output` for
-the full envelope, or `--data-only` for its `data`. Reading several keys or every key
-always returns JSON.
+A `get` for one key prints the key's bare value. Reading several keys or every key shows a
+row for each key with its value. `--output json` writes the full envelope as JSON, even for
+one key, and `--data-only` with it writes only its `data`.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab title-data get MyKey
+xbox playfab title-data get MyKey --playfab-title-id ABC123
 ```
 
 ```text
@@ -49,10 +48,10 @@ When the one key doesn't exist, `get` writes `Key 'MyKey' was not found.` to std
 exits with code `1`.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab title-data get MyKey --internal
-xbox --playfab-title-id ABC123 playfab title-data get MyKey --output json
-xbox --playfab-title-id ABC123 playfab title-data get --keys MyKey,OtherKey
-xbox --playfab-title-id ABC123 playfab title-data get
+xbox playfab title-data get MyKey --internal --playfab-title-id ABC123
+xbox playfab title-data get MyKey --output json --playfab-title-id ABC123
+xbox playfab title-data get --key MyKey --key OtherKey --playfab-title-id ABC123
+xbox playfab title-data get --playfab-title-id ABC123
 ```
 
 ## `playfab title-data set`
@@ -67,50 +66,66 @@ xbox --playfab-title-id ABC123 playfab title-data get
 Set one key:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab title-data set --key MyKey --value my-value
+xbox playfab title-data set --key MyKey --value my-value --playfab-title-id ABC123
 ```
 
 Or set several keys at once:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab title-data set --data '{"MyKey":"my-value","OtherKey":"2"}'
+xbox playfab title-data set --data '{"MyKey":"my-value","OtherKey":"2"}' --playfab-title-id ABC123
 ```
 
 In Windows PowerShell 5.1, `--data` gets invalid JSON, so set each key with `--key` and
 `--value`, or use PowerShell 7.3 or later. See
 [PlayFab API integration](../../playfab-api.md#windows-powershell-51).
 
-On success, `set` writes the keys it set, such as `{"applied":["MyKey","OtherKey"]}`.
+On success, `set` shows the keys it set. With `--output json`, it writes them as
+`{"applied":["MyKey","OtherKey"]}`.
 
 ## `playfab title-data delete`
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--keys <a,b,c>` | Yes | Comma-separated keys to remove. |
+| `--key <key>` | Yes | A key to remove. Repeat it to remove several keys. |
 | `--internal` | No | Remove internal title data instead of client-readable title data. |
 
 ```bash
-xbox --playfab-title-id ABC123 playfab title-data delete --keys MyKey,OldKey
+xbox playfab title-data delete --key MyKey --key OldKey --playfab-title-id ABC123
 ```
 
-On success, `delete` writes the keys it removed, such as `{"applied":["MyKey","OldKey"]}`.
+On success, `delete` shows the keys it removed. With `--output json`, it writes them as
+`{"applied":["MyKey","OldKey"]}`.
 
 ## When a multi-key write stops partway
 
 `set` and `delete` write one key at a time, in order, and stop at the first key that
 doesn't succeed. Keys before it were written; keys after it weren't tried. The command
-exits with code `1` and writes a summary to stderr:
+exits with code `1` and writes to stderr the keys it wrote, the key that didn't succeed, and
+why. The key that didn't succeed is labeled with what happened to it:
 
-| Field | Meaning |
+| Label | Meaning |
 | --- | --- |
-| `applied` | The keys that were written. |
-| `failed` | The key PlayFab rejected, with its error. It wasn't written. |
-| `unknown` | The key whose request might have reached PlayFab without a conclusive answer, such as after a timeout, Ctrl+C, or an HTTP 5xx error. It might have been written, so check it with `title-data get` before you run the command again. |
-| `notSent` | The key whose request never left, such as when signing in failed. It wasn't written. |
+| `Not saved` or `Not deleted` | PlayFab rejected the key, with the error that follows. It wasn't written. |
+| `Unknown` | The key's request might have reached PlayFab without a conclusive answer, such as after a timeout, Ctrl+C, or an HTTP 5xx error. It might have been written, so check it with `title-data get` before you run the command again. |
+| `Not sent` | The key's request never left, such as when signing in failed. It wasn't written. |
+
+After Ctrl+C on the second key, stderr shows:
+
+```text
+✓ Saved       MyKey
+! Unknown     OtherKey                    might have changed
+✗ Request failed  /Admin/SetTitleData may have reached PlayFab, but the request was canceled, so its outcome is unknown. Check whether it was applied before retrying.
+```
+
+With `--output json` or `json-compact`, stderr gets a JSON summary instead. `applied` lists the
+keys that were written, and the key that didn't succeed is in `failed`, `unknown`, or
+`notSent`, which match the labels above, with its error. `unknown` also has `outcomeUnknown`:
 
 ```json
 {
-  "applied": ["MyKey"],
+  "applied": [
+    "MyKey"
+  ],
   "unknown": {
     "key": "OtherKey",
     "error": "The operation was canceled.",

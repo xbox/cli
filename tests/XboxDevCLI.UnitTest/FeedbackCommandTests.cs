@@ -7,6 +7,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -25,13 +27,13 @@ public class FeedbackCommandTests
     {
         ProcessStartInfo? opened = null;
         var environmentCollected = false;
-        var dependencies = new FeedbackDependencies(
+        var dependencies = Feedback(
             () => true,
-            _ =>
+            () =>
             {
                 Assert.True(environmentCollected);
                 Assert.Null(opened);
-                return Task.FromResult<string?>(answer);
+                return answer;
             },
             startInfo => opened = startInfo,
             () =>
@@ -64,15 +66,15 @@ public class FeedbackCommandTests
     [InlineData("q")]
     public async Task DecliningOrEndOfInput_DoesNotOpenBrowser(string? answer)
     {
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => true,
-            _ => Task.FromResult(answer),
+            () => answer,
             _ => Assert.Fail("A declined prompt must not open a browser."),
             () => EnvironmentSummary));
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("Feedback cancelled", result.Stderr);
-        Assert.DoesNotContain("Create an issue at:", result.Stdout);
+        Assert.Contains("No browser was opened", result.Stderr);
+        Assert.DoesNotContain(ProjectLinks.NewIssue, result.Stdout);
     }
 
     [Fact]
@@ -80,9 +82,9 @@ public class FeedbackCommandTests
     {
         var answers = new Queue<string?>(["maybe", "yes"]);
         var browserCalls = 0;
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => true,
-            _ => Task.FromResult(answers.Dequeue()),
+            () => answers.Dequeue(),
             _ => browserCalls++,
             () => EnvironmentSummary));
 
@@ -97,15 +99,24 @@ public class FeedbackCommandTests
     [InlineData("report-issue")]
     public async Task NoBrowser_PrintsDraftWithoutConsultingTerminalOrOpeningBrowser(string command)
     {
-        var result = await InvokeAsync([command, "--no-browser"], new FeedbackDependencies(
+        var result = await InvokeAsync([command, "--no-browser"], Feedback(
             () => throw new InvalidOperationException("Must not require a terminal."),
-            _ => throw new InvalidOperationException("Must not read input."),
+            () => throw new InvalidOperationException("Must not read input."),
             _ => Assert.Fail("Must not launch a browser."),
             () => EnvironmentSummary));
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains(EnvironmentSummary, result.Stdout);
-        Assert.Contains(FeedbackCommandFactory.BuildIssueUrl(EnvironmentSummary), result.Stdout);
+        Assert.Equal(
+            $"""
+              XBOX CLI              1.2.3-preview
+              OS                    Test OS & edition + unicode é
+              OS architecture       Arm64
+              Process architecture  X64
+              Runtime               .NET 10.0.1
+            {FeedbackCommandFactory.BuildIssueUrl(EnvironmentSummary)}
+
+            """.ReplaceLineEndings(),
+            result.Stdout);
         Assert.DoesNotContain("[y/N]", result.Stderr);
         Assert.Contains("No issue is submitted automatically", result.Stderr);
     }
@@ -113,9 +124,9 @@ public class FeedbackCommandTests
     [Fact]
     public async Task NoTerminal_FailsWithGuidanceBeforeReadingEnvironmentOrInput()
     {
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => false,
-            _ => throw new InvalidOperationException("Must not read input."),
+            () => throw new InvalidOperationException("Must not read input."),
             _ => Assert.Fail("Must not launch a browser."),
             () => throw new InvalidOperationException("Must not collect environment.")));
 
@@ -132,9 +143,9 @@ public class FeedbackCommandTests
     [InlineData("unsupported")]
     public async Task BrowserLaunchFailure_WarnsAndLeavesUsableDraftUrl(string failure)
     {
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => true,
-            _ => Task.FromResult<string?>("y"),
+            () => "y",
             _ => throw (failure switch
             {
                 "missing-handler" => new Win32Exception("No browser installed."),
@@ -147,93 +158,57 @@ public class FeedbackCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(FeedbackCommandFactory.BuildIssueUrl(EnvironmentSummary), result.Stdout);
-        Assert.Contains("Could not open a browser:", result.Stderr);
+        Assert.Contains("Could not open a browser", result.Stderr);
         Assert.Contains("Copy the URL above", result.Stderr);
-        Assert.DoesNotContain("Requested browser opening", result.Stderr);
+        Assert.DoesNotContain("Requested", result.Stderr);
     }
 
     [Fact]
-    public async Task CancellationWhilePrompting_StopsWithoutOpeningBrowser()
+    public async Task CancellationWhilePrompting_ExitsQuietlyWithoutOpeningBrowser()
     {
         using var cancellation = new CancellationTokenSource();
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => true,
-            token =>
+            () =>
             {
-                Assert.Equal(cancellation.Token, token);
                 cancellation.Cancel();
-                return Task.FromCanceled<string?>(token);
+                return "y";
             },
             _ => Assert.Fail("Cancellation must not open a browser."),
             () => EnvironmentSummary), cancellation.Token);
 
-        Assert.NotEqual(0, result.ExitCode);
-        Assert.DoesNotContain("Create an issue at:", result.Stdout);
-    }
-
-    [Fact]
-    public async Task CancellationWhileReaderIsBlocked_EndsThePromptPromptly()
-    {
-        using var readerStarted = new ManualResetEventSlim();
-        using var releaseReader = new ManualResetEventSlim();
-        using var cancellation = new CancellationTokenSource();
-        var read = FeedbackDependencies.CancelableReadLine(() =>
-        {
-            readerStarted.Set();
-            releaseReader.Wait(TimeSpan.FromSeconds(30));
-            return "y";
-        });
-
-        try
-        {
-            var pending = read(cancellation.Token);
-            Assert.True(readerStarted.Wait(TimeSpan.FromSeconds(10)));
-            cancellation.Cancel();
-
-            var completed = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(10)));
-            Assert.Same(pending, completed);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
-        }
-        finally
-        {
-            releaseReader.Set();
-        }
-    }
-
-    [Fact]
-    public async Task CancelableReadLine_ReturnsTheLineRead()
-    {
-        var read = FeedbackDependencies.CancelableReadLine(() => "yes");
-
-        Assert.Equal("yes", await read(CancellationToken.None));
+        Assert.Equal(130, result.ExitCode);
+        Assert.DoesNotContain(ProjectLinks.NewIssue, result.Stdout);
+        Assert.EndsWith("[y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("cancel", result.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public async Task InputFailure_IsReportedWithoutOpeningBrowser()
     {
-        var result = await InvokeAsync(["feedback"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback"], Feedback(
             () => true,
-            _ => throw new IOException("Input stream closed."),
+            () => throw new IOException("Input stream closed."),
             _ => Assert.Fail("Failed input must not open a browser."),
             () => EnvironmentSummary));
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Feedback failed: Input stream closed.", result.Stderr);
-        Assert.DoesNotContain("Create an issue at:", result.Stdout);
+        Assert.DoesNotContain(ProjectLinks.NewIssue, result.Stdout);
     }
 
     [Fact]
     public async Task TableOutput_IsRejectedBeforeCollectingEnvironment()
     {
-        var result = await InvokeAsync(["feedback", "--no-browser", "--output", "table"], new FeedbackDependencies(
+        var result = await InvokeAsync(["feedback", "--no-browser", "--output", "table"], Feedback(
             () => throw new InvalidOperationException("Must not consult terminal."),
-            _ => throw new InvalidOperationException("Must not read input."),
+            () => throw new InvalidOperationException("Must not read input."),
             _ => Assert.Fail("Must not launch a browser."),
             () => throw new InvalidOperationException("Must not collect environment.")));
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains(Program.TableUnavailableMessage, result.Stderr);
+        Assert.StartsWith("✗ Error       Output format 'table' is not available for this command", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -261,9 +236,9 @@ public class FeedbackCommandTests
     [InlineData("help", "report-issue")]
     public async Task Help_DocumentsPrivacyAndNoninteractiveAlternativeWithoutSideEffects(string first, string second)
     {
-        var dependencies = new FeedbackDependencies(
+        var dependencies = Feedback(
             () => throw new InvalidOperationException("Help must not consult terminal."),
-            _ => throw new InvalidOperationException("Help must not read input."),
+            () => throw new InvalidOperationException("Help must not read input."),
             _ => Assert.Fail("Help must not launch a browser."),
             () => throw new InvalidOperationException("Help must not collect environment."));
         var result = await InvokeAsync([first, second], dependencies);
@@ -319,6 +294,16 @@ public class FeedbackCommandTests
         url.Query.TrimStart('?').Split('&').Select(part => part.Split('=', 2))
             .ToDictionary(part => Uri.UnescapeDataString(part[0]), part => Uri.UnescapeDataString(part[1]));
 
+    private static FeedbackDependencies Feedback(
+        Func<bool> isTerminal,
+        Func<string?> readLine,
+        Action<ProcessStartInfo> openBrowser,
+        Func<string> getEnvironmentSummary) =>
+        new(
+            new TerminalPrompt(isTerminal, readLine, (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")),
+            openBrowser,
+            getEnvironmentSummary);
+
     private static async Task<CapturedInvocation> InvokeAsync(
         string[] arguments,
         FeedbackDependencies dependencies,
@@ -330,12 +315,14 @@ public class FeedbackCommandTests
         using var stderr = new StringWriter();
         Console.SetOut(stdout);
         Console.SetError(stderr);
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
         try
         {
             var root = new RootCommand();
             root.Options.Add(Program.OutputOption);
             root.Subcommands.Add(FeedbackCommandFactory.Create(dependencies));
             CommandLineExperience.ConfigureHelp(root, CliIdentity.CommandName);
+            CommandErrorBoundary.Install(root);
             var exitCode = await root.Parse(arguments, Program.NoResponseFileConfig)
                 .InvokeAsync(cancellationToken: cancellationToken);
             return new CapturedInvocation(exitCode, stdout.ToString(), stderr.ToString());

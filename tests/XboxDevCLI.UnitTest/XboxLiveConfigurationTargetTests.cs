@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -68,8 +69,8 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         AssertTitleOperation(OperationRequest(handler, action), family, action, "00000042", 1234567);
-        Assert.Contains("Effective configuration target:", result.Stderr);
-        Assert.Contains("title 00000042, primary title 00000043, SCID " + Scid, result.Stderr);
+        Assert.Contains("· Target ", result.Stderr);
+        Assert.Contains($"· Target | SCID {Scid} | seller 1234567 · title 00000042 · primary title 00000043", StepRowText.Flat(result.Stderr));
         Assert.DoesNotContain("resolvedTitleId", result.Stdout);
         if (action is "download" or "save")
         {
@@ -184,11 +185,11 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Identity, [new ContextChange("seller-id", "https://other.example", "1234567")], "staging");
         var handler = new XboxPartnerHttpMessageHandler(Ok("{}"));
 
-        var result = await InvokeAsync(handler, ["--profile", "staging", "xbl", "config", "list"]);
+        var result = await InvokeAsync(handler, ["xbl", "config", "list", "--profile", "staging"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("'xbox --profile staging context set title-id <value>'", result.Stderr);
+        Assert.Contains("'xbox context set title-id <value> --profile staging'", result.Stderr);
     }
 
     [Theory]
@@ -264,7 +265,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
         Assert.Contains("malformed-target", result.Stderr);
-        Assert.DoesNotContain("Effective configuration target:", result.Stderr);
+        Assert.DoesNotContain("· Target ", result.Stderr);
         if (action is "download" or "save")
         {
             Assert.False(File.Exists(Path.Combine(_directory, "XDKS.1.etag")));
@@ -338,7 +339,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Ok("""{"configurations":[{"sandbox":"RETAIL"}]}"""),
             .. StatusReads(3), Ok(FollowUp)]);
 
-        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42"]);
+        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42", "--output", "json"]);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         CapturedHttpRequest[] pages = Pages(handler);
@@ -357,7 +358,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             ScidTarget(Ok("""{"configurations":[{"sandbox":"TESTSB.42"}]}""")),
             .. StatusReads(2), Ok(FollowUp)]);
 
-        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42"]);
+        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42", "--output", "json"]);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         CapturedHttpRequest[] pages = Pages(handler);
@@ -385,7 +386,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Ok("""{"configurations":[{"sandbox":"XDKS.1"}],"continuationToken":"next"}"""),
             Operation("config", "list"));
 
-        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42"]);
+        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42", "--output", "json"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
@@ -404,7 +405,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Target(Ok("""{"configurations":[{"sandbox":"XDKS.1"}],"continuationToken":"next"}""")),
             denied);
 
-        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42"]);
+        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--title-id", "42", "--output", "json"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
@@ -422,7 +423,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Operation("config", "list"),
             .. StatusReads(1), Ok(FollowUp)]);
 
-        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--scid", Scid]);
+        var result = await InvokeAsync(handler, [.. Arguments("config", "list"), "--scid", Scid, "--output", "json"]);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         CapturedHttpRequest[] pages = Pages(handler);
@@ -507,7 +508,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler(Target(Operation("config", "download"), bound: true));
         var result = await InvokeAsync(handler, [.. Arguments("config", "download", view: "published"), "--title-id", "42",
-            "--version", "7", "--document", "nsal.xml"]);
+            "--version", "7", "--document", "nsal.xml", "--output", "json"]);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         AssertTitleOperation(Assert.Single(handler.Requests), "config", "download", "00000042", null);
@@ -631,7 +632,6 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
         Assert.Contains("7FFFFFFF", result.Stderr);
-        Assert.Contains("--scid", result.Stderr);
     }
 
     [Theory]
@@ -759,9 +759,10 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         var handler = new XboxPartnerHttpMessageHandler(
             SharedConfigurationConflict(), ScidTarget(Operation(family, action)));
         int reads = 0;
-        var prompt = new PublishConfirmationDependencies(
+        var prompt = new TerminalPrompt(
             () => true,
-            _ => { reads++; return Task.FromResult(answer); });
+            () => { reads++; return answer; },
+            (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
 
         var result = await InvokeWithPromptAsync(handler, prompt,
             [.. Arguments(family, action)[1..], "--scid", Scid, "--seller-id", "1234567",
@@ -771,7 +772,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.Equal(1, reads);
         Assert.Equal(requests, handler.Requests.Count);
         Assert.Contains("is shared by 2 bound titles", result.Stderr);
-        Assert.Contains("Change the shared configuration? [y/N]:", result.Stderr);
+        Assert.Contains("Change the shared configuration?", result.Stderr);
         using var first = JsonDocument.Parse(handler.Requests[0].Body!);
         AssertNullOrAbsent(first.RootElement, "allowSharedConfiguration");
         if (requests == 2)
@@ -781,9 +782,37 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         }
         else
         {
-            Assert.Contains("Canceled. Nothing was changed.", result.Stderr);
-            Assert.Contains($"{XboxPartnerClient.CorrelationIdHeader}: {ConflictCorrelationId}", result.Stderr);
+            Assert.Contains("Nothing was changed.", result.Stderr);
+            Assert.Equal(ConflictCorrelationId, TestAccountCommandTests.Row(result.Stderr, "Correlation ID"));
         }
+    }
+
+    [Fact]
+    public async Task Mutations_CtrlCAtTheSharedConfigurationPromptSaysNothingChanged()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new XboxPartnerHttpMessageHandler(
+            SharedConfigurationConflict(), ScidTarget(Operation("config", "save")));
+        var prompt = new TerminalPrompt(
+            () => true,
+            () =>
+            {
+                cancellation.Cancel();
+                return "y";
+            },
+            (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var result = await InvokeWithPromptAsync(handler, prompt, cancellation.Token,
+            [.. Arguments("config", "save")[1..], "--scid", Scid, "--seller-id", "1234567"]);
+
+        Assert.True(result.ExitCode == 1, result.Stderr);
+        Assert.Single(handler.Requests);
+        Assert.Contains(
+            "? Confirm     Change the shared configuration?  [y/N] " + Environment.NewLine
+                + "✗ Confirm     Canceled                    Nothing was changed.",
+            result.Stderr,
+            StringComparison.Ordinal);
+        Assert.Equal(ConflictCorrelationId, TestAccountCommandTests.Row(result.Stderr, "Correlation ID"));
     }
 
     [Theory]
@@ -793,7 +822,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler(
             SharedConfigurationConflict(), ScidTarget(Operation(family, action)));
-        var prompt = new PublishConfirmationDependencies(() => true, _ => Task.FromResult<string?>("n"));
+        var prompt = new TerminalPrompt(() => true, () => "n", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
 
         var result = await InvokeWithPromptAsync(handler, prompt,
             [.. Arguments(family, action)[1..], "--scid", Scid, "--seller-id", "1234567", "--validate-only",
@@ -802,8 +831,8 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.True(result.ExitCode == 1, result.Stderr);
         Assert.Single(handler.Requests);
         Assert.Contains("Validation checks it against all of them; nothing is saved.", result.Stderr);
-        Assert.Contains("Validate the shared configuration? [y/N]:", result.Stderr);
-        Assert.Contains("Canceled. Nothing was validated.", result.Stderr);
+        Assert.Contains("Validate the shared configuration?", result.Stderr);
+        Assert.Contains("Nothing was validated.", result.Stderr);
         Assert.DoesNotContain("Changes apply to all of them", result.Stderr);
     }
 
@@ -869,15 +898,15 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.True(result.ExitCode == 0, result.Stderr);
         if (verbose)
         {
-            Assert.Contains("Effective configuration target:", result.Stderr);
+            Assert.Contains("· Target ", result.Stderr);
             Assert.Contains("primary title 00000043", result.Stderr);
         }
         else
         {
-            Assert.DoesNotContain("Effective configuration target:", result.Stderr);
+            Assert.DoesNotContain("· Target ", result.Stderr);
             Assert.DoesNotContain(Scid, result.Stderr);
         }
-        Assert.DoesNotContain("Effective configuration target:", result.Stdout);
+        Assert.DoesNotContain("· Target ", result.Stdout);
     }
 
     [Theory]
@@ -894,7 +923,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.False(string.IsNullOrEmpty(handler.CorrelationId));
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(
             result.Stderr, System.Text.RegularExpressions.Regex.Escape(handler.CorrelationId!)));
-        Assert.DoesNotContain("Effective configuration target:", result.Stderr);
+        Assert.DoesNotContain("· Target ", result.Stderr);
     }
 
     [Theory]
@@ -1152,8 +1181,12 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
     private static XboxPartnerApiException Conflict(string body) =>
         new(HttpStatusCode.Conflict, "Conflict", body, new Uri("http://localhost/xboxpartner/v1/xboxlive/publish"));
 
+    private Task<(int ExitCode, string Stdout, string Stderr)> InvokeWithPromptAsync(
+        HttpMessageHandler handler, TerminalPrompt prompt, params string[] args) =>
+        InvokeWithPromptAsync(handler, prompt, CancellationToken.None, args);
+
     private async Task<(int ExitCode, string Stdout, string Stderr)> InvokeWithPromptAsync(
-        HttpMessageHandler handler, PublishConfirmationDependencies prompt, params string[] args)
+        HttpMessageHandler handler, TerminalPrompt prompt, CancellationToken cancellationToken, params string[] args)
     {
         RootCommand root = Program.BuildRootCommand();
         Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
@@ -1176,7 +1209,8 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Console.SetError(stderr);
         try
         {
-            int exitCode = await root.Parse(["xbl", .. args], Program.NoResponseFileConfig).InvokeAsync();
+            int exitCode = await root.Parse(["xbl", .. args], Program.NoResponseFileConfig)
+                .InvokeAsync(cancellationToken: cancellationToken);
             return (exitCode, stdout.ToString(), stderr.ToString());
         }
         finally

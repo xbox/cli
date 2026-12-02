@@ -34,23 +34,28 @@ internal class XboxPartnerHttpMessageHandler : HttpMessageHandler
         var body = request.Content is null
             ? null
             : await request.Content.ReadAsStringAsync(cancellationToken);
-        Requests.Add(new CapturedHttpRequest(
-            request.Method,
-            request.RequestUri,
-            body,
-            request.Content?.Headers.ContentType?.MediaType,
-            request.Headers.ToDictionary(
-                header => header.Key,
-                header => header.Value.ToArray(),
-                StringComparer.OrdinalIgnoreCase)));
 
-        if (_responses.Count == 0)
+        // Commands such as config list send several requests at once.
+        lock (_responses)
         {
-            throw new InvalidOperationException(
-                "No mock HTTP response remains for this request.");
-        }
+            Requests.Add(new CapturedHttpRequest(
+                request.Method,
+                request.RequestUri,
+                body,
+                request.Content?.Headers.ContentType?.MediaType,
+                request.Headers.ToDictionary(
+                    header => header.Key,
+                    header => header.Value.ToArray(),
+                    StringComparer.OrdinalIgnoreCase)));
 
-        return _responses.Dequeue()();
+            if (_responses.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "No mock HTTP response remains for this request.");
+            }
+
+            return _responses.Dequeue()();
+        }
     }
 }
 

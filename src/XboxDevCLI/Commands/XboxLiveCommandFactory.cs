@@ -22,6 +22,7 @@ internal static class XboxLiveCommandFactory
         config.Subcommands.Add(ConfigHistoryCommandFactory.Create());
         config.Subcommands.Add(GetDocumentsCommandFactory.Create());
         config.Subcommands.Add(CommitDocumentsCommandFactory.Create());
+        config.Subcommands.Add(ConfigRestoreCommandFactory.Create());
         config.Subcommands.Add(PublishCommandFactory.Create());
         xboxLive.Subcommands.Add(config);
 

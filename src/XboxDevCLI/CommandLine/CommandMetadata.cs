@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.Text.Json;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.CommandLine;
 
@@ -33,22 +34,41 @@ internal enum HelpCategory
 }
 
 /// <summary>
-/// Which part of the command tree an option is meaningful for.
+/// Which commands an option is meaningful for.
 /// </summary>
 /// <remarks>
-/// Options such as <c>--playfab-title-id</c> are registered recursively on the root so they parse
-/// both before and after a subcommand — the placement flexibility the design guideline asks for,
-/// and the form the documentation's examples use. Registration is
-/// therefore deliberately broader than relevance, and Help uses this audience to show an option
-/// only where it actually does something.
+/// <see cref="OptionScope"/> attaches an option with a narrower audience than
+/// <see cref="Universal"/>, other than <see cref="PlayFab"/>, only to the commands it applies to,
+/// so the parser rejects it elsewhere.
 /// </remarks>
 internal enum OptionAudience
 {
     /// <summary>Meaningful anywhere in the tree.</summary>
     Universal = 0,
 
-    /// <summary>Meaningful only within the <c>playfab</c> subtree.</summary>
+    /// <summary>
+    /// Meaningful only within the <c>playfab</c> subtree. It's registered recursively on the root,
+    /// and Help hides it elsewhere, because commands outside the subtree read it too.
+    /// </summary>
     PlayFab,
+
+    /// <summary>
+    /// Meaningful only for commands that sign in, those requiring
+    /// <see cref="CommandRequirement.Authentication"/>.
+    /// </summary>
+    SignIn,
+
+    /// <summary>
+    /// Meaningful only for commands that call PlayFab for a title
+    /// (<see cref="CommandMetadataRegistry.CallsPlayFabTitle"/>).
+    /// </summary>
+    PlayFabTitle,
+
+    /// <summary>
+    /// Meaningful only for commands that use saved context: those that take a context value, and
+    /// those that declare they read the profile, such as <c>context get</c>.
+    /// </summary>
+    SavedContext,
 }
 
 /// <summary>
@@ -342,6 +362,10 @@ internal sealed record CommandPaging(
 /// <param name="Paging">
 /// Set when the command returns one page of results per call. See <see cref="CommandPaging"/>.
 /// </param>
+/// <param name="Terminal">
+/// How the command shows its result in the <c>terminal</c> format, the default. Every command
+/// declares one; see <see cref="TerminalView"/>.
+/// </param>
 internal sealed record CommandMetadata(
     HelpCategory Category = HelpCategory.None,
     IReadOnlyList<string>? ApiPaths = null,
@@ -353,4 +377,5 @@ internal sealed record CommandMetadata(
     string? SafetyDetails = null,
     TableView? Table = null,
     CommandStage Stage = CommandStage.Stable,
-    CommandPaging? Paging = null);
+    CommandPaging? Paging = null,
+    TerminalView? Terminal = null);

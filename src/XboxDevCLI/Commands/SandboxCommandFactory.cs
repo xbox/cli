@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -12,6 +13,7 @@ using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -115,16 +117,17 @@ internal static class SandboxCommandFactory
         var resolved = $"{moniker}.{number}";
         if (!TryNormalize(resolved, forCreate, out var normalized))
         {
-            Console.Error.WriteLine(
+            ErrorWriter.WriteMessage(
                 $"Sandbox number {number} resolves to '{XboxPartnerCommandSupport.ForTerminal(resolved)}' " +
-                $"for seller {sellerId}, which isn't a valid sandbox ID here. {FormatDescription(forCreate)}");
+                $"for seller {sellerId}, which isn't a valid sandbox ID here. {FormatDescription(forCreate)}",
+                Console.Error);
             return null;
         }
 
         // A command that changes something always shows the ID it filled in, even with --confirm.
         if (changes)
         {
-            Console.Error.WriteLine($"Sandbox number {number} is sandbox {normalized}.");
+            StepLog.Start().Write(StatusRow.Info("Sandbox", $"Sandbox number {number} is sandbox {normalized}."));
         }
         else
         {
@@ -151,9 +154,10 @@ internal static class SandboxCommandFactory
             result, client, baseUrl, sellerId, "to choose a sandbox number", NotChosen, cancellationToken);
         if (!XboxSandboxId.TryNormalizeForCreate($"{moniker}.0", out _))
         {
-            Console.Error.WriteLine(
+            ErrorWriter.WriteMessage(
                 $"The account moniker for seller {sellerId}, '{XboxPartnerCommandSupport.ForTerminal(moniker)}', " +
-                $"doesn't form a sandbox ID that can be created. {XboxSandboxId.CreateFormatDescription}");
+                $"doesn't form a sandbox ID that can be created. {XboxSandboxId.CreateFormatDescription}",
+                Console.Error);
             return null;
         }
 
@@ -173,7 +177,7 @@ internal static class SandboxCommandFactory
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested
             && XboxPartnerCommandSupport.IsRequestError(exception))
         {
-            Console.Error.WriteLine(
+            StepLog.Start().Note(
                 $"{NotChosen}, because the sandboxes of seller {sellerId} could not be listed." +
                 Advice(exception, sellerId, "Pass a sandbox number or ID instead of --free-number."));
             throw;
@@ -182,15 +186,17 @@ internal static class SandboxCommandFactory
         var id = XboxSandboxId.LowestFreeId(moniker, sandboxes.Select(sandbox => sandbox.SandboxId));
         if (id is null)
         {
-            Console.Error.WriteLine(
+            ErrorWriter.WriteMessage(
                 $"Seller {sellerId} has no free sandbox number: every number from 0 to 999 under " +
-                $"{XboxPartnerCommandSupport.ForTerminal(moniker.ToUpperInvariant())} is taken or reserved.");
+                $"{XboxPartnerCommandSupport.ForTerminal(moniker.ToUpperInvariant())} is taken or reserved.",
+                Console.Error);
             return null;
         }
 
         // A command that changes something always shows the ID it filled in, even with --confirm.
-        Console.Error.WriteLine(
-            $"Sandbox number {id[(id.LastIndexOf('.') + 1)..]} is the seller's lowest free number, so the new sandbox is {id}.");
+        StepLog.Start().Write(StatusRow.Info(
+            "Sandbox",
+            $"Sandbox number {id[(id.LastIndexOf('.') + 1)..]} is the seller's lowest free number, so the new sandbox is {id}."));
         return id;
     }
 
@@ -218,7 +224,7 @@ internal static class SandboxCommandFactory
             && XboxPartnerCommandSupport.IsRequestError(exception))
         {
             var list = XboxPartnerCommandSupport.BuildRecoveryCommand(result, "sandbox list", sellerId);
-            Console.Error.WriteLine(
+            StepLog.Start().Note(
                 $"{failure}, because the account moniker for seller {sellerId} could not be read." +
                 Advice(exception, sellerId, $"Pass the full sandbox ID instead. To see the seller's sandbox IDs, run: {list}"));
             throw;
@@ -294,7 +300,7 @@ internal static class SandboxCommandFactory
                     }
                     else
                     {
-                        Console.WriteLine(Program.FormatOutput(json, output.IsCompact, dataOnly: false));
+                        ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
                     }
 
                     return 0;
@@ -303,8 +309,9 @@ internal static class SandboxCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "Sandboxes visible to the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set', including global sandboxes unless --owned is passed.",
-            Output: "A JSON object with a sandboxes array of sandbox objects with sandboxId, type (Shared, Isolated, or Unknown), " +
-                "sellerId, and global; table output has SANDBOX, TYPE, and GLOBAL columns. --owned and --type " +
+            Output: "Each sandbox's ID, type (Shared, Isolated, or Unknown), and whether it's global, a row each. " +
+                "--output json writes a JSON object with a sandboxes array of sandbox objects with sandboxId, type, " +
+                "sellerId, and global; --output table has SANDBOX, TYPE, and GLOBAL columns. --owned and --type " +
                 "keep only the sandboxes that match every filter passed; none matching is an empty array. " +
                 ListProgress.HelpOutput,
             Examples:
@@ -319,7 +326,8 @@ internal static class SandboxCommandFactory
                 "Lists the same sandboxes as the Sandboxes page in Partner Center.",
                 "Pass any listed sandboxId to 'xbox sandbox get'.",
             ],
-            Table: XboxPartnerCommandSupport.SandboxTableView));
+            Table: XboxPartnerCommandSupport.SandboxTableView,
+            Terminal: ListView));
     }
 
     private static Command CreateGetCommand(
@@ -356,9 +364,9 @@ internal static class SandboxCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "One sandbox, read as the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The sandbox as a JSON object with sandboxId, type (Shared, Isolated, or Unknown), " +
-                "sellerId (null for a global sandbox), and global; " +
-                "table output has SANDBOX ID, TYPE, and SELLER ID columns.",
+            Output: "The sandbox's ID, type (Shared, Isolated, or Unknown), and seller ID. --output json writes the " +
+                "sandbox as a JSON object with sandboxId, type, sellerId (null for a global sandbox), and global; " +
+                "--output table has SANDBOX ID, TYPE, and SELLER ID columns.",
             Examples:
             [
                 "xbox sandbox get ABCDEF.1",
@@ -373,7 +381,8 @@ internal static class SandboxCommandFactory
                 XboxSandboxId.NumberFormatDescription + " The number is joined to the seller's account " +
                 "moniker, such as ABCDEF, to form the sandbox ID ABCDEF.1.",
             ],
-            Table: XboxPartnerCommandSupport.SandboxRecordTableView));
+            Table: XboxPartnerCommandSupport.SandboxRecordTableView,
+            Terminal: GetView));
     }
 
     private static Command CreateCreateCommand(
@@ -430,7 +439,8 @@ internal static class SandboxCommandFactory
                     var confirmed = result.GetResult(confirm) is { Implicit: false }
                         ? result.GetValue(confirm)
                         : result.GetValue(Program.ConfirmOption);
-                    if (!ConfirmCreation(result, confirmed, dependencies, id, sellerId, chosen))
+                    if (!await ConfirmCreationAsync(
+                        result, confirmed, dependencies.Prompt, id, sellerId, chosen, cancellationToken))
                     {
                         return 1;
                     }
@@ -440,64 +450,73 @@ internal static class SandboxCommandFactory
                         result, $"sandbox get {ShellQuoting.Quote(id)}", sellerId);
                     Program.WriteVerbose(result.GetValue(Program.VerboseOption),
                         () => $"Submitting sandbox creation for seller {sellerId}.");
+                    var log = StepLog.Start();
                     XboxPartnerSandboxCreationJob job;
                     string? sentCorrelationId = null;
                     try
                     {
-                        Console.Error.WriteLine("Submitting sandbox creation job...");
                         // Do not retry an uncertain submission after a request or polling failure.
-                        job = await client.CreateSandboxAsync(
-                            url, sellerId,
-                            new CreateXboxSandboxRequest(id, XboxSandboxId.SharedType),
-                            cancellationToken,
-                            onSending: correlationId => sentCorrelationId = correlationId);
+                        job = await log.RunAsync(
+                            "Submit",
+                            "Submitting sandbox creation job",
+                            () => client.CreateSandboxAsync(
+                                url, sellerId,
+                                new CreateXboxSandboxRequest(id, XboxSandboxId.SharedType),
+                                cancellationToken,
+                                onSending: correlationId => sentCorrelationId = correlationId),
+                            submitted => StatusRow.Done(
+                                "Submit",
+                                $"Job {XboxPartnerCommandSupport.ForTerminal(submitted.JobId)}",
+                                string.IsNullOrWhiteSpace(submitted.CorrelationId)
+                                    ? null
+                                    : $"Correlation ID {XboxPartnerCommandSupport.ForTerminal(submitted.CorrelationId)}"),
+                            outcomeUnknown: exception =>
+                                sentCorrelationId is not null && XboxPartnerCommandSupport.IsUncertainSubmission(exception));
                     }
                     catch (OperationCanceledException) when (sentCorrelationId is null && cancellationToken.IsCancellationRequested)
                     {
-                        Console.Error.WriteLine("Canceled before the request was sent, so no sandbox was created.");
+                        log.Note("Canceled before the request was sent, so no sandbox was created.");
                         return 1;
                     }
                     catch (Exception exception) when (sentCorrelationId is not null && XboxPartnerCommandSupport.IsUncertainSubmission(exception))
                     {
-                        Console.Error.WriteLine(
+                        ErrorWriter.WriteWarning(
                             "Sandbox creation was interrupted or its response could not be verified; " +
-                            $"it is unknown whether sandbox {id} was created. Do not resubmit.");
-                        Console.Error.WriteLine($"Check whether it exists with: {recovery}");
+                            $"it is unknown whether sandbox {id} was created. Do not resubmit.",
+                            Console.Error);
+                        log.Note($"Check whether it exists with: {recovery}");
                         XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken, sentCorrelationId);
                         return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
                     }
 
-
-                    var correlation = string.IsNullOrWhiteSpace(job.CorrelationId)
-                        ? string.Empty
-                        : $" (Correlation ID: {XboxPartnerCommandSupport.ForTerminal(job.CorrelationId)})";
-                    Console.Error.WriteLine($"Sandbox creation job submitted: {XboxPartnerCommandSupport.ForTerminal(job.JobId)}{correlation}");
                     // The gateway's job route only accepts a GUID, so any other ID can't be followed. A
                     // job that is already complete but has no recognized result can't be classified.
                     if (!Guid.TryParse(job.JobId, out _) || (job.Completed && !job.Succeeded && !job.Failed))
                     {
-                        Console.Error.WriteLine(
+                        ErrorWriter.WriteWarning(
                             "The sandbox creation job response was invalid; " +
-                            $"it is unknown whether sandbox {id} was created. Do not resubmit.");
-                        Console.Error.WriteLine($"Check whether it exists with: {recovery}");
+                            $"it is unknown whether sandbox {id} was created. Do not resubmit.",
+                            Console.Error);
+                        log.Note($"Check whether it exists with: {recovery}");
                         return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
                     }
 
                     return await WaitForJobAsync(
-                        result, client, url, sellerId, id, job, recovery, dependencies, chosen, cancellationToken);
+                        result, log, client, url, sellerId, id, job, recovery, dependencies, chosen, cancellationToken);
                 },
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: "Creates a Shared sandbox for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'.",
-            Output: "The created sandbox as a JSON object, or the failed job object when the creation job " +
-                "fails. Nothing is written to stdout when the outcome is unknown or the job is still running. " +
+            Output: "The created sandbox's ID, type, and seller ID, or, when the creation job fails, the sandbox and job " +
+                "that failed. --output json writes the created sandbox as a JSON object, or the failed job object. " +
+                "Nothing is written to stdout when the outcome is unknown or the job is still running. " +
                 "Submission progress, job ID, correlation ID, and recovery commands go to stderr.",
             SafetyDetails: "Creates production state that cannot be deleted by the CLI or in Partner Center. Requires " +
                 "--confirm (--yes, -y) or terminal confirmation. " +
                 "Submission is never retried. After exit 3 or 4, do not run it again. After exit 2 with " +
                 "--free-number, run it again with the chosen sandbox ID instead, so it can't create a second " +
-                "sandbox. Agent approval is still required.",
+                "sandbox.",
             LearnMore:
             [
                 "Only Shared sandboxes can be created. " + XboxSandboxId.CreateFormatDescription,
@@ -517,15 +536,17 @@ internal static class SandboxCommandFactory
             ],
             Examples:
             [
-                "xbox sandbox create ABCDEF.1 --seller-id 1234567 --confirm",
-                "xbox sandbox create 2 --seller-id 1234567 --confirm",
-                "xbox sandbox create --free-number --seller-id 1234567 --confirm",
-                "xbox sandbox create ABCDEF.2 --confirm --output json-compact",
-            ]));
+                "xbox sandbox create ABCDEF.1 --seller-id 1234567",
+                "xbox sandbox create 2 --seller-id 1234567",
+                "xbox sandbox create --free-number --seller-id 1234567",
+                "xbox sandbox create ABCDEF.2 --seller-id 1234567 --confirm --output json-compact",
+            ],
+            Terminal: CreatedView));
     }
 
     private static async Task<int> WaitForJobAsync(
         ParseResult result,
+        StepLog log,
         XboxPartnerClient client,
         string baseUrl,
         string sellerId,
@@ -537,29 +558,42 @@ internal static class SandboxCommandFactory
         CancellationToken cancellationToken)
     {
         var verbose = result.GetValue(Program.VerboseOption);
-        var compact = OutputOptions.From(result).IsCompact;
+        var output = OutputOptions.From(result);
         var jobId = XboxPartnerCommandSupport.ForTerminal(initial.JobId);
+        var timeout = XboxPartnerJobPoller.DefaultTimeout.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
+
         if (!initial.Completed)
         {
-            Console.Error.WriteLine($"Waiting for sandbox creation job {jobId}...");
+            log.Write(StatusRow.Info("Wait", $"Up to {timeout} seconds", $"Job {jobId}"));
         }
 
         XboxPartnerSandboxCreationJob? completed;
         try
         {
-            completed = await XboxPartnerJobPoller.PollAsync(
-                initial,
-                requestToken =>
+            // The terminal format's result says a job failed, so only the other formats get a row for it.
+            completed = await log.RunAsync(
+                "Status",
+                $"Creating sandbox {sandboxId}",
+                () => XboxPartnerJobPoller.PollAsync(
+                    initial,
+                    requestToken =>
+                    {
+                        Program.WriteVerbose(verbose, () => $"Reading sandbox creation job {jobId}.");
+                        return client.GetSandboxCreationJobAsync(baseUrl, sellerId, initial.JobId, requestToken);
+                    },
+                    dependencies.DelayAsync, cancellationToken, dependencies.GetUtcNow),
+                job => job switch
                 {
-                    Program.WriteVerbose(verbose,
-                        () => $"Reading sandbox creation job {jobId}.");
-                    return client.GetSandboxCreationJobAsync(baseUrl, sellerId, initial.JobId, requestToken);
-                },
-                dependencies.DelayAsync, cancellationToken, dependencies.GetUtcNow);
+                    null => StatusRow.Warning("Status", "Still running", Line.Join([$"Job {jobId}", $"not finished within {timeout} seconds"])),
+                    { Succeeded: true } => StatusRow.Done("Status", "Completed", $"Job {jobId}"),
+                    { Failed: true } when !output.IsTerminal =>
+                        StatusRow.Failed("Status", "Failed", $"Sandbox creation job {jobId} failed for sandbox {sandboxId}"),
+                    _ => null,
+                });
         }
         catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
         {
-            Console.Error.WriteLine(
+            ErrorWriter.WriteWarning(
                 exception switch
                 {
                     OperationCanceledException =>
@@ -568,48 +602,49 @@ internal static class SandboxCommandFactory
                         "The sandbox was submitted, but its status could not be read.",
                     _ =>
                         $"The sandbox was submitted, but its status could not be read: {XboxPartnerCommandSupport.ForTerminal(exception.Message)}",
-                });
-            Console.Error.WriteLine($"Check whether it exists with: {recovery}");
+                },
+                Console.Error);
+            log.Note($"Check whether it exists with: {recovery}");
             XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken);
             return WaitEndedExitCode;
         }
 
         if (completed is null)
         {
-            Console.Error.WriteLine(
-                $"Sandbox creation job {jobId} is still running after " +
-                $"{XboxPartnerJobPoller.DefaultTimeout.TotalSeconds:0} seconds. Do not resubmit.");
-            Console.Error.WriteLine($"Check whether it exists with: {recovery}");
+            ErrorWriter.WriteWarning(
+                $"Sandbox creation job {jobId} is still running after {timeout} seconds. Do not resubmit.", Console.Error);
+            log.Note($"Check whether it exists with: {recovery}");
             return WaitEndedExitCode;
         }
 
         if (!completed.Succeeded && !completed.Failed)
         {
-            Console.Error.WriteLine(
+            ErrorWriter.WriteWarning(
                 $"Sandbox creation job {jobId} completed without a recognized result " +
                 $"('{XboxPartnerCommandSupport.ForTerminal(completed.Result)}'); it is unknown whether " +
-                $"sandbox {sandboxId} was created. Do not resubmit.");
-            Console.Error.WriteLine($"Check whether it exists with: {recovery}");
+                $"sandbox {sandboxId} was created. Do not resubmit.",
+                Console.Error);
+            log.Note($"Check whether it exists with: {recovery}");
             return WaitEndedExitCode;
         }
 
         if (completed.Failed)
         {
-            Console.WriteLine(Program.FormatOutput(completed.RawResponse, compact, dataOnly: false));
-            Console.Error.WriteLine($"Sandbox creation job {jobId} failed for sandbox {sandboxId}.");
             if (chosen)
             {
                 // Running --free-number again could choose another number, and a failed job can leave the
                 // sandbox's state unknown, so pin the chosen ID.
-                Console.Error.WriteLine("To try again without creating a second sandbox, run: " +
+                log.Note("To try again without creating a second sandbox, run: " +
                     XboxPartnerCommandSupport.BuildRecoveryCommand(
                         result, $"sandbox create {ShellQuoting.Quote(sandboxId)} --confirm", sellerId));
             }
 
+            WriteAfterSteps(output);
+            ResultWriter.Write(
+                completed.RawResponse, output with { Terminal = FailedView(sandboxId) }, Console.Out, Console.Error, envelope: false);
             return JobFailedExitCode;
         }
 
-        Console.Error.WriteLine($"Sandbox creation job {jobId} completed.");
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -624,7 +659,8 @@ internal static class SandboxCommandFactory
                 Program.WriteVerbose(verbose,
                     () => $"Reading sandbox {sandboxId}.");
                 var json = await client.GetSandboxAsync(baseUrl, sellerId, sandboxId, cancellationToken);
-                WriteSandbox(json, compact ? OutputOptions.JsonCompact : OutputOptions.Json);
+                WriteAfterSteps(output);
+                WriteSandbox(json, output);
                 return 0;
             }
             catch (Exception exception) when (attempt == 1
@@ -635,11 +671,20 @@ internal static class SandboxCommandFactory
             }
             catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
             {
-                Console.Error.WriteLine($"Sandbox {sandboxId} was created, but it could not be read back.");
-                Console.Error.WriteLine($"Check it with: {recovery}");
+                ErrorWriter.WriteWarning($"Sandbox {sandboxId} was created, but it could not be read back.", Console.Error);
+                log.Note($"Check it with: {recovery}");
                 XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken);
                 return WaitEndedExitCode;
             }
+        }
+    }
+
+    // A result written after steps is set apart from them by a blank line on stderr.
+    private static void WriteAfterSteps(OutputOptions output)
+    {
+        if (!output.IsJson)
+        {
+            Console.Error.WriteLine();
         }
     }
 
@@ -680,7 +725,7 @@ internal static class SandboxCommandFactory
             XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken);
             if (offline is not null && StopsEveryRequest(exception))
             {
-                Console.Error.WriteLine(offline);
+                StepLog.Start().Note(offline);
             }
 
             return 1;
@@ -721,40 +766,57 @@ internal static class SandboxCommandFactory
             return;
         }
 
-        Console.WriteLine(Program.FormatOutput(json, output.IsCompact, dataOnly: false));
+        ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
     }
 
-    private static bool ConfirmCreation(
-        ParseResult result, bool confirmed, XboxPartnerJobDependencies dependencies, string sandboxId,
-        string sellerId, bool chosen)
+    /// <summary>The sandboxes of <c>sandbox list</c>, a row each.</summary>
+    private static TerminalView ListView { get; } = TerminalView.Collection(
+        "sandboxes",
+        "sandbox",
+        TerminalColumn.Of("SANDBOX ID", "sandboxId", 64),
+        TerminalColumn.Of("TYPE", "type", 10),
+        TerminalColumn.Of("GLOBAL", "global", 6));
+
+    /// <summary>One sandbox, as labeled fields.</summary>
+    private static TerminalView GetView { get; } = TerminalView.Record(
+        new TerminalField("Sandbox ID", "sandboxId", Subject: true),
+        new TerminalField("Type", "type"),
+        new TerminalField("Seller ID", "sellerId"));
+
+    /// <summary>The sandbox <c>sandbox create</c> created.</summary>
+    private static TerminalView CreatedView { get; } = TerminalView.Outcome(
+        context => StatusRow.Done(
+            "Created",
+            Text(context, "sandboxId").In(StyleNames.GridValueSubject),
+            Text(context, "type")),
+        context => [StatusRow.Field("Seller ID", Text(context, "sellerId"))]);
+
+    /// <summary>A creation job that failed to create <paramref name="sandboxId"/>.</summary>
+    private static TerminalView FailedView(string sandboxId) => TerminalView.Outcome(
+        context => StatusRow.Failed("Failed", Line.Plain(sandboxId).In(StyleNames.GridValueSubject), "The creation job failed"),
+        context => [StatusRow.Field("Job ID", Text(context, "jobId"))]);
+
+    private static Line Text(TerminalContext context, string property) =>
+        context.Field(property) is { ValueKind: not JsonValueKind.Null } value ? TerminalValues.Text(value) : TerminalValues.Missing;
+
+    private static async Task<bool> ConfirmCreationAsync(
+        ParseResult result, bool confirmed, TerminalPrompt prompt, string sandboxId, string sellerId, bool chosen,
+        CancellationToken cancellationToken)
     {
-        if (confirmed)
+        var summary = $"The Shared sandbox '{sandboxId}' under seller {sellerId} cannot be deleted after it is created.";
+        const string Question = "Create this sandbox?";
+        if (confirmed || prompt.IsInteractive || !chosen)
         {
-            return true;
+            return await PlaytestCommandFactory.ConfirmAsync(
+                confirmed, prompt, summary, Question, "Sandbox creation canceled.", cancellationToken);
         }
 
-        Console.Error.WriteLine(
-            $"The Shared sandbox '{sandboxId}' under seller {sellerId} cannot be deleted after it is created.");
-        if (!dependencies.IsInteractive())
-        {
-            // Running --free-number again could choose another number, so pin the one shown.
-            Console.Error.WriteLine(chosen
-                ? "Re-run with: " + XboxPartnerCommandSupport.BuildRecoveryCommand(
-                    result, $"sandbox create {ShellQuoting.Quote(sandboxId)} --confirm", sellerId)
-                : "Re-run with --confirm (--yes, -y) to proceed without an interactive prompt.");
-            TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
-        }
-
-        ConfirmationPrompt.Write(Console.Error, "Create this sandbox? [y/N]: ");
-        var answer = Console.ReadLine()?.Trim();
-        if (string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        Console.Error.WriteLine("Sandbox creation canceled.");
+        // Running --free-number again could choose another number, so pin the one shown.
+        var log = StepLog.Start();
+        log.Write(StatusRow.Info("Change", summary));
+        log.Write(StatusRow.Failed("Confirm", Question, "Not confirmed"));
+        log.Note("Re-run with: " + XboxPartnerCommandSupport.BuildRecoveryCommand(
+            result, $"sandbox create {ShellQuoting.Quote(sandboxId)} --confirm", sellerId));
         TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
         return false;
     }

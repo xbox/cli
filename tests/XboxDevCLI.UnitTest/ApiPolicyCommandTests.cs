@@ -6,6 +6,7 @@ using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -18,6 +19,37 @@ namespace XboxDevCLI.UnitTest;
 /// </summary>
 public class ApiPolicyCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task Get_ShowsTheVersionAndARowForEachStatement()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""
+            {"code":200,"status":"OK","data":{"PolicyName":"ApiPolicy","PolicyVersion":3,"LastUpdated":"2026-12-04T14:30:00Z","Statements":[
+              {"Resource":"pfrn:api--*","Action":"*","Effect":"Allow","Principal":"*","Comment":"The default policy"},
+              {"Resource":"pfrn:api--/Server/DeleteCharacterFromUser","Action":"*","Effect":"Deny","Principal":"*","ApiConditions":{"HasSignatureOrEncryption":"True"}}
+            ]}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await ApiPolicyCommandFactory.RunShowAsync(
+            client, TerminalOptions("playfab", "api-policy", "get"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(
+            Lines(
+                "Version   3                                           updated Dec 4, 2026 14:30 UTC",
+                "Allow     pfrn:api--*                                 action * · principal * · The default policy",
+                "Deny      pfrn:api--/Server/DeleteCharacterFromUser   action * · principal * · conditional"),
+            stdout.ToString());
+    }
+
     private const string OkEnvelope = """{"code":200,"status":"OK","data":{"PolicyName":"ApiPolicy","PolicyVersion":3}}""";
 
     private const string SampleStatements =
@@ -240,7 +272,7 @@ public class ApiPolicyCommandTests
 
         Assert.Equal(1, exit);
         Assert.Null(handler.LastRequestUri);
-        Assert.Contains("not both", stderr.ToString());
+        Assert.Equal($"✗ Error       Use --statements or --statements-file, not both.{Environment.NewLine}", stderr.ToString());
     }
 
     [Fact]

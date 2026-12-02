@@ -6,6 +6,7 @@ using System.CommandLine.Help;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated;
 using XboxDevCLI.Safety;
+using XboxDevCLI.PlayFab.Commands;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -110,7 +111,7 @@ public class HelpCommandTests
             rootWriter.ToString(),
             StringComparison.Ordinal);
         Assert.StartsWith(
-            $"XBOX® CLI: {CliIdentity.Tagline}",
+            $"XBOX CLI: {CliIdentity.Tagline}",
             rootWriter.ToString(),
             StringComparison.Ordinal);
         Assert.Contains(
@@ -134,7 +135,7 @@ public class HelpCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.StartsWith(
-            $"XBOX® CLI: {CliIdentity.Tagline}",
+            $"XBOX CLI: {CliIdentity.Tagline}",
             result.Stdout,
             StringComparison.Ordinal);
         Assert.Contains("GET STARTED", result.Stdout, StringComparison.Ordinal);
@@ -148,11 +149,15 @@ public class HelpCommandTests
         Assert.DoesNotContain("CONFIGURATION FLAGS", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("SAFETY AND DIAGNOSTIC FLAGS", result.Stdout, StringComparison.Ordinal);
         Assert.Contains(
-            $"{Environment.NewLine}{Environment.NewLine}  --client-id",
+            $"{Environment.NewLine}FLAGS{Environment.NewLine}  -o, --output",
             result.Stdout,
             StringComparison.Ordinal);
+        // Options that only some commands take are listed in those commands' Help.
+        Assert.DoesNotContain("  --client-id", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("  --playfab-title-id <", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("  --profile", result.Stdout, StringComparison.Ordinal);
         Assert.Contains(
-            $"{Environment.NewLine}{Environment.NewLine}  --verbose",
+            $"{Environment.NewLine}{Environment.NewLine}  --no-input",
             result.Stdout,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -191,12 +196,12 @@ public class HelpCommandTests
         var feedback = Assert.Single(
             lines,
             line => line.StartsWith("  feedback:", StringComparison.Ordinal));
-        var titleId = Assert.Single(
+        var output = Assert.Single(
             lines,
-            line => line.StartsWith("  --playfab-title-id", StringComparison.Ordinal));
-        var clientId = Assert.Single(
+            line => line.StartsWith("  -o, --output", StringComparison.Ordinal));
+        var telemetry = Assert.Single(
             lines,
-            line => line.StartsWith("  --client-id", StringComparison.Ordinal));
+            line => line.StartsWith("  --disable-telemetry", StringComparison.Ordinal));
         var verbose = Assert.Single(
             lines,
             line => line.StartsWith("  --verbose", StringComparison.Ordinal));
@@ -210,10 +215,10 @@ public class HelpCommandTests
             feedback.IndexOf("Open a CLI", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
-            titleId.IndexOf("Target this", StringComparison.Ordinal));
+            output.IndexOf("Format output", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
-            clientId.IndexOf("Override the Microsoft Entra", StringComparison.Ordinal));
+            telemetry.IndexOf("Disable anonymous", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
             verbose.IndexOf("Write diagnostic", StringComparison.Ordinal));
@@ -243,13 +248,13 @@ public class HelpCommandTests
         var api = Assert.Single(
             lines,
             line => line.StartsWith("  api:", StringComparison.Ordinal));
-        var clientId = Assert.Single(
+        var output = Assert.Single(
             lines,
-            line => line.StartsWith("  --client-id", StringComparison.Ordinal));
+            line => line.StartsWith("  -o, --output", StringComparison.Ordinal));
 
         Assert.Equal(
             api.IndexOf("Call any PlayFab API", StringComparison.Ordinal),
-            clientId.IndexOf("Override the Microsoft Entra", StringComparison.Ordinal));
+            output.IndexOf("Format output", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -266,7 +271,7 @@ public class HelpCommandTests
             line => line.StartsWith("  --client-id", StringComparison.Ordinal));
 
         Assert.Equal(
-            entityId.IndexOf("Entity ID", StringComparison.Ordinal),
+            entityId.IndexOf("The entity's ID", StringComparison.Ordinal),
             clientId.IndexOf("Override the Microsoft Entra", StringComparison.Ordinal));
     }
 
@@ -285,9 +290,9 @@ public class HelpCommandTests
 
         var output = writer.ToString();
         Assert.Contains("  auth:", output, StringComparison.Ordinal);
-        Assert.Contains("  --playfab-title-id <id>", output, StringComparison.Ordinal);
-        Assert.Contains("    Target this PlayFab title.", output, StringComparison.Ordinal);
-        Assert.Contains("  --profile <name>", output, StringComparison.Ordinal);
+        Assert.Contains("  --disable-telemetry", output, StringComparison.Ordinal);
+        Assert.Contains("    Disable anonymous telemetry", output, StringComparison.Ordinal);
+        Assert.Contains("  -o, --output <format>", output, StringComparison.Ordinal);
         Assert.Contains("ADDITIONAL COMMANDS", output, StringComparison.Ordinal);
         Assert.Contains("completion:", output, StringComparison.Ordinal);
         Assert.Contains($"{Environment.NewLine}FLAGS{Environment.NewLine}", output, StringComparison.Ordinal);
@@ -397,10 +402,11 @@ public class HelpCommandTests
         Assert.Contains("status:", expectedOutput, StringComparison.Ordinal);
         Assert.Contains("INHERITED FLAGS", expectedOutput, StringComparison.Ordinal);
         Assert.Contains("-h, --help", expectedOutput, StringComparison.Ordinal);
-        // --playfab-title-id is a configuration override read into the invocation's configuration, so
-        // it changes what 'auth status' reports and is shown everywhere. --confirm only gates
-        // PlayFab destructive calls, so it is hidden outside the playfab subtree.
-        Assert.Contains("--playfab-title-id", expectedOutput, StringComparison.Ordinal);
+        // Group Help lists only the flags every command takes; the sign-in flags are in each
+        // auth command's own Help, and auth never calls PlayFab for a title or uses saved context.
+        Assert.DoesNotContain("--client-id", expectedOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("--playfab-title-id", expectedOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("--profile", expectedOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("--confirm", expectedOutput, StringComparison.Ordinal);
     }
 
@@ -538,8 +544,7 @@ public class HelpCommandTests
         Assert.Equal(string.Empty, helpFlag.Stdout);
         Assert.Equal(helpCommand.Stderr, helpFlag.Stderr);
         Assert.Contains(
-            $"Usage:  {CliIdentity.CommandName} playfab file list " +
-            "--entity-id <entity-id> --entity-type <entity-type> [flags]",
+            $"Usage:  {CliIdentity.CommandName} playfab file list [flags]",
             helpFlag.Stderr,
             StringComparison.Ordinal);
         Assert.DoesNotContain("<command>", helpFlag.Stderr, StringComparison.Ordinal);
@@ -599,16 +604,15 @@ public class HelpCommandTests
     [Fact]
     public async Task ParseErrorOnLeaf_WritesEachErrorOnceThenOnlyTheUsage()
     {
-        var result = await InvokeAsync(["playfab", "file", "list", "extra"]);
+        var result = await InvokeAsync(["playfab", "economy", "inventory", "operation", "status", "extra"]);
 
         var expected =
             $"""
             Unrecognized command or argument 'extra'.
-            Option '--entity-id' is required.
-            Option '--entity-type' is required.
+            {EntityOptions.RequiredError}
 
-            Usage:  {CliIdentity.CommandName} playfab file list --entity-id <entity-id> --entity-type <entity-type> [flags]
-            Run '{CliIdentity.CommandName} help playfab file list' for more.
+            Usage:  {CliIdentity.CommandName} playfab economy inventory operation status --operation-token <operation-token> [flags]
+            Run '{CliIdentity.CommandName} help playfab economy inventory operation status' for more.
             """ + Environment.NewLine;
 
         Assert.Equal(1, result.ExitCode);
@@ -1242,7 +1246,7 @@ public class HelpCommandTests
         Assert.Contains("OUTPUT", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("TABLE OUTPUT", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("GLOBAL", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("A JSON object with a sandboxes array", NormalizeWhitespace(result.Stdout), StringComparison.Ordinal);
+        Assert.Contains("--output json writes a JSON object with a sandboxes array", NormalizeWhitespace(result.Stdout), StringComparison.Ordinal);
         Assert.Contains(
             "xbox sandbox list --output table",
             result.Stdout,
@@ -1371,28 +1375,85 @@ public class HelpCommandTests
         Assert.Contains("--confirm", playFabGroup.Stdout, StringComparison.Ordinal);
         Assert.Contains("--data-only", playFabScoped.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--data-only", outsidePlayFab.Stdout, StringComparison.Ordinal);
+    }
 
-        // --playfab-title-id is NOT PlayFab-scoped: like the other global overrides, it stays
-        // visible everywhere.
-        Assert.Contains("--playfab-title-id", root.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--playfab-title-id", playFabGroup.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--playfab-title-id", playFabScoped.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--playfab-title-id", outsidePlayFab.Stdout, StringComparison.Ordinal);
+    /// <summary>
+    /// An inherited option is listed only where it does something: the title for commands that
+    /// call PlayFab for a title, the sign-in overrides for commands that sign in, and
+    /// <c>--profile</c> for commands that use saved context. A group lists what its commands use.
+    /// </summary>
+    [Theory]
+    [InlineData("xbl config list", "--client-id --profile", "--playfab-title-id")]
+    [InlineData("xbl", "--output", "--client-id --profile --playfab-title-id")]
+    [InlineData("playfab title-data get", "--client-id --profile --playfab-title-id", "")]
+    [InlineData("playfab service-principal list", "--client-id", "--playfab-title-id --profile")]
+    [InlineData("auth status", "--client-id --tenant-id --scopes", "--playfab-title-id --profile")]
+    [InlineData("info", "--output", "--client-id --tenant-id --scopes --playfab-title-id --profile")]
+    [InlineData("context get", "--profile", "--playfab-title-id")]
+    public async Task Help_ListsInheritedOptionsOnlyWhereTheyApply(string path, string shown, string hidden)
+    {
+        var help = await InvokeAsync([.. path.Split(' '), "--help"]);
 
-        // Scoping is a Help concern only: the option still parses anywhere, which is the form
-        // the documentation's examples use.
-        Assert.Contains("--client-id", outsidePlayFab.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, help.ExitCode);
+        foreach (var option in shown.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            Assert.Contains(option + " ", help.Stdout, StringComparison.Ordinal);
+        }
+
+        foreach (var option in hidden.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            Assert.DoesNotContain(option + " ", help.Stdout, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// An option a command doesn't use isn't attached to it, so the parser rejects it, and the
+    /// error names the command it doesn't apply to.
+    /// </summary>
+    [Theory]
+    [InlineData("xbl config list --playfab-title-id ABC123", "--playfab-title-id", "xbl config list")]
+    [InlineData("auth status --playfab-title-id ABC123", "--playfab-title-id", "auth status")]
+    [InlineData("info --client-id 00000000-0000-0000-0000-000000000000", "--client-id", "info")]
+    [InlineData("auth status --profile test", "--profile", "auth status")]
+    [InlineData("playfab service-principal list --playfab-title-id ABC123", "--playfab-title-id", "playfab service-principal list")]
+    public async Task InapplicableOption_IsRejectedWithTheCommandItDoesntApplyTo(string command, string option, string path)
+    {
+        var result = await InvokeAsync(command.Split(' '));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains($"Unrecognized command or argument '{option}'.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"{option} doesn't apply to '{CliIdentity.CommandName} {path}'.",
+            result.Stderr,
+            StringComparison.Ordinal);
     }
 
     [Fact]
-    public void PlayFabOptions_RemainParseableOutsideThePlayFabSubtree()
+    public async Task OptionBeforeItsCommand_SaysToPutItAfter()
     {
-        var rootCommand = Program.BuildRootCommand();
+        var result = await InvokeAsync(["--playfab-title-id", "ABC123", "playfab", "title-data", "get"]);
 
-        var result = rootCommand.Parse(["--playfab-title-id", "ABC123", "auth", "status"]);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            $"Put --playfab-title-id after '{CliIdentity.CommandName} playfab title-data get'.",
+            result.Stderr,
+            StringComparison.Ordinal);
+    }
 
-        Assert.Empty(result.Errors);
-        Assert.Equal("ABC123", result.GetValue(Program.PlayFabTitleIdOption));
+    [Theory]
+    [InlineData("playfab title-data get --playfab-title-id ABC123")]
+    [InlineData("playfab api /Admin/GetTitleData --playfab-title-id ABC123 --profile test")]
+    [InlineData("playfab api /Studio/ListServicePrincipals --playfab-title-id ABC123")]
+    [InlineData("context set seller-id 1234567 --profile test")]
+    [InlineData("auth login --client-id 00000000-0000-0000-0000-000000000000 --tenant-id common --scopes x")]
+    [InlineData("pc sandbox set XDKS.1 --client-id 00000000-0000-0000-0000-000000000000")]
+    [InlineData("xbl config list --client-id 00000000-0000-0000-0000-000000000000 --profile test")]
+    public void ApplicableOptions_ParseAfterTheCommand(string command)
+    {
+        var parseResult = Program.BuildRootCommand().Parse(command.Split(' '), Program.NoResponseFileConfig);
+
+        Assert.Empty(parseResult.Errors);
     }
 
     [Fact]
@@ -1425,7 +1486,7 @@ public class HelpCommandTests
     }
 
     [Theory]
-    [InlineData("playtest list", "Pass exactly one of --store-id or --xbox-title-id.", "xbox playtest list [flags]")]
+    [InlineData("playtest get", "Required argument missing for command: 'get'.", "xbox playtest get <playtest> [flags]")]
     [InlineData("completion nope", "Argument 'nope' not recognized.", "xbox completion <shell> [flags]")]
     public async Task UsageError_WritesTheErrorAndUsageOnlyToStderr(string command, string error, string usage)
     {

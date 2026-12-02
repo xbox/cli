@@ -22,10 +22,10 @@ public sealed class RequestProgressTests
     public void DescribesTheCurrentActivityAndElapsedSeconds()
     {
         using var progress = new RequestProgress("Getting schema types", TextWriter.Null, enabled: false);
-        Assert.Matches(@"^Getting schema types\.\.\. \d+s$", progress.Describe());
+        Assert.Matches(@"^Getting schema types…  \[\d+s\]$", progress.Describe());
 
         progress.Activity = "Downloading achievements2017 schema version 2";
-        Assert.Matches(@"^Downloading achievements2017 schema version 2\.\.\. \d+s$", progress.Describe());
+        Assert.Matches(@"^Downloading achievements2017 schema version 2…  \[\d+s\]$", progress.Describe());
     }
 
     [Fact]
@@ -33,10 +33,10 @@ public sealed class RequestProgressTests
     {
         using var progress = new RequestProgress(
             "Getting achieve\nments\u001b[31m2017 schema types", TextWriter.Null, enabled: false);
-        Assert.Matches(@"^Getting achievements\[31m2017 schema types\.\.\. \d+s$", progress.Describe());
+        Assert.Matches(@"^Getting achievements\[31m2017 schema types…  \[\d+s\]$", progress.Describe());
 
         progress.Activity = "Getting a\r\u0007\u2028b schema versions";
-        Assert.Matches(@"^Getting ab schema versions\.\.\. \d+s$", progress.Describe());
+        Assert.Matches(@"^Getting ab schema versions…  \[\d+s\]$", progress.Describe());
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed class RequestProgressTests
             client, 12345, XboxLiveScope.Title, Scid, null, OutputOptions.JsonCompact, output, stderr, CancellationToken.None);
 
         Assert.Equal(0, exitCode);
-        Assert.Matches(@"^(\rGetting the titl\.\.\.)+\r {19}\r$", stderrBuffer.ToString());
+        Assert.Matches(@"^(\r\S Getting the titl…)+\r {19}\r$", stderrBuffer.ToString());
     }
 
     [Theory]
@@ -123,7 +123,7 @@ public sealed class RequestProgressTests
 
         Assert.Equal(0, exitCode);
         AssertStatusOutput(output.ToString());
-        Assert.Matches(@"^(\rGetting the title configuration status\.\.\. \d+s *)+\r +\r$", stderrBuffer.ToString());
+        Assert.Matches(@"^(\r\S Getting the title configuration status…  \[\d+s\] *)+\r +\r$", stderrBuffer.ToString());
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class RequestProgressTests
         Assert.Equal(1, exitCode);
         Assert.Empty(output.ToString());
         string drawn = stderrBuffer.ToString();
-        Match progress = Regex.Match(drawn, @"^(\rGetting the title configuration status\.\.\. \d+s *)+\r +\r(?!\n)");
+        Match progress = Regex.Match(drawn, @"^(\r\S Getting the title configuration status…  \[\d+s\] *)+\r +\r(?!\n)");
         Assert.True(progress.Success, drawn);
         string error = drawn[progress.Length..];
         Assert.NotEmpty(error);
@@ -183,11 +183,11 @@ public sealed class RequestProgressTests
 
         Assert.Equal(0, exitCode);
         string drawn = stderrBuffer.ToString();
-        Match progress = Regex.Match(drawn, $@"^(\r{Regex.Escape(activity)}\.\.\. \d+s *)+\r +\r(?!\n)");
+        Match progress = Regex.Match(drawn, $@"^(\r\S {Regex.Escape(activity)}…  \[\d+s\] *)+\r +\r(?!\n)");
         Assert.True(progress.Success, drawn);
         Assert.StartsWith(
-            $"Effective configuration target: seller 12345, title 00000042, SCID {Scid:D}{Environment.NewLine}",
-            drawn[progress.Length..],
+            $"· Target | SCID {Scid:D} | seller 12345 · title 00000042",
+            StepRowText.Flat(drawn[progress.Length..]),
             StringComparison.Ordinal);
     }
 

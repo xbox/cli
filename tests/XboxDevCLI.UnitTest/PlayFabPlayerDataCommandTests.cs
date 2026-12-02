@@ -6,6 +6,7 @@ using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -19,6 +20,32 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class PlayFabPlayerDataCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task Get_ShowsEachKeyWithItsPermissionAndWhenItChanged()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""
+            {"code":200,"status":"OK","data":{"PlayFabId":"PLAYER123","DataVersion":7,"Data":{
+              "level":{"Value":"5","LastUpdated":"2026-12-04T14:30:00Z","Permission":"Public"}
+            }}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await PlayerDataCommandFactory.RunGetAsync(
+            client, "PLAYER123", visibility: null, publisher: false, keys: [], valueOnly: false, ifChanged: null,
+            TerminalOptions("playfab", "player-data", "get", "--playfab-id", "PLAYER123"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(Lines("level   5   Public · updated Dec 4, 2026 14:30 UTC"), stdout.ToString());
+    }
+
     private static readonly JsonSerializerOptions IgnoreNulls = new()
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
@@ -34,7 +61,7 @@ public class PlayFabPlayerDataCommandTests
         var set = data.Subcommands.First(c => c.Name == "set");
         var delete = data.Subcommands.First(c => c.Name == "delete");
 
-        foreach (var o in new[] { "--visibility", "--publisher", "--keys", "--key", "--value-only" })
+        foreach (var o in new[] { "--visibility", "--publisher", "--key", "--value-only" })
         {
             Assert.Contains(get.Options, x => x.Name == o);
         }
@@ -44,8 +71,8 @@ public class PlayFabPlayerDataCommandTests
             Assert.Contains(set.Options, x => x.Name == o);
         }
 
-        Assert.Contains(delete.Options, x => x.Name == "--keys");
-        Assert.True(delete.Options.First(o => o.Name == "--keys").Required);
+        Assert.Contains(delete.Options, x => x.Name == "--key");
+        Assert.True(delete.Options.First(o => o.Name == "--key").Required);
     }
 
     #endregion
@@ -125,7 +152,7 @@ public class PlayFabPlayerDataCommandTests
         var stdout = new StringWriter();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, "level", valueOnly: true, null, OutputOptions.Json, stdout, new StringWriter(), cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, ["level"], valueOnly: true, null, OutputOptions.Json, stdout, new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Equal("5", stdout.ToString().Trim());
@@ -141,40 +168,27 @@ public class PlayFabPlayerDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, "missing", valueOnly: true, null, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, ["missing"], valueOnly: true, null, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Contains("not found", stderr.ToString());
     }
 
-    [Fact]
-    public async Task RunGetAsync_ValueOnly_WithoutKey_ReturnsOneWithoutCalling()
+    [Theory]
+    [InlineData]
+    [InlineData("a", "b")]
+    public async Task RunGetAsync_ValueOnly_WithoutExactlyOneKey_ReturnsOneWithoutCalling(params string[] keys)
     {
         var handler = new MockHttpMessageHandler(Ok());
         using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, null, valueOnly: true, null, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, keys, valueOnly: true, null, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Null(handler.LastRequestUri);
-        Assert.Contains("--value-only requires --key", stderr.ToString());
-    }
-
-    [Fact]
-    public async Task RunGetAsync_KeyAndKeys_ReturnsOneWithoutCalling()
-    {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
-
-        var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, "a,b", "c", valueOnly: false, null, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
-        Assert.Contains("not both", stderr.ToString());
+        Assert.Contains("--value-only requires exactly one --key", stderr.ToString());
     }
 
     [Fact]
@@ -184,20 +198,23 @@ public class PlayFabPlayerDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "read-only", true, "a,b", null, valueOnly: false, null, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, "P1", "read-only", true, ["a", "b"], valueOnly: false, null, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("/Admin/GetUserPublisherReadOnlyData", handler.LastRequestUri);
+        using var doc = JsonDocument.Parse(handler.LastRequestBody!);
+        var keys = doc.RootElement.GetProperty("Keys").EnumerateArray().Select(e => e.GetString()).ToList();
+        Assert.Equal(new[] { "a", "b" }, keys);
     }
 
     [Fact]
-    public async Task RunGetAsync_BlankKey_TreatedAsAllKeys_NotSentAsEmptyKey()
+    public async Task RunGetAsync_NoKeys_OmitsKeys()
     {
         var handler = new MockHttpMessageHandler(Ok());
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, "", valueOnly: false, null, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, [], valueOnly: false, null, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("/Admin/GetUserData", handler.LastRequestUri);
@@ -216,7 +233,7 @@ public class PlayFabPlayerDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, "level", valueOnly: true, null, OutputOptions.Json, stdout, stderr, cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, ["level"], valueOnly: true, null, OutputOptions.Json, stdout, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Equal(string.Empty, stdout.ToString());
@@ -231,7 +248,7 @@ public class PlayFabPlayerDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, null, "level", valueOnly: true, 3, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, ["level"], valueOnly: true, 3, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Null(handler.LastRequestUri);
@@ -245,7 +262,7 @@ public class PlayFabPlayerDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
-            client, "P1", "client", false, "level", null, valueOnly: false, 3, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, "P1", "client", false, ["level"], valueOnly: false, 3, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         using var doc = JsonDocument.Parse(handler.LastRequestBody!);
@@ -524,7 +541,7 @@ public class PlayFabPlayerDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await PlayerDataCommandFactory.RunDeleteAsync(
-            client, "P1", "client", false, "a,b", OutputOptions.Json, new StringWriter(), new StringWriter(),
+            client, "P1", "client", false, ["a", "b"], OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
         Assert.Equal(0, exit);
@@ -542,27 +559,11 @@ public class PlayFabPlayerDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await PlayerDataCommandFactory.RunDeleteAsync(
-            client, "P1", "internal", true, "a", OutputOptions.Json, new StringWriter(), new StringWriter(),
+            client, "P1", "internal", true, ["a"], OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("/Admin/UpdateUserPublisherInternalData", handler.LastRequestUri);
-    }
-
-    [Fact]
-    public async Task RunDeleteAsync_EmptyKeys_ReturnsOne()
-    {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
-
-        var exit = await PlayerDataCommandFactory.RunDeleteAsync(
-            client, "P1", "client", false, "  ", OutputOptions.Json, new StringWriter(), stderr,
-            CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
-        Assert.Contains("--keys", stderr.ToString());
     }
 
     #endregion

@@ -2,10 +2,13 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Globalization;
+using System.Text.Json;
 using XboxDevCLI.Output;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated.Experimentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -53,7 +56,19 @@ internal static class ExperimentCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetExperimentsPath],
             Scope: "Reads all experiments configured for the resolved title.",
-            Output: "The title's scheduled, started, stopped, and completed experiments.",
+            Output: "A row for each of the title's scheduled, started, stopped, and completed experiments, with its "
+                + "name, state, type, dates, and ID. --output json writes the response as JSON, with each "
+                + "experiment's variants and settings.",
+            Terminal: TerminalView.Collection(
+                nameof(GetExperimentsResult.Experiments),
+                "experiment",
+                TerminalColumn.Of("NAME", nameof(Experiment.Name), 32),
+                TerminalColumn.Of("STATE", nameof(Experiment.State), 12),
+                TerminalColumn.Of("TYPE", nameof(Experiment.ExperimentType), 10),
+                new TerminalColumn("DATES", experiment => TerminalValues.DateRange(
+                    String(experiment, nameof(Experiment.StartDate)),
+                    String(experiment, nameof(Experiment.EndDate))).Range, 32),
+                TerminalColumn.Of("ID", nameof(Experiment.Id), 36)),
             Examples: [
                 "xbox playfab experiment list",
                 "xbox playfab experiment list --output table",
@@ -105,7 +120,9 @@ internal static class ExperimentCommandFactory
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetLatestScorecardPath],
             Scope: "Reads the latest scorecard for one experiment.",
-            Output: "The experiment scorecard, including metric results when available.",
+            Output: "The experiment's name, when its scorecard was generated, and a row for each variant with its "
+                + "player count and its metric's result. --output json writes the whole scorecard as JSON.",
+            Terminal: TerminalView.Rows(context => ScorecardRows(context.Payload)),
             Examples: [
                 "xbox playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555",
             ]));
@@ -134,29 +151,26 @@ internal static class ExperimentCommandFactory
     private static Command CreateTreatmentCommand()
     {
         var treatment = new Command("treatment", "Inspect treatment variants and variables assigned to an entity.");
-        var entityIdOption = RequiredOption("--entity-id", "Unique ID of the entity to look up treatment assignments for.");
-        var entityTypeOption = RequiredOption("--entity-type", "Entity type (e.g. 'title_player_account', 'title'). See the PlayFab built-in entity types.");
-
-        var command = new Command("get", "Get the treatment variants and variables assigned to an entity across all running experiments.")
-        {
-            entityIdOption,
-            entityTypeOption,
-        };
+        var command = new Command("get", "Get the treatment variants and variables assigned to an entity across all running experiments.");
+        var entityOptions = EntityOptions.AddTo(command, "The entity to look up treatment assignments for", EntityRequirement.Required, titleTarget: false);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
                 RunTreatmentAsync(
                     client,
-                    parseResult.GetValue(entityIdOption)!,
-                    parseResult.GetValue(entityTypeOption)!,
+                    entity!.Value.Id,
+                    entity.Value.Type,
                     output, stdout, stderr,
                     cancellationToken)));
 
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetTreatmentAssignmentPath],
             Scope: "Reads treatment assignments for one entity across running experiments.",
-            Output: "The entity's assigned variants and variables.",
+            Output: "The variants assigned to the entity, and a row for each variable with its value. "
+                + "--output json writes the response as JSON.",
+            Terminal: TerminalView.Rows(context => TreatmentRows(context.Payload)),
             Examples: [
+                "xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123",
                 "xbox playfab experiment treatment get --entity-id TITLEPLAYER123 --entity-type title_player_account",
             ]));
 
@@ -197,7 +211,14 @@ internal static class ExperimentCommandFactory
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetExclusionGroupsPath],
             Scope: "Reads all experiment exclusion groups configured for the resolved title.",
-            Output: "The title's experiment exclusion groups.",
+            Output: "A row for each of the title's experiment exclusion groups, with its name, description, and ID. "
+                + "--output json writes the response as JSON.",
+            Terminal: TerminalView.Collection(
+                nameof(GetExclusionGroupsResult.ExclusionGroups),
+                "exclusion group",
+                TerminalColumn.Of("NAME", nameof(ExperimentExclusionGroup.Name), 32),
+                TerminalColumn.Of("DESCRIPTION", nameof(ExperimentExclusionGroup.Description), 40),
+                TerminalColumn.Of("GROUP ID", nameof(ExperimentExclusionGroup.ExclusionGroupId), 36)),
             Examples: [
                 "xbox playfab experiment exclusion-group list",
                 "xbox playfab experiment exclusion-group list --output table",
@@ -225,6 +246,90 @@ internal static class ExperimentCommandFactory
         var request = new GetExclusionGroupsRequest();
         return await RunAsync(client, GetExclusionGroupsPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
     }
+
+    #endregion
+
+    #region Terminal views
+
+    /// <summary>A scorecard: which experiment, how fresh it is, then each variant's players and result.</summary>
+    internal static IEnumerable<StatusRow> ScorecardRows(JsonElement payload)
+    {
+        if (TerminalValues.Read(payload, nameof(GetLatestScorecardResult.Scorecard)) is not { ValueKind: JsonValueKind.Object } scorecard)
+        {
+            yield return StatusRow.Field("Scorecard", Line.Styled("No scorecard yet.", StyleNames.GridDetail));
+            yield break;
+        }
+
+        yield return StatusRow.Field("Experiment", Text(scorecard, nameof(Scorecard.ExperimentName)).In(StyleNames.GridValueSubject));
+        yield return StatusRow.Field(
+            "Generated",
+            TerminalValues.Read(scorecard, nameof(Scorecard.DateGenerated)) is { } generated ? TerminalValues.Time(generated) : TerminalValues.Missing,
+            Text(scorecard, nameof(Scorecard.LatestJobStatus)));
+        yield return StatusRow.Field("Events", Text(scorecard, nameof(Scorecard.EventsProcessed)));
+        if (TerminalValues.Read(scorecard, nameof(Scorecard.SampleRatioMismatch)) is { ValueKind: JsonValueKind.True })
+        {
+            yield return StatusRow.Warning("Sample ratio", "Mismatch", "Variants didn't get the traffic they were allocated");
+        }
+
+        if (TerminalValues.Read(scorecard, nameof(Scorecard.ScorecardDataRows)) is { ValueKind: JsonValueKind.Array } rows)
+        {
+            foreach (var row in rows.EnumerateArray())
+            {
+                var players = TerminalValues.Read(row, nameof(ScorecardDataRow.PlayerCount)) is { ValueKind: JsonValueKind.Number } count
+                    ? TerminalValues.Count((int)count.GetDouble(), "player")
+                    : TerminalValues.Missing;
+                var control = TerminalValues.Read(row, nameof(ScorecardDataRow.IsControl)) is { ValueKind: JsonValueKind.True }
+                    ? Line.Plain("control")
+                    : null;
+                yield return StatusRow.Field(
+                    String(row, nameof(ScorecardDataRow.VariantName)) ?? "-",
+                    players,
+                    Line.Join([control, Metric(row)]));
+            }
+        }
+    }
+
+    /// <summary>The variants an entity is in, then each variable it gets.</summary>
+    internal static IEnumerable<StatusRow> TreatmentRows(JsonElement payload)
+    {
+        var assignment = TerminalValues.Read(payload, nameof(GetTreatmentAssignmentResult.TreatmentAssignment));
+        var variants = assignment is { } value ? TerminalValues.Read(value, nameof(TreatmentAssignment.Variants)) : null;
+        yield return StatusRow.Field("Variants", variants is { } names ? TerminalValues.Text(names) : TerminalValues.Missing);
+
+        if (assignment is { } found
+            && TerminalValues.Read(found, nameof(TreatmentAssignment.Variables)) is { ValueKind: JsonValueKind.Array } variables)
+        {
+            foreach (var variable in variables.EnumerateArray())
+            {
+                yield return StatusRow.Field(String(variable, nameof(Variable.Name)) ?? "-", Text(variable, nameof(Variable.Value)));
+            }
+        }
+    }
+
+    // A variant's metric, as in "Retention 0.42 · Significant".
+    private static Line? Metric(JsonElement row)
+    {
+        if (TerminalValues.Read(row, nameof(ScorecardDataRow.MetricDataRows)) is not { ValueKind: JsonValueKind.Object } metric)
+        {
+            return null;
+        }
+
+        var value = TerminalValues.Read(metric, nameof(MetricData.Value)) is { ValueKind: JsonValueKind.Number } number
+            ? number.GetDouble().ToString("0.####", CultureInfo.InvariantCulture)
+            : null;
+        return Line.Join([
+            Line.Plain(string.Join(' ', new[] { String(metric, nameof(MetricData.Name)), value }.Where(part => part is not null))),
+            String(metric, nameof(MetricData.StatSigLevel)) is { } level ? Line.Plain(level) : null,
+        ]);
+    }
+
+    private static Line Text(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
+
+    private static string? String(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     #endregion
 }

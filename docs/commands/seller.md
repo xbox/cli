@@ -32,7 +32,8 @@ If you belong to several sellers and one is missing, see
 | Option | Description |
 | --- | --- |
 | `--base-url <url>` | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
-| `--output <format>` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
-`seller list` accepts `--output table`, with `SELLER ID` and `NAME` columns. A failure exits `1`
-with the error on stderr.
+By default, `seller list` shows each seller's name and seller ID. `--output json` writes a JSON
+object with a `sellers` array. `seller list` accepts `--output table`, with `SELLER ID` and `NAME`
+columns. A failure exits `1` with the error on stderr.

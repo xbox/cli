@@ -34,7 +34,7 @@ Each command acts on one seller, from `--seller-id` or your saved seller; see
 | `--seller-id <id>` | all | If not saved | Partner Center seller ID. |
 | `--base-url <url>` | all | No | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
 | `--confirm`, `--yes`, `-y` | `create` | No | Create the sandbox without the confirmation prompt. |
-| `--output <format>` | all | No | `json` (default) or `json-compact`; `table` on `list` and `get` only. |
+| `--output <format>` | all | No | `terminal` (default), `json`, or `json-compact`; `table` on `list` and `get` only. |
 
 Pass a `sandboxId` from `list` to other commands, such as the [`xbl`](xbl.md) commands'
 `--sandbox-id` option.
@@ -79,7 +79,10 @@ confirmation prompt.
 
 ## Output
 
-`sandbox get` writes one sandbox:
+By default, `sandbox get` shows the sandbox's ID, type, and seller ID, and `sandbox list` shows
+each sandbox's ID, type, and whether it's global, a row each.
+
+With `--output json`, `sandbox get` writes one sandbox:
 
 ```json
 { "sandboxId": "ABCDEF.58", "type": "Isolated", "sellerId": "1234567", "global": false }
@@ -92,7 +95,7 @@ confirmation prompt.
 | `sellerId` | The owning seller, or `null` for a global sandbox. |
 | `global` | `true` for a global sandbox, such as `RETAIL`. |
 
-`sandbox list` writes a `sandboxes` array of the same objects:
+and `sandbox list` writes a `sandboxes` array of the same objects:
 
 ```json
 {
@@ -123,7 +126,8 @@ xbox sandbox create ABCDEF.1 --seller-id 1234567
 
 The command sends the request once and waits up to two minutes for the creation job, retrying
 brief failures reading the job, such as throttling or a dropped connection. When the
-job succeeds, it writes the new sandbox in the same shape as `sandbox get`. The job ID,
+job succeeds, it shows the new sandbox, which `--output json` writes in the same shape as
+`sandbox get`. The job ID,
 correlation ID, and what to check next go to stderr. When the exit code is `3` or `4`, check with
 `sandbox get <sandbox-id>`, and don't run the command again: the sandbox can still be created after
 the command exits. When the exit code is `2` with `--free-number`, run the command again with the
@@ -133,15 +137,17 @@ sandbox ID it chose instead of `--free-number`, so it can't create a second sand
 | --- | --- |
 | `0` | The sandbox was created. |
 | `1` | The sandbox wasn't created: the input or confirmation was refused, the request wasn't sent, or the service rejected it. Fix the problem and run the command again. |
-| `2` | The creation job failed, such as when the sandbox already exists. The job, with its `errors`, is written to stdout. |
+| `2` | The creation job failed, such as when the sandbox already exists. stdout names the sandbox and the job; `--output json` writes the job, with its `errors`. |
 | `3` | The request was sent, but its outcome is unknown. Check with `sandbox get`. |
 | `4` | The job was accepted, but the wait ended before the sandbox was confirmed. Nothing is written to stdout. Check with `sandbox get`. |
+| `130` | You pressed Ctrl+C at the confirmation prompt. The sandbox wasn't created. |
 
 ## Errors
 
-A failure writes text to stderr, whatever `--output` is: the correlation ID, guidance for the
-HTTP status, and the service's error detail when there is one. `--verbose` adds the response
-body. The wording might change between releases.
+A failure writes to stderr: guidance for the HTTP status, then the status, the service's error
+detail when there is one, and the correlation ID, a row each, whatever `--output` is. `--verbose`
+adds the response body.
+The wording might change between releases.
 
 ## Examples
 

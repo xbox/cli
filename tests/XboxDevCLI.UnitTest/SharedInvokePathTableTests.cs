@@ -47,7 +47,7 @@ public class SharedInvokePathTableTests
     {
         var (exit, stdout, _) = await RunAsync(
             BuildListResponse,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list", "--output", "table"]);
+            ["playfab", "mps", "build", "list", "--output", "table", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.False(
@@ -62,7 +62,7 @@ public class SharedInvokePathTableTests
     {
         var (exit, stdout, _) = await RunAsync(
             BuildGetResponse,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "get", "--body", """{"BuildId":"b1"}""", "--output", "table"]);
+            ["playfab", "mps", "build", "get", "--body", """{"BuildId":"b1"}""", "--output", "table", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.False(stdout.TrimStart().StartsWith('{'), $"Expected a table, got JSON:\n{stdout}");
@@ -75,13 +75,13 @@ public class SharedInvokePathTableTests
         Assert.Contains("Deployed", lines[2], StringComparison.Ordinal);
     }
 
-    /// <summary>Without <c>--output table</c> the same command must still produce JSON.</summary>
+    /// <summary>With <c>--output json</c> the same command still produces JSON.</summary>
     [Fact]
-    public async Task SharedPath_StillDefaultsToJson()
+    public async Task SharedPath_WritesJsonForOutputJson()
     {
         var (exit, stdout, _) = await RunAsync(
             BuildListResponse,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list"]);
+            ["playfab", "mps", "build", "list", "--playfab-title-id", "ABC123", "--output", "json"]);
 
         Assert.Equal(0, exit);
         Assert.StartsWith("{", stdout.TrimStart(), StringComparison.Ordinal);
@@ -109,7 +109,7 @@ public class SharedInvokePathTableTests
         try
         {
             var exit = await Program.Main(
-                ["--playfab-title-id", "ABC123", "playfab", "api", "/Admin/GetTitleData", "--output", "table"]);
+                ["playfab", "api", "/Admin/GetTitleData", "--output", "table", "--playfab-title-id", "ABC123"]);
 
             Assert.Equal(1, exit);
             Assert.Contains("is not available for this command", stderr.ToString(), StringComparison.Ordinal);
@@ -308,8 +308,8 @@ public class SharedInvokePathTableTests
 
         var (exit, stdout, _) = await RunAsync(
             Response,
-            ["--playfab-title-id", "ABC123", "playfab", "file", "list",
-             "--entity-id", "E1", "--entity-type", "title", "--output", "table"]);
+            ["playfab", "file", "list",
+             "--entity-id", "E1", "--entity-type", "title", "--output", "table", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.False(
@@ -319,17 +319,17 @@ public class SharedInvokePathTableTests
         Assert.Contains("save.dat", stdout, StringComparison.Ordinal);
     }
 
-    /// <summary>The same command still produces JSON when no table is asked for.</summary>
+    /// <summary>The same command still produces JSON when JSON is asked for.</summary>
     [Fact]
-    public async Task HelperPath_StillDefaultsToJson()
+    public async Task HelperPath_StillWritesJson()
     {
         const string Response =
             """{"code":200,"status":"OK","data":{"Metadata":{"save.dat":{"FileName":"save.dat"}}}}""";
 
         var (exit, stdout, _) = await RunAsync(
             Response,
-            ["--playfab-title-id", "ABC123", "playfab", "file", "list",
-             "--entity-id", "E1", "--entity-type", "title"]);
+            ["playfab", "file", "list",
+             "--entity-id", "E1", "--entity-type", "title", "--playfab-title-id", "ABC123", "--output", "json"]);
 
         Assert.Equal(0, exit);
         Assert.StartsWith("{", stdout.TrimStart(), StringComparison.Ordinal);
@@ -353,7 +353,7 @@ public class SharedInvokePathTableTests
 
         var (exit, stdout, stderr) = await RunAsync(
             Response,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list", "--output", "table"]);
+            ["playfab", "mps", "build", "list", "--output", "table", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.Contains("combat-sandbox", stdout, StringComparison.Ordinal);
@@ -379,7 +379,7 @@ public class SharedInvokePathTableTests
 
         var (exit, stdout, stderr) = await RunAsync(
             Response,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list", "--output", "table", "--verbose"]);
+            ["playfab", "mps", "build", "list", "--output", "table", "--verbose", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.Contains("combat-sandbox", stdout, StringComparison.Ordinal);
@@ -402,7 +402,7 @@ public class SharedInvokePathTableTests
 
         var (exit, stdout, stderr) = await RunAsync(
             response,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list", "--output", "table"]);
+            ["playfab", "mps", "build", "list", "--output", "table", "--playfab-title-id", "ABC123"]);
 
         Assert.Equal(0, exit);
         Assert.Contains("combat-sandbox", stdout, StringComparison.Ordinal);
@@ -418,7 +418,7 @@ public class SharedInvokePathTableTests
 
         var (exit, stdout, stderr) = await RunAsync(
             Response,
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list"]);
+            ["playfab", "mps", "build", "list", "--playfab-title-id", "ABC123", "--output", "json"]);
 
         Assert.Equal(0, exit);
         Assert.Contains("\"SkipToken\": \"page2\"", stdout, StringComparison.Ordinal);

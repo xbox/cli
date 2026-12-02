@@ -51,16 +51,16 @@ internal static class XboxLiveChangeDescriptions
         };
 
     /// <summary>
-    /// Adds descriptions to a sandbox's status from its newest history page, and returns any note
-    /// for stderr about what the descriptions don't cover.
+    /// Adds descriptions to a sandbox's status from the newest page of its history,
+    /// <paramref name="entries"/>, and returns any note for stderr about what the descriptions don't
+    /// cover. <paramref name="wholeHistory"/> says no other page follows.
     /// </summary>
     public static (XboxLiveConfigurationStatus Status, IReadOnlyList<string> Notes) Describe(
         XboxLiveConfigurationStatus status,
-        XboxLiveConfigurationHistoryPage history,
-        DateTimeOffset? now = null)
+        IReadOnlyList<XboxLiveHistoryEntry> entries,
+        bool wholeHistory)
     {
         string sandbox = status.Sandbox ?? string.Empty;
-        IReadOnlyList<XboxLiveHistoryEntry> entries = history.Entries ?? [];
 
         // The draft's saves are the sandbox's own saves newer than its last publish, including a
         // save whose sandbox is unknown. A copy replaced the draft with another sandbox's, and the
@@ -98,12 +98,12 @@ internal static class XboxLiveChangeDescriptions
         // status read, or, for a sandbox never published, when it's the whole history. A new
         // sandbox has an empty published version that no publish entry describes.
         bool complete = (lastPublish is not null && lastPublish.Version == status.Published?.Version)
-            || (lastPublish is null && !reachedCopy && history.ContinuationToken is null);
+            || (lastPublish is null && !reachedCopy && wholeHistory);
         // The latest save isn't described: pending while it's recent, and unavailable after that.
-        bool undescribed = IsPending(status.Draft?.Version, entries, history.ContinuationToken is null);
+        bool undescribed = IsPending(status.Draft?.Version, entries, wholeHistory);
         bool pending = undescribed
             && status.Draft?.Time is { } saved
-            && (now ?? DateTimeOffset.UtcNow) - saved < PendingWindow;
+            && DateTimeOffset.UtcNow - saved < PendingWindow;
         var notes = new List<string>();
         var documents = status.Documents?
             .Select(document => IsSame(document) ? document : DescribeDocument(document, saves, pending, complete && !undescribed))

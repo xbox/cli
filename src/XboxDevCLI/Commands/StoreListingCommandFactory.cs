@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -73,15 +74,16 @@ internal static partial class StoreListingCommandFactory
             GetAsync(result, game, language, seller, baseUrl, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "The Store listing of the game chosen by --store-id or --xbox-title-id, in the language chosen by "
+            Scope: "The Store listing of the game chosen by --store-id or --title-id, in the language chosen by "
                 + "--language, for the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "A JSON object with storeId, language, title (the product name), description, and features "
-                + "(the product features). Text that isn't set is an empty string, or an empty features array, and "
+            Output: "The listing's title (the product name), language, Store ID, description, and features (the product "
+                + "features), a feature a line. --output json writes a JSON object with storeId, language, title, "
+                + "description, and features. Text that isn't set is an empty string, or an empty features array, and "
                 + "stderr names it.",
             Examples:
             [
                 "xbox store-listing get --store-id 9N0000000000 --language en-us",
-                "xbox store-listing get --xbox-title-id 1234ABCD --language fr-fr --seller-id 1234567",
+                "xbox store-listing get --title-id 1234ABCD --language fr-fr --seller-id 1234567",
             ],
             LearnMore:
             [
@@ -92,7 +94,8 @@ internal static partial class StoreListingCommandFactory
                 "Fails (HTTP 502) when Partner Center doesn't support the language code.",
                 "If you belong to several sellers, Partner Center reads the game from the seller you last selected there, "
                     + "whatever --seller-id says.",
-            ]));
+            ],
+            Terminal: ListingView));
     }
 
     private static async Task<int> GetAsync(
@@ -125,13 +128,12 @@ internal static partial class StoreListingCommandFactory
             }
 
             WriteUnsetText(json, language);
-            Console.WriteLine(Program.FormatOutput(json, OutputOptions.From(result).IsCompact, dataOnly: false));
+            ResultWriter.Write(json, OutputOptions.From(result), Console.Out, Console.Error, envelope: false);
             return 0;
         }
         catch (XboxPartnerApiException exception) when (DescribeFailure(exception, storeId, language) is { } diagnosis)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(exception.CorrelationId, Console.Error);
-            XboxPartnerCommandSupport.WriteGatewayError(exception, result, diagnosis);
+            XboxPartnerCommandSupport.WriteGatewayError(exception, result, diagnosis, exception.CorrelationId);
             return 1;
         }
         // Only the service's failures, a response that couldn't be read, and a request timeout, which cancels without the
@@ -163,6 +165,43 @@ internal static partial class StoreListingCommandFactory
             _ => null,
         };
 
+    /// <summary>A Store listing: its title, language, and Store ID, then its description and features, a line each.</summary>
+    private static TerminalView ListingView { get; } = TerminalView.Rows(context =>
+    {
+        var listing = context.Payload;
+        List<StatusRow> rows =
+        [
+            StatusRow.Field("Title", Text(listing, "title").In(StyleNames.GridValueSubject)),
+            StatusRow.Field("Language", Text(listing, "language")),
+            StatusRow.Field("Store ID", Text(listing, "storeId")),
+        ];
+        rows.AddRange(Lines("Description", [XboxPartnerCommandSupport.ReadString(listing, "description")]));
+        rows.AddRange(Lines(
+            "Features",
+            TerminalValues.Read(listing, "features") is { ValueKind: JsonValueKind.Array } features
+                ? [.. features.EnumerateArray().Where(feature => feature.ValueKind == JsonValueKind.String).Select(feature => feature.GetString())]
+                : []));
+        return rows;
+    });
+
+    private static Line Text(JsonElement listing, string property) =>
+        XboxPartnerCommandSupport.ReadString(listing, property) is { Length: > 0 } value ? value : TerminalValues.Missing;
+
+    // Text of several lines, labeled on its first, or a dash when there's none.
+    private static IEnumerable<StatusRow> Lines(string label, IEnumerable<string?> texts)
+    {
+        var lines = texts
+            .SelectMany(text => TerminalText.MultiLine(text).ReplaceLineEndings("\n").Split('\n'))
+            .Where(line => line.Trim().Length > 0)
+            .ToList();
+        if (lines.Count == 0)
+        {
+            return [StatusRow.Field(label, TerminalValues.Missing)];
+        }
+
+        return lines.Select((line, index) => StatusRow.Field(index == 0 ? label : string.Empty, line));
+    }
+
     /// <summary>Names on stderr the listing's text that isn't set, so an incomplete listing stands out.</summary>
     private static void WriteUnsetText(string json, string language)
     {
@@ -186,7 +225,7 @@ internal static partial class StoreListingCommandFactory
 
         if (unset.Count > 0)
         {
-            Console.Error.WriteLine($"Not set in the {language} listing: {string.Join(", ", unset)}.");
+            ErrorWriter.WriteWarning($"Not set in the {language} listing: {string.Join(", ", unset)}.", Console.Error);
         }
     }
 }

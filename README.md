@@ -30,9 +30,9 @@ you work with, and list its games:
 
 ```bash
 xbox auth login
-xbox seller list --output table
+xbox seller list
 xbox context set seller-id 1234567
-xbox game list --output table
+xbox game list
 ```
 
 [Getting started](docs/getting-started.md) explains each step. To work with a
@@ -68,12 +68,14 @@ Start at the [documentation index](docs/README.md), or run `xbox --help`. The
 
 ## AI agents
 
-Add this to your agent's instructions, such as `AGENTS.md`:
+The CLI includes an agent skill, printed by `xbox --skill`, that teaches an AI agent to use the
+CLI. Add this to your agent's instructions, such as `AGENTS.md`:
 
 ```markdown
-Before running the `xbox` CLI, read and follow
-https://github.com/xbox/cli/blob/main/docs/cli-for-agents.md
+Before running `xbox`, run `xbox --skill` and follow it.
 ```
+
+See [Using the XBOX CLI from agents](docs/cli-for-agents.md) for more.
 
 ## Support and security
 

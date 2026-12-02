@@ -1,17 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.CommandLine;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Configuration;
-using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
-using XboxDevCLI.Services;
+using XboxDevCLI.Presentation;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -143,9 +140,9 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
 
     [Theory]
     [InlineData("PublicKeyEncryption", false, "http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag",
-        "Warning: JKU is strongly recommended.", "relying-party", "save", "api.nodpublishers.com", "--jku-enabled", "false")]
+        "! JKU is strongly recommended.", "relying-party", "save", "api.nodpublishers.com", "--jku-enabled", "false")]
     [InlineData("PublicKeyEncryption", true, "http://schemas.microsoft.com/xbox/2013/03/claims/user/pwid",
-        "Warning: the User Pairwise ID (upi) claim", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "-y")]
+        "! The User Pairwise ID (upi) claim", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "-y")]
     [InlineData("SharedKeyEncryption", false, "http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag",
         null, "relying-party", "save", "api.nodpublishers.com", "--lifetime-hours", "4")]
     public async Task RelyingPartyWrites_WarnAsPartnerCenterDoes(
@@ -158,7 +155,7 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         string[] warnings =
-            [.. run.Stderr.Split(Environment.NewLine).Where(line => line.StartsWith("Warning: ", StringComparison.Ordinal))];
+            [.. run.Stderr.Split(Environment.NewLine).Where(line => line.StartsWith("! ", StringComparison.Ordinal))];
         Assert.Equal(warning is null ? 0 : 1, warnings.Length);
         Assert.All(warnings, line => Assert.StartsWith(warning!, line, StringComparison.Ordinal));
     }
@@ -187,6 +184,22 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         Assert.Matches(header, lines[0]);
         Assert.Matches(first, lines[^2]);
         Assert.Matches(second, lines[^1]);
+    }
+
+    [Fact]
+    public async Task RelyingPartyGet_ListsEveryClaim_SoSaveCanBeGivenThemAll()
+    {
+        string party = RelyingParty().Replace(
+            "\"claims\":[\"http://schemas.microsoft.com/xbox/2011/07/claims/user/agegroup\"]",
+            "\"claims\":[\"urn:nod:a\",\"urn:nod:b\"]",
+            StringComparison.Ordinal);
+
+        var run = await InvokeAsync(new RoutingHttpHandler(_ => RoutingHttpHandler.Json(party)), "relying-party", "get", "api.nodpublishers.com");
+
+        Assert.Equal(0, run.ExitCode);
+        var lines = run.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains(lines, line => System.Text.RegularExpressions.Regex.IsMatch(line, "^Claims +urn:nod:a$"));
+        Assert.Contains(lines, line => System.Text.RegularExpressions.Regex.IsMatch(line, "^ +urn:nod:b$"));
     }
 
     [Theory]
@@ -265,9 +278,39 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
 
         Assert.Equal(1, run.ExitCode);
         Assert.Empty(run.Stdout);
-        var error = JsonDocument.Parse(run.Stderr).RootElement;
-        Assert.Equal(status, error.GetProperty("status").GetInt32());
-        Assert.Equal(code, error.GetProperty("code").GetString());
+        using JsonDocument error = JsonDocument.Parse(run.Stderr);
+        Assert.Equal(status, error.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal(code, error.RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task ARefusal_IsTheServicesJsonError_ForJsonOutput()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(
+            """{"status":400,"title":"Refused.","detail":"The name is too long.","code":"invalid_request","errors":{"name":["Too long."]},"traceId":"private"}""",
+            HttpStatusCode.BadRequest));
+
+        var run = await InvokeAsync(handler, ["relying-party", "get", "rp://api.nodpublishers.com/", "--output", "json"]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Equal(
+            """
+            {
+              "status": 400,
+              "title": "Refused.",
+              "detail": "The name is too long.",
+              "code": "invalid_request",
+              "correlationId": "response-correlation",
+              "errors": {
+                "name": [
+                  "Too long."
+                ]
+              }
+            }
+
+            """.ReplaceLineEndings(),
+            run.Stderr);
     }
 
     [Theory]
@@ -290,25 +333,25 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         Assert.Equal(1, run.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Empty(run.Stdout);
-        var error = JsonDocument.Parse(run.Stderr).RootElement;
-        Assert.Equal(code, error.GetProperty("code").GetString());
-        Assert.StartsWith($"The service's detail. {next}", error.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(code, TestAccountCommandTests.Row(run.Stderr, "Code"));
+        Assert.StartsWith(
+            $"The service's detail. {next}", TestAccountCommandTests.Row(run.Stderr, "Detail"), StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData(
         HttpStatusCode.BadGateway, """{"status":502}""",
-        "It is unknown whether relying party rp://api.nodpublishers.com/ was created. Check with: xbox xbl relying-party "
+        "! Request | Outcome unknown | It is unknown whether relying party rp://api.nodpublishers.com/ was created\nCheck with: xbox xbl relying-party "
             + "get rp://api.nodpublishers.com/ --seller-id 1234567. Running the same create again is safe",
         "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "-y")]
     [InlineData(
         HttpStatusCode.OK, "not json",
-        "It is unknown whether relying party api.nodpublishers.com was changed. Check with: xbox xbl relying-party get "
+        "! Request | Outcome unknown | It is unknown whether relying party api.nodpublishers.com was changed\nCheck with: xbox xbl relying-party get "
             + "api.nodpublishers.com --seller-id 1234567. Running the same save again is safe.",
         "relying-party", "save", "api.nodpublishers.com", "--lifetime-hours", "4")]
     [InlineData(
         HttpStatusCode.GatewayTimeout, """{"status":504}""",
-        "It is unknown whether business partner 'Nod Arena services' was created. Check with: xbox xbl business-partner "
+        "! Request | Outcome unknown | It is unknown whether business partner 'Nod Arena services' was created\nCheck with: xbox xbl business-partner "
             + "list --seller-id 1234567. Don't run the create again until you've checked: another create adds a second "
             + "business partner.",
         "business-partner", "create", "--name", "Nod Arena services", "-y")]
@@ -322,30 +365,8 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, run.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Empty(run.Stdout);
-        Assert.Contains(expected, run.Stderr, StringComparison.Ordinal);
+        Assert.Contains(expected, StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
         Assert.Contains("response-correlation", run.Stderr, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData(HttpRequestError.NameResolutionError, 1,
-        "Request failed: The connection failed. The request didn't reach the service, so no relying party was created.",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "-y")]
-    [InlineData(HttpRequestError.SecureConnectionError, 1,
-        "Request failed: The connection failed. The request didn't reach the service, so no business partner was created.",
-        "business-partner", "create", "--name", "Nod Arena services", "-y")]
-    [InlineData(HttpRequestError.ConnectionError, 3,
-        "It is unknown whether business partner 'Nod Arena services' was created.",
-        "business-partner", "create", "--name", "Nod Arena services", "-y")]
-    public async Task ATransportFailure_LeavesTheOutcomeUnknown_UnlessTheRequestNeverReachedTheService(
-        HttpRequestError error, int exitCode, string expected, params string[] arguments)
-    {
-        var handler = new RoutingHttpHandler(_ => throw new HttpRequestException(error, "The connection failed."));
-
-        var run = await InvokeAsync(handler, Prepare(arguments));
-
-        Assert.Equal(exitCode, run.ExitCode);
-        Assert.Empty(run.Stdout);
-        Assert.Contains(expected, run.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -384,42 +405,12 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         return [.. arguments.Select(argument => argument.Replace("{pem}", pem).Replace("{cer}", cer))];
     }
 
-    private static async Task<Run> InvokeAsync(HttpMessageHandler handler, params string[] arguments)
+    private static Task<XboxLiveWebServiceCommandTests.Run> InvokeAsync(HttpMessageHandler handler, params string[] arguments)
     {
-        RootCommand root = Program.BuildRootCommand();
-        Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
-        var dependencies = new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, () => false);
-        xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "relying-party"));
-        xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "business-partner"));
-        xbl.Subcommands.Add(RelyingPartyCommandFactory.Create(dependencies));
-        xbl.Subcommands.Add(BusinessPartnerCommandFactory.Create(dependencies));
-        CommandErrorBoundary.Install(root);
-
-        TextWriter originalOut = Console.Out;
-        TextWriter originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        using var httpClient = new HttpClient(handler, disposeHandler: false);
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-        Program.XboxPartnerClientFactory = _ => new XboxPartnerClient(
-            new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["XboxPartner:BaseUrl"] = "https://gateway.example" })
-                .Build(),
-            httpClient,
-            () => Task.FromResult<string?>("caller-token"));
-        try
-        {
-            int exitCode = await root.Parse(["xbl", .. arguments], Program.NoResponseFileConfig).InvokeAsync();
-            return new Run(exitCode, stdout.ToString(), stderr.ToString());
-        }
-        finally
-        {
-            Program.XboxPartnerClientFactory = null;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
+        var dependencies = new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => false });
+        return XboxLiveWebServiceCommandTests.InvokeXblAsync(
+            handler,
+            [RelyingPartyCommandFactory.Create(dependencies), BusinessPartnerCommandFactory.Create(dependencies)],
+            arguments);
     }
-
-    private sealed record Run(int ExitCode, string Stdout, string Stderr);
 }

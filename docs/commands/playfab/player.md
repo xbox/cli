@@ -17,7 +17,7 @@ Read a player's account information.
 `player account get` requires `--playfab-id`, and doesn't accept `--output table`.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab player account get --playfab-id PLAYER123
+xbox playfab player account get --playfab-id PLAYER123 --playfab-title-id ABC123
 ```
 
 ## Which ID to pass
@@ -29,8 +29,8 @@ PlayFab also gives every player a **title player account ID**. It looks the same
 hexadecimal characters, and Game Manager shows both, but `GetUserAccountInfo` rejects it:
 
 ```console
-$ xbox --playfab-title-id ABC123 playfab player account get --playfab-id TITLEPLAYER123
-{"code":400,"status":"BadRequest","error":"AccountNotFound","errorCode":1001,"errorMessage":"User not found"}
+$ xbox playfab player account get --playfab-id TITLEPLAYER123 --playfab-title-id ABC123
+✗ AccountNotFound  User not found              HTTP 400 · code 1001
 ```
 
 If a lookup fails for a player you know exists, check that you passed the master player
@@ -41,12 +41,13 @@ as an XBOX user ID. Find the player in Game Manager to get their PlayFab ID firs
 
 ## What comes back
 
-The response is the player's full account record, including every linked platform account
-and the title player account ID that other commands, such as
-[`playfab file`](file.md), take:
+By default, the command shows the player's display name, their PlayFab ID and title player
+account ID, and which platform accounts they've linked. Other commands, such as
+[`playfab file`](file.md), take the title player account ID. `--output json` writes the
+player's full account record, including each linked platform account's IDs:
 
 ```bash
-xbox --playfab-title-id ABC123 --data-only playfab player account get --playfab-id PLAYER123
+xbox playfab player account get --playfab-id PLAYER123 --playfab-title-id ABC123 --output json --data-only
 ```
 
 ```json

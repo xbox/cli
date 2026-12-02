@@ -56,10 +56,10 @@ These commands accept `--output table`; the others don't. See
 | `playfab cloudscript classic version list` | `VERSION`, `PUBLISHED REVISION`, `LATEST REVISION` |
 | `playfab cloudscript function list` | `FUNCTION NAME` |
 
-To see a registration's URL and other details, use JSON output.
+JSON output also shows each registration's other details, such as an HTTP function's URL.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript classic version list --output table
+xbox playfab cloudscript classic version list --output table --playfab-title-id ABC123
 ```
 
 ```text
@@ -74,49 +74,49 @@ VERSION  PUBLISHED REVISION  LATEST REVISION
 Check the published version, and read a revision:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript classic version list
-xbox --playfab-title-id ABC123 playfab cloudscript classic revision get --version 1 --revision 2
+xbox playfab cloudscript classic version list --playfab-title-id ABC123
+xbox playfab cloudscript classic revision get --version 1 --revision 2 --playfab-title-id ABC123
 ```
 
 Upload `main.js` as a new revision:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript classic revision create --file main.js
+xbox playfab cloudscript classic revision create --file main.js --playfab-title-id ABC123
 ```
 
 `create` returns the new revision's `Version` and `Revision`. After you review the revision,
 publish it with those numbers:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript classic revision publish --version 1 --revision 3
+xbox playfab cloudscript classic revision publish --version 1 --revision 3 --playfab-title-id ABC123
 ```
 
 List HTTP function registrations:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript function list --type http
+xbox playfab cloudscript function list --type http --playfab-title-id ABC123
 ```
 
 Register a function whose key is in `function-key.txt`:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript function register --type http --name MatchWebhook --url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file ./function-key.txt
+xbox playfab cloudscript function register --type http --name MatchWebhook --url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file ./function-key.txt --playfab-title-id ABC123
 ```
 
 To read the key from stdin instead, such as from a secret store:
 
 ```bash
-get-function-key | xbox --playfab-title-id ABC123 playfab cloudscript function register --type http --name MatchWebhook --url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file -
+get-function-key | xbox playfab cloudscript function register --type http --name MatchWebhook --url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file - --playfab-title-id ABC123
 ```
 
 Register a function that needs no key:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript function register --type http --name PublicStatus --url https://nodpublishers.azurewebsites.net/api/PublicStatus
+xbox playfab cloudscript function register --type http --name PublicStatus --url https://nodpublishers.azurewebsites.net/api/PublicStatus --playfab-title-id ABC123
 ```
 
 Unregister `MatchWebhook`:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab cloudscript function unregister --name MatchWebhook
+xbox playfab cloudscript function unregister --name MatchWebhook --playfab-title-id ABC123
 ```

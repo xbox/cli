@@ -22,18 +22,6 @@ removed in the next one.
 
 ## Signing in and permissions
 
-### Some commands don't work yet with a personal Microsoft account
-
-**Fixed**
-
-When you sign in with a personal Microsoft account rather than a work or school account,
-commands for XBOX services configuration, test accounts, packages, playtests, and audiences
-don't work. The XBOX services configuration and test account commands fail with HTTP 502,
-reported as the service being unavailable, but retrying doesn't help.
-
-**Workaround:** join your seller in Partner Center with a work or school account, and sign
-in to the CLI with that account.
-
 ### `xbox game`, `xbox xbl`, and similar commands don't accept service principals yet
 
 A service principal can sign in, but the `audience`, `game`, `package`, `playtest`, `sandbox`,
@@ -137,11 +125,15 @@ instead, which requires `--confirm` and the title passed with `--playfab-title-i
 Other commands that delete something ask before they run, or refuse without `--confirm`. These
 two delete the keys you name immediately.
 
-### `--keys` and `--member-ids` take comma-separated lists
+### `--keys` takes a comma-separated list
 
-`--keys` on `xbox playfab title-data` and `xbox playfab player-data`, and `--member-ids` on
-[`xbox playfab group member`](commands/playfab/group.md), take comma-separated lists. They'll
-change to repeated options, so scripts that use them will need updating.
+**Fixed**
+
+Use `--key` instead, once for each key: `--key level --key legacyFlag`. A comma is now part
+of the value, so `--key level,legacyFlag` names one key.
+
+`--keys` on `xbox playfab title-data` and `xbox playfab player-data` takes a comma-separated
+list. It'll change to a repeated option, so scripts that use it will need updating.
 
 Until then, `--keys` can't name a key that contains a comma. To read one, pass it with
 `--key`, which takes the name whole, but `delete` has only `--keys`.
@@ -151,15 +143,23 @@ Until then, `--keys` can't name a key that contains a comma. To read one, pass i
 with `/Admin/SetTitleInternalData` instead for internal title data:
 
 ```bash
-echo '{"Key":"Level,Bonus","Value":null}' | xbox --playfab-title-id ABC123 playfab api /Admin/SetTitleData --body-file -
+echo '{"Key":"Level,Bonus","Value":null}' | xbox playfab api /Admin/SetTitleData --body-file - --playfab-title-id ABC123
 ```
 
 For player data, list the key in `KeysToRemove`, using the update API for the data's
 visibility from [Player data](commands/playfab/player-data.md):
 
 ```bash
-echo '{"PlayFabId":"PLAYER123","KeysToRemove":["Level,Bonus"]}' | xbox --playfab-title-id ABC123 playfab api /Admin/UpdateUserData --body-file -
+echo '{"PlayFabId":"PLAYER123","KeysToRemove":["Level,Bonus"]}' | xbox playfab api /Admin/UpdateUserData --body-file - --playfab-title-id ABC123
 ```
+
+### `--member-ids` takes a comma-separated list
+
+**Fixed**
+
+[`xbox playfab group member`](commands/playfab/group.md) commands take each member with a
+repeated `--member-id`. `--member-ids` still takes a comma-separated list in this release, with
+a warning on stderr, and it's removed in the next one.
 
 ## Scripts and agents
 

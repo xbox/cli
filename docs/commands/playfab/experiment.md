@@ -22,14 +22,14 @@ start, or stop an experiment, call its API with [`playfab api`](api.md).
 | --- | --- |
 | `experiment list` | None. |
 | `experiment scorecard get` | `--experiment-id` (required). |
-| `experiment treatment get` | `--entity-id` and `--entity-type` (both required). For a player, pass their title player account ID with `--entity-type title_player_account`, not their master player account ID; [`playfab player account get`](player.md) returns it as `UserInfo.TitleInfo.TitlePlayerAccount.Id`. |
+| `experiment treatment get` | `--entity <type>/<id>`, such as `--entity title_player_account/TITLEPLAYER123`, or `--entity-type` with `--entity-id`. It has no default. For a player, pass their title player account ID, not their master player account ID; [`playfab player account get`](player.md) returns it as `UserInfo.TitleInfo.TitlePlayerAccount.Id`. |
 | `experiment exclusion-group list` | None. |
 
 ```bash
-xbox --playfab-title-id ABC123 playfab experiment list
-xbox --playfab-title-id ABC123 playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555
-xbox --playfab-title-id ABC123 playfab experiment treatment get --entity-id TITLEPLAYER123 --entity-type title_player_account
-xbox --playfab-title-id ABC123 playfab experiment exclusion-group list
+xbox playfab experiment list --playfab-title-id ABC123
+xbox playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123
+xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123
+xbox playfab experiment exclusion-group list --playfab-title-id ABC123
 ```
 
 ## Table output
@@ -43,10 +43,10 @@ These commands accept `--output table`; the other two don't. See
 | `playfab experiment exclusion-group list` | `GROUP ID`, `NAME`, `DESCRIPTION` |
 
 `STATE` is `New`, `Started`, `Stopped`, or `Deleted`, and `TYPE` is `Active` or
-`Snapshot`. An experiment's variants, segment, and schedule are only in the JSON output.
+`Snapshot`. An experiment's variants and segment are only in the JSON output.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab experiment list --output table
+xbox playfab experiment list --output table --playfab-title-id ABC123
 ```
 
 ```text

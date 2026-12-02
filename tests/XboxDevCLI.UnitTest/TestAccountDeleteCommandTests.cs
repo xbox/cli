@@ -43,7 +43,7 @@ public class TestAccountDeleteCommandTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler(Deletion(retryAfterSeconds: 30));
 
-        Invocation result = await InvokeAsync(DeleteArgs("--confirm", "--no-wait"), handler);
+        Invocation result = await InvokeAsync([.. DeleteArgs("--confirm", "--no-wait"), "--output", "json"], handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         CapturedHttpRequest request = Assert.Single(handler.Requests);
@@ -54,7 +54,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal("deleting", output.RootElement.GetProperty("state").GetString());
         Assert.Equal("del-1", output.RootElement.GetProperty("jobId").GetString());
-        Assert.Contains("delete accepted: batch 42, job del-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Delete +Batch 42 +Job del-1", result.Stderr);
         Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -77,7 +77,7 @@ public class TestAccountDeleteCommandTests : IDisposable
             Batch(jobId: "del-1"),
             Problem(HttpStatusCode.NotFound, "test_account_batch_not_found"));
 
-        Invocation result = await InvokeAsync(DeleteArgs("-y"), handler);
+        Invocation result = await InvokeAsync([.. DeleteArgs("-y"), "--output", "json"], handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Equal(3, handler.Requests.Count);
@@ -87,8 +87,8 @@ public class TestAccountDeleteCommandTests : IDisposable
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal(TestAccountCommandFactory.DeletedState, output.RootElement.GetProperty("state").GetString());
         Assert.Equal("ABCD-tester", output.RootElement.GetProperty("emailTemplate").GetString());
-        Assert.Contains("Waiting up to 5 minutes for batch 42 to be deleted", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Batch 42 deleted.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Wait +Up to 5 minutes +Batch 42 to be deleted", result.Stderr);
+        Assert.Matches("✓ Deleted +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Invocation result = await InvokeAsync(DeleteArgs("--confirm"), handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
-        Assert.Contains("Batch 42 deleted.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Deleted +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -142,7 +142,7 @@ public class TestAccountDeleteCommandTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler(Deletion(retryAfterSeconds: 6), Batch("del-1", progress: "2/5"));
 
-        Invocation result = await InvokeAsync(DeleteArgs("--confirm", "--timeout", "10s"), handler);
+        Invocation result = await InvokeAsync([.. DeleteArgs("--confirm", "--timeout", "10s"), "--output", "json"], handler);
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
@@ -232,6 +232,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Empty(result.Stdout);
         Assert.Contains(hint, result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("XboxPartner", result.Stderr, StringComparison.OrdinalIgnoreCase);
+        StepRowText.AssertFailed(result.Stderr, "Delete");
     }
 
     [Theory]
@@ -365,7 +366,28 @@ public class TestAccountDeleteCommandTests : IDisposable
             result.Stderr,
             StringComparison.Ordinal);
         Assert.Contains("Microsoft accounts and XBOX profiles are not closed", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Delete this batch? [y/N]:", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Delete this batch?", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Delete_CtrlCAtThePromptExitsQuietlyWith130AndDeletesNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(
+            interactive: true,
+            confirmation: () =>
+            {
+                cancellation.Cancel();
+                return "y";
+            });
+        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null), Deletion());
+
+        Invocation result = await InvokeAsync(DeleteArgs("--no-wait"), handler, cancellation.Token);
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
+        Assert.Empty(result.Stdout);
+        Assert.EndsWith("? Confirm     Delete this batch?          [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -380,7 +402,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Contains("A job is running on this batch (create-1)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Test account batch deletion canceled.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✗ Confirm +Canceled +Nothing was deleted", result.Stderr);
     }
 
     [Fact]
@@ -448,6 +470,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Single(handler.Requests);
         Assert.Empty(result.Stdout);
         Assert.Contains("unknown whether batch 42 is being deleted", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Delete");
         Assert.Contains(
             "To find out, run: xbox test-account batch get 42 --seller-id 1234567",
             result.Stderr,

@@ -44,36 +44,16 @@ public class Program
     internal static readonly ParserConfiguration NoResponseFileConfig =
         new() { ResponseFileTokenReplacer = null };
 
-    // Global options available to all commands
-    internal static readonly Option<string?> ClientIdOption = new("--client-id")
-    {
-        Description = "Override the Microsoft Entra application client ID for user sign-in; refused in automation modes.",
-        HelpName = "id",
-        Recursive = true,
-    };
+    // Shared options. OptionScope.Attach adds one instance from each of these factories to every
+    // command in a tree that uses it; read them with OptionScope.GetSharedValue, which finds that
+    // instance by name.
+    internal static readonly Option<string?> ClientIdOption = CreateClientIdOption();
 
-    internal static readonly Option<string?> TenantIdOption = new("--tenant-id")
-    {
-        Description = "Override the Microsoft Entra tenant ID for user sign-in; refused in automation modes.",
-        HelpName = "id",
-        Recursive = true,
-    };
+    internal static readonly Option<string?> TenantIdOption = CreateTenantIdOption();
 
-    internal static readonly Option<string?> ScopesOption = new("--scopes")
-    {
-        Description = "Override Microsoft Entra authentication scopes.",
-        HelpName = "scopes",
-        Recursive = true,
-    };
+    internal static readonly Option<string?> ScopesOption = CreateScopesOption();
 
-    /// <remarks>
-    /// A context value (<see cref="ContextResolver"/>) whose saved value belongs to the PlayFab
-    /// endpoint, so it's filled in only for commands that call PlayFab. It is registered
-    /// recursively so it parses both before and after a subcommand, the placement flexibility
-    /// the documentation's examples rely on.
-    /// </remarks>
-    internal static readonly Option<string?> PlayFabTitleIdOption = CreatePlayFabTitleIdOption()
-        .AsContextValue(ContextEndpoint.PlayFab);
+    internal static readonly Option<string?> PlayFabTitleIdOption = CreatePlayFabTitleIdOption();
 
     internal static readonly Option<string> OutputOption = CreateOutputOption();
 
@@ -109,13 +89,37 @@ public class Program
     /// unset) is an error rather than "no flag", so it can't fall back to a saved title. A title is
     /// letters and digits, so one from a variable or saved context can't add a request header.
     /// </summary>
+    private static Option<string?> CreateClientIdOption() =>
+        new Option<string?>("--client-id")
+        {
+            Description = "Override the Microsoft Entra application client ID for user sign-in; refused in automation modes.",
+            HelpName = "id",
+        }.WithAudience(OptionAudience.SignIn);
+
+    private static Option<string?> CreateTenantIdOption() =>
+        new Option<string?>("--tenant-id")
+        {
+            Description = "Override the Microsoft Entra tenant ID for user sign-in; refused in automation modes.",
+            HelpName = "id",
+        }.WithAudience(OptionAudience.SignIn);
+
+    private static Option<string?> CreateScopesOption() =>
+        new Option<string?>("--scopes")
+        {
+            Description = "Override Microsoft Entra authentication scopes.",
+            HelpName = "scopes",
+        }.WithAudience(OptionAudience.SignIn);
+
+    /// <remarks>
+    /// A context value (<see cref="ContextResolver"/>) whose saved value belongs to the PlayFab
+    /// endpoint. It's attached only to commands that call PlayFab for a title.
+    /// </remarks>
     private static Option<string?> CreatePlayFabTitleIdOption()
     {
         var option = new Option<string?>("--playfab-title-id")
         {
             Description = "Target this PlayFab title.",
             HelpName = "id",
-            Recursive = true,
         };
         option.Validators.Add(result =>
         {
@@ -128,20 +132,23 @@ public class Program
                 result.AddError($"--playfab-title-id {problem}.");
             }
         });
-        return option;
+        return option
+            .AsContextValue(ContextEndpoint.PlayFab)
+            .WithAudience(OptionAudience.PlayFabTitle);
     }
 
     private static Option<string> CreateOutputOption()
     {
         var option = new Option<string>("--output", "-o")
         {
-            Description = "Format output as 'json' (default), 'json-compact', or 'table' where supported.",
+            Description = "Format output as 'terminal' (default), 'json', 'json-compact', or 'table' where supported. "
+                + $"{OutputOptions.SettingVariable} changes the default.",
             HelpName = "format",
             Recursive = true,
         };
 
-        option.Validators.Add(result => ValidateAllowedValue(result, "json", "json-compact", "table"));
-        option.CompletionSources.Add("json", "json-compact", "table");
+        option.Validators.Add(result => ValidateAllowedValue(result, [.. OutputOptions.Formats]));
+        option.CompletionSources.Add([.. OutputOptions.Formats]);
         return option;
     }
 
@@ -177,7 +184,7 @@ public class Program
 
     /// <remarks>
     /// The invocation runs in four steps. It's parsed, its configuration is loaded without
-    /// reporting anything, and an unknown command, Help, or the version is handled without
+    /// reporting anything, and an unknown command, Help, the version, or the agent skill is handled without
     /// preparing anything, so they never depend on configuration or sign-in, and never warn about
     /// a changed service endpoint; other syntax errors are reported when the parse result is
     /// invoked. Then the dependencies the command declares (<see cref="CommandRequirements"/>) are
@@ -197,6 +204,8 @@ public class Program
         {
             return await parseResult.InvokeAsync();
         }
+
+        Terminal.CursorGuard.Install();
 
         // Captures the authentication inputs once, for preparation, context, the command, and
         // telemetry. Nothing is validated yet.
@@ -225,13 +234,15 @@ public class Program
             return 1;
         }
 
-        // Help and the version never prepare anything. All four routes to help count — `--help`,
-        // the `help` command, a bare group, and the bare root — which is why they are identified
-        // by a marker type rather than enumerated here.
+        // Help, the version, and the agent skill never prepare anything. All four routes to help
+        // count — `--help`, the `help` command, a bare group, and the bare root — which is why
+        // they are identified by a marker type rather than enumerated here.
         var helpRequested =
             parseResult.Action is HelpAction or CommandHelpAction or HelpRenderingAction;
         var terminalActionRequested =
-            helpRequested || IsVersionRequested(parseResult, args);
+            helpRequested
+            || IsVersionRequested(parseResult, args)
+            || parseResult.Action is SkillOption.SkillAction;
 
         var focusedFirstRun = WriteWelcomeIfFirstRun(
             parseResult,
@@ -276,10 +287,15 @@ public class Program
                 {
                     // Say what is actually true: this command declares no table view. The
                     // response may well be a list — `playfab api` returns whatever the endpoint
-                    // returns — so claiming otherwise would misdiagnose a valid request. The
-                    // remedy deliberately does not name JSON as "the default" either: `auth status`
-                    // and `info` default to human-readable text.
-                    Console.Error.WriteLine(TableUnavailableMessage);
+                    // returns — so claiming otherwise would misdiagnose a valid request.
+                    Terminal.ErrorWriter.WriteMessage(TableUnavailableMessage, Console.Error);
+                    invocationTelemetry.SetError(TelemetryErrorTypes.Usage);
+                    return exitCode;
+                }
+
+                if (parseResult.Errors.Count == 0 && OutputOptions.SettingError(parseResult) is { } settingError)
+                {
+                    Terminal.ErrorWriter.WriteMessage(settingError, Console.Error);
                     invocationTelemetry.SetError(TelemetryErrorTypes.Usage);
                     return exitCode;
                 }
@@ -299,11 +315,17 @@ public class Program
             }
 
             exitCode = await parseResult.InvokeAsync();
+
+            // Ctrl+C cancels the command's token on the operating system's signal thread, inside
+            // System.CommandLine's handler, so a command that stops at once finishes on that
+            // thread. Returning from Main there would exit the process inside the handler, which
+            // on Windows delays the exit until the forced-termination timeout and loses output.
+            await Task.Yield();
             if (exitCode != 0 && parseResult.Errors.Count > 0)
             {
                 invocationTelemetry.SetError(TelemetryErrorTypes.Usage);
             }
-            else if (exitCode == CancelledExitCode)
+            else if (exitCode == CommandErrorBoundary.CanceledExitCode)
             {
                 invocationTelemetry.SetError(TelemetryErrorTypes.Cancelled);
             }
@@ -331,9 +353,6 @@ public class Program
                 stopwatch);
         }
     }
-
-    /// <summary>The exit code System.CommandLine returns when Ctrl-C ends a command.</summary>
-    private const int CancelledExitCode = 130;
 
     private static void ShowTelemetryDisclosure(TelemetryService telemetry) =>
         telemetry.ShowDisclosure(
@@ -479,16 +498,13 @@ public class Program
     {
         var rootCommand = new RootCommand(
             $"{CliIdentity.DisplayName}: {CliIdentity.Tagline}");
-        rootCommand.Options.Add(ClientIdOption);
-        rootCommand.Options.Add(TenantIdOption);
-        rootCommand.Options.Add(ScopesOption);
-        rootCommand.Options.Add(PlayFabTitleIdOption);
-        rootCommand.Options.Add(ContextProfiles.Option);
         rootCommand.Options.Add(OutputOption);
         rootCommand.Options.Add(DataOnlyOption);
         rootCommand.Options.Add(VerboseOption);
         rootCommand.Options.Add(ConfirmOption);
+        rootCommand.Options.Add(TerminalPrompt.NoInputOption);
         rootCommand.Options.Add(DisableTelemetryOption);
+        rootCommand.Options.Add(new SkillOption());
 
         var authCommand = AuthCommandFactory.Create()
             .WithMetadata(new CommandMetadata(Category: HelpCategory.Core));
@@ -536,6 +552,10 @@ public class Program
                 Category: HelpCategory.Core,
                 Stage: CommandStage.Experimental)));
 
+        OptionScope.Attach(
+            rootCommand,
+            [CreateClientIdOption, CreateTenantIdOption, CreateScopesOption, CreatePlayFabTitleIdOption, ContextProfiles.CreateOption]);
+
         CommandLineExperience.ConfigureHelp(rootCommand, CliIdentity.CommandName);
         CommandErrorBoundary.Install(rootCommand);
 
@@ -556,11 +576,13 @@ public class Program
     /// Prepares what <paramref name="parseResult"/>'s command declares it needs
     /// (<see cref="CommandRequirements"/>), and writes the warnings for the endpoints it declares
     /// it calls (<see cref="CommandEndpoints"/>). A command that takes its PlayFab path at run time,
-    /// such as <c>playfab api</c>, warns only about the endpoint that path goes to. Running it again
-    /// does nothing more.
+    /// such as <c>playfab api</c>, warns only about the endpoint that path goes to. It also turns
+    /// every prompt off when the invocation passed <c>--no-input</c>, so no command can forget to.
+    /// Running it again does nothing more.
     /// </summary>
     internal static void Prepare(ParseResult parseResult)
     {
+        TerminalPrompt.ResolveNoInput(parseResult);
         var endpoints = CommandEndpoints.For(parseResult);
         if (ContextResolver.GetApiPath(parseResult) is { } apiPath)
         {
@@ -689,7 +711,7 @@ public class Program
     /// the invocation then reports the error or shows Help.
     /// </summary>
     private static string? GetTokenValue(ParseResult parseResult, Option<string?> option) =>
-        parseResult.GetResult(option)?.Tokens.FirstOrDefault()?.Value;
+        parseResult.GetSharedResult(option)?.Tokens.FirstOrDefault()?.Value;
 
 
     /// <summary>
@@ -700,12 +722,8 @@ public class Program
     /// once: the docs kept telling users to "re-run with <c>--output json</c> (the default)" after
     /// the runtime stopped saying that. A test asserts the reference still contains this text.
     /// <para>
-    /// The remedy names no specific format on purpose. It has to be actionable for every command
-    /// that can reach it, and the commands differ: data commands default to JSON, <c>auth status</c>
-    /// honours <c>--output json</c> but defaults to text, and <c>info</c> ignores <c>--output</c>
-    /// altogether — so suggesting JSON would be wrong advice for <c>info</c> and calling JSON "the
-    /// default" would be wrong for both. Omitting the option is the one remedy that works
-    /// everywhere, and <c>--help</c> lists what each command actually accepts.
+    /// The remedy names no specific format on purpose: omitting the option gives every command its
+    /// terminal view, and <c>--help</c> lists what each command accepts.
     /// </para>
     /// </remarks>
     internal const string TableUnavailableMessage =
@@ -730,6 +748,12 @@ public class Program
     internal static Func<Stream>? StandardInputFactory;
 
     /// <summary>
+    /// The prompt the destructive-operation gate asks with. A test seam: a test sets one that acts
+    /// as a terminal, and must reset it.
+    /// </summary>
+    internal static TerminalPrompt Prompt = TerminalPrompt.Default;
+
+    /// <summary>
     /// Test seam for commands that call the XboxPartner gateway directly.
     /// </summary>
     internal static Func<IConfiguration, XboxPartnerClient>? XboxPartnerClientFactory;
@@ -748,16 +772,19 @@ public class Program
     /// <paramref name="apiPath"/>, and writes the formatted response to stdout.
     /// On error, the formatted error is written to stderr.
     /// </summary>
+    /// <remarks>
+    /// <c>fields</c> are request fields set by named options. They're added to the body's
+    /// top-level object; a body that already sets one of them is refused.
+    /// </remarks>
     /// <returns>0 on success; 1 on failure.</returns>
     internal static async Task<int> InvokeApiAsync(
         ParseResult parseResult,
         string apiPath,
         string? body,
         string? bodyFile,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<RequestField>? fields = null)
     {
-        var outputFormat = parseResult.GetValue(OutputOption) ?? "json";
-        var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
         var verbose = parseResult.GetValue(VerboseOption);
 
         try
@@ -766,15 +793,16 @@ public class Program
 
             if (body != null && bodyFile != null)
             {
-                Console.Error.WriteLine("Error: --body and --body-file cannot both be specified.");
+                Terminal.ErrorWriter.WriteMessage("--body and --body-file cannot both be specified.", Console.Error);
                 return 1;
             }
 
             if (bodyFile == "-" && DestructiveOperations.IsDestructive(apiPath)
                 && !parseResult.GetValue(ConfirmOption))
             {
-                Console.Error.WriteLine(
-                    $"Error: '{apiPath}' is destructive and requires --confirm when --body-file - reads stdin.");
+                Terminal.ErrorWriter.WriteMessage(
+                    $"'{apiPath}' is destructive and requires --confirm when --body-file - reads stdin.",
+                    Console.Error);
                 TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
                 return 1;
             }
@@ -791,11 +819,24 @@ public class Program
             {
                 if (bodyFile != "-" && !File.Exists(bodyFile))
                 {
-                    Console.Error.WriteLine($"Error: File not found: {bodyFile}");
+                    Terminal.ErrorWriter.WriteMessage($"File not found: {bodyFile}", Console.Error);
                     return 1;
                 }
 
                 jsonBody = await ReadBodyFileWithLimitAsync(bodyFile, maxRequestBodyBytes, cancellationToken);
+            }
+
+            if (fields is { Count: > 0 })
+            {
+                var merged = MergeFieldsIntoBody(jsonBody, fields, bodyFile != null ? "--body-file" : "--body");
+                if (merged.Error is not null)
+                {
+                    Terminal.ErrorWriter.WriteMessage(merged.Error, Console.Error);
+                    return 1;
+                }
+
+                jsonBody = merged.Body!;
+                EnsureRequestBodyWithinLimit("The request body with named options", Encoding.UTF8.GetByteCount(jsonBody), maxRequestBodyBytes);
             }
 
             WriteVerbose(verbose, () => $"POST {apiPath}");
@@ -807,7 +848,8 @@ public class Program
             var confirmedDestructive = false;
             if (DestructiveOperations.IsDestructive(apiPath))
             {
-                confirmedDestructive = parseResult.GetValue(ConfirmOption) || ConfirmDestructiveOperation(apiPath);
+                confirmedDestructive = parseResult.GetValue(ConfirmOption)
+                    || await ConfirmDestructiveOperationAsync(apiPath, cancellationToken);
                 if (!confirmedDestructive)
                 {
                     return 1;
@@ -822,7 +864,7 @@ public class Program
         }
         catch (PlayFabApiException ex)
         {
-            Console.Error.WriteLine(FormatErrorOutput(ex, compact));
+            Terminal.ErrorWriter.Write(ex, Console.Error);
             return 1;
         }
         catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex)
@@ -830,9 +872,65 @@ public class Program
         {
             // Besides the failures the error boundary expects, the client refuses a path from the
             // command line that could send the token elsewhere, and a body read from stdin must be UTF-8.
-            Console.Error.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+            Terminal.ErrorWriter.WriteMessage($"Request failed: {TerminalText.Message(ex.Message)}", Console.Error);
             return 1;
         }
+    }
+
+    /// <summary>A request field set by a named option, such as <c>--build</c> setting <c>BuildId</c>.</summary>
+    /// <param name="Option">The option's name, for errors.</param>
+    /// <param name="Field">The top-level JSON field it sets.</param>
+    /// <param name="Value">The value given.</param>
+    internal sealed record RequestField(string Option, string Field, string Value);
+
+    /// <summary>
+    /// Adds <paramref name="fields"/> to the top-level object of <paramref name="jsonBody"/>, or to
+    /// <c>{}</c> when no body option was given. Refuses an empty body, and a body that isn't a JSON object or already sets one of
+    /// the fields, naming the field and option but never repeating the body.
+    /// </summary>
+    internal static (string? Body, string? Error) MergeFieldsIntoBody(
+        string? jsonBody, IReadOnlyList<RequestField> fields, string bodyOption)
+    {
+        JsonObject target;
+        if (jsonBody is null)
+        {
+            target = [];
+        }
+        else
+        {
+            JsonNode? parsed;
+            try
+            {
+                parsed = JsonNode.Parse(jsonBody);
+
+                // A JsonObject reads its properties on first use, which throws for a repeated key.
+                _ = (parsed as JsonObject)?.Count;
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
+            {
+                return (null, $"The {bodyOption} request body isn't valid JSON or repeats a field.");
+            }
+
+            if (parsed is not JsonObject obj)
+            {
+                return (null, $"The {bodyOption} request body must be a JSON object to combine with {fields[0].Option}.");
+            }
+
+            target = obj;
+        }
+
+        foreach (var field in fields)
+        {
+            // PlayFab reads field names without regard to case, so "buildId" sets BuildId too.
+            if (target.Any(p => string.Equals(p.Key, field.Field, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (null, $"{field.Option} sets {field.Field}, which the {bodyOption} request body also sets. Set it in one place.");
+            }
+
+            target[field.Field] = field.Value;
+        }
+
+        return (target.ToJsonString(), null);
     }
 
     internal static long GetMaxRequestBodyBytes(IConfiguration configuration)
@@ -956,33 +1054,35 @@ public class Program
     /// <c>--confirm</c> flag was not supplied.
     /// </summary>
     /// <remarks>
-    /// When stdin is interactive, the user is prompted to type <c>yes</c> to proceed.
-    /// When stdin is redirected (for example, when driven by an AI agent or script),
-    /// the operation is refused so it cannot run without the user deliberately
-    /// re-running the command with <c>--confirm</c>.
+    /// At an interactive terminal (<see cref="TerminalPrompt.IsInteractive"/>), the user is
+    /// prompted to type <c>yes</c> to proceed; <c>y</c> isn't enough. Otherwise, such as when
+    /// driven by an AI agent or script, or with <c>--no-input</c>, the operation is refused so it
+    /// cannot run without the user deliberately re-running the command with <c>--confirm</c>.
     /// </remarks>
     /// <returns><c>true</c> when the operation is confirmed and may proceed; otherwise <c>false</c>.</returns>
-    internal static bool ConfirmDestructiveOperation(string apiPath)
-    {
-        Console.Error.WriteLine(
-            $"WARNING: '{apiPath}' is a destructive, irreversible operation.");
+    internal static Task<bool> ConfirmDestructiveOperationAsync(string apiPath, CancellationToken cancellationToken) =>
+        ConfirmDestructiveOperationAsync(Prompt, apiPath, cancellationToken);
 
-        if (Console.IsInputRedirected)
+    internal static async Task<bool> ConfirmDestructiveOperationAsync(
+        TerminalPrompt prompt, string apiPath, CancellationToken cancellationToken)
+    {
+        var log = Terminal.StepLog.Start();
+        log.Write(Terminal.StatusRow.Warning("Destructive", apiPath, "Can't be undone"));
+
+        if (!prompt.IsInteractive)
         {
-            Console.Error.WriteLine(
-                "This operation requires explicit confirmation. Re-run the command with the --confirm flag to proceed.");
+            log.Write(Terminal.StatusRow.Failed("Confirm", "Not confirmed"));
+            log.Note("This operation requires explicit confirmation. Re-run the command with the --confirm flag to proceed.");
             TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
             return false;
         }
 
-        ConfirmationPrompt.Write(Console.Error, "Type 'yes' to confirm: ");
-        var answer = Console.ReadLine();
-        if (string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase))
+        if (await prompt.ConfirmTypedAsync(log, "Type yes to continue", "yes", cancellationToken).ConfigureAwait(false))
         {
             return true;
         }
 
-        Console.Error.WriteLine("Operation cancelled.");
+        log.Write(Terminal.StatusRow.Failed("Confirm", "Canceled"));
         TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
         return false;
     }
@@ -1017,7 +1117,7 @@ public class Program
     /// string with every character outside printable ASCII escaped, so it pastes into a request
     /// body as is and a hostile value can't drive the terminal.
     /// </remarks>
-    internal static string? FormatNextPageNotice(string response, CommandPaging? paging)
+    internal static string? FormatNextPageNotice(string response, CommandPaging? paging, string shape = "table")
     {
         if (paging is null)
         {
@@ -1049,10 +1149,10 @@ public class Program
             var pageSize = paging.PageSizeOption is { } pageSizeOption
                 ? $" {pageSizeOption} sets how many results a page holds."
                 : string.Empty;
-            return $"More results exist; this table shows one page. To get the next page, {next}{pageSize}";
+            return $"More results exist; this {shape} shows one page. To get the next page, {next}{pageSize}";
         }
 
-        return $"More results exist; this table shows one page. To get the next page, add " +
+        return $"More results exist; this {shape} shows one page. To get the next page, add " +
             $"\"{paging.Token}\": {QuoteJsonAscii(token.GetString()!)} to the request body, keeping " +
             $"its other fields. Set \"{paging.PageSize}\" there to change how many results a page holds.";
     }
@@ -1115,48 +1215,5 @@ public class Program
         }
 
         return PlayFabApiClient.FormatJson(response, compact);
-    }
-
-    /// <summary>
-    /// Formats the error output for a <see cref="PlayFabApiException"/>.
-    /// When the response body is valid JSON, it is formatted per <paramref name="compact"/>.
-    /// Otherwise, falls back to the human-readable exception message.
-    /// </summary>
-    internal static string FormatErrorOutput(PlayFabApiException ex, bool compact)
-    {
-        if (ex.HttpStatusCode is null)
-        {
-            // No response: the message says what failed and, for a write, that it may have been applied.
-            return $"Request failed: {ex.Message}";
-        }
-
-        try
-        {
-            var body = JsonNode.Parse(ex.RawBody);
-            if (ex.OutcomeWarning is null)
-            {
-                return PlayFabApiClient.FormatJson(ex.RawBody, compact);
-            }
-
-            // Keep stderr one JSON document so scripts that parse the error still see the warning.
-            if (body is JsonObject error)
-            {
-                error["outcomeUnknown"] = ex.OutcomeWarning;
-                return PlayFabApiClient.FormatJson(error.ToJsonString(), compact);
-            }
-
-            return $"{PlayFabApiClient.FormatJson(ex.RawBody, compact)}{Environment.NewLine}{ex.OutcomeWarning}";
-        }
-        catch (Exception parseEx) when (parseEx is JsonException or ArgumentException)
-        {
-            // RawBody is not valid JSON (malformed, or not transcodable to UTF-8 such as
-            // an unpaired UTF-16 surrogate) — use human-readable fallback
-            if (ex.ApiErrorMessage == null && !string.IsNullOrWhiteSpace(ex.RawBody))
-            {
-                return $"{ex.Message}{Environment.NewLine}{ex.RawBody}";
-            }
-
-            return ex.Message;
-        }
     }
 }

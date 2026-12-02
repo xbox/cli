@@ -7,9 +7,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
-using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -73,8 +73,8 @@ internal static class PcCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "This PC. Windows only.",
-            Output: "A JSON object with 'sandbox' (RETAIL when no development sandbox is set). " +
-                "Table output has a SANDBOX column.",
+            Output: "The sandbox this PC uses, RETAIL when no development sandbox is set. --output json " +
+                "writes a JSON object with 'sandbox'. Table output has a SANDBOX column.",
             Examples:
             [
                 "xbox pc sandbox get",
@@ -88,7 +88,14 @@ internal static class PcCommandFactory
                 ToolLocationNote,
                 $"Troubleshooting: {PcSandbox.TroubleshootingUrl}",
             ],
-            Table: SandboxGetTableView));
+            Table: SandboxGetTableView,
+            Terminal: TerminalView.Rows(context =>
+            [
+                StatusRow.Field(
+                    "Sandbox",
+                    Line.Plain(Sandbox(context.Payload)).In(StyleNames.GridValueSubject),
+                    Sandbox(context.Payload) == PcSandbox.Retail ? "No development sandbox" : null),
+            ])));
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             GetAsync(parseResult, dependencies, cancellationToken));
         return command;
@@ -141,12 +148,13 @@ internal static class PcCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.MachineState,
             Scope: "This PC, for every user and game. Windows only.",
-            Output: "A JSON object with 'sandbox' and 'previousSandbox'. Progress and " +
+            Output: "The sandbox this PC switched to, and the one it used before. --output json writes a " +
+                "JSON object with 'sandbox' and 'previousSandbox'. Steps, the confirmation, and " +
                 $"{PcSandbox.ToolFileName} output go to stderr. Table output has SANDBOX and " +
                 "PREVIOUS SANDBOX columns.",
             SafetyDetails: $"Restarts {RestartedServices}, reopens the Microsoft Store and XBOX " +
                 "app if they are open, and shows a UAC prompt. Requires --confirm (--yes, -y) or " +
-                "terminal confirmation. Agent approval is still required.",
+                "terminal confirmation.",
             Examples:
             [
                 "xbox pc sandbox set ABCDEF.1 --confirm",
@@ -165,7 +173,8 @@ internal static class PcCommandFactory
                 "Switch to RETAIL to update the XBOX app or Gaming Services from the Microsoft Store.",
                 $"Troubleshooting: {PcSandbox.TroubleshootingUrl}",
             ],
-            Table: SandboxSetTableView));
+            Table: SandboxSetTableView,
+            Terminal: TerminalView.Rendered));
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var confirmed = parseResult.GetResult(confirm) is { Implicit: false }
@@ -218,8 +227,9 @@ internal static class PcCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.MachineState,
             Scope: "This PC, for the signed-in Windows user. Windows only.",
-            Output: "A JSON object with 'sandbox', the sandbox the apps opened in. " +
-                $"{PcSandbox.ToolFileName} output goes to stderr. Table output has a SANDBOX column.",
+            Output: "The apps reopened, and the sandbox they opened in. --output json writes a JSON " +
+                "object with 'sandbox', the sandbox the apps opened in. The sandbox read first and " +
+                $"{PcSandbox.ToolFileName} output go to stderr. Table output has a SANDBOX column.",
             SafetyDetails: "Closes and reopens the Microsoft Store and XBOX app, which interrupts " +
                 "anything running in them. Needs no elevation.",
             Examples:
@@ -232,7 +242,8 @@ internal static class PcCommandFactory
                     "'xbox pc sandbox set --no-apps'.",
                 ToolLocationNote,
             ],
-            Table: SandboxGetTableView));
+            Table: SandboxGetTableView,
+            Terminal: TerminalView.Rendered));
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             LaunchAppsAsync(parseResult, dependencies, cancellationToken));
         return command;
@@ -287,7 +298,7 @@ internal static class PcCommandFactory
         var target = requested.Trim().ToUpperInvariant();
         if (!isNumber && !PcSandbox.IsPlausibleSandboxId(target))
         {
-            Console.Error.WriteLine(
+            XboxPartnerCommandSupport.WriteError(
                 $"'{requested}' is not a valid sandbox ID. Use an ID such as ABCDEF.1, or RETAIL.");
             return 1;
         }
@@ -305,6 +316,9 @@ internal static class PcCommandFactory
                 return 1;
             }
 
+            var log = StepLog.Start();
+            log.Write(StatusRow.Info("Current", previous, "This PC's sandbox"));
+
             // The resolver reports its own failures, so none reach the local-failure catch below.
             if (isNumber)
             {
@@ -317,22 +331,27 @@ internal static class PcCommandFactory
             }
 
             var again = string.Equals(previous, target, StringComparison.OrdinalIgnoreCase);
-            if (!Confirm(confirmed, DescribeSwitch(previous, target, again, noApps), dependencies))
+            if (!confirmed)
+            {
+                log.Note(DescribeSwitch(previous, target, again, noApps));
+            }
+
+            if (!await log.ConfirmAsync(
+                    confirmed,
+                    dependencies.Prompt,
+                    again ? $"Switch this PC to {target} again?" : $"Switch this PC to {target}?",
+                    cancellationToken).ConfigureAwait(false))
             {
                 return 1;
             }
 
-            // Once launched, an approved elevated switch cannot be stopped, so honor Ctrl-C pressed
-            // during the prompt before starting the tool.
+            // Once launched, an approved elevated switch cannot be stopped. ConfirmAsync throws when
+            // Ctrl+C beats the answer; this also covers --confirm, where no prompt runs.
             cancellationToken.ThrowIfCancellationRequested();
 
             var arguments = PcSandbox.BuildSetArguments(target, noApps);
-            Console.Error.WriteLine(
-                (again
-                    ? $"Switching this PC to {target} again."
-                    : $"Switching this PC from {previous} to {target}.") +
-                " Approve the administrator prompt if Windows shows one; this usually takes " +
-                "15-30 seconds.");
+            log.Write(StatusRow.Info("Switching", Line.Range(previous, target), "Usually takes 15-30 seconds"));
+            log.Note("Approve the administrator prompt if Windows shows one.");
 
             using var output = new TeeWriter(Console.Error);
             int exitCode;
@@ -343,16 +362,17 @@ internal static class PcCommandFactory
             }
             catch (OperationCanceledException)
             {
-                Console.Error.WriteLine(
-                    "Cancelled. If the administrator prompt was already accepted, the switch may " +
-                    "still complete. Run 'xbox pc sandbox get' to check.");
+                log.Write(StatusRow.Warning("Switching", "Canceled"));
+                log.Note(
+                    "If the administrator prompt was already accepted, the switch may still " +
+                    "complete. Run 'xbox pc sandbox get' to check.");
                 throw;
             }
 
             if (exitCode != 0)
             {
                 TelemetryRecorder.RecordError(TelemetryErrorTypes.LocalTool);
-                Console.Error.WriteLine(PcSandbox.DescribeToolFailure(exitCode, output.Lines));
+                XboxPartnerCommandSupport.WriteError(PcSandbox.DescribeToolFailure(exitCode, output.Lines));
                 return 1;
             }
 
@@ -368,14 +388,17 @@ internal static class PcCommandFactory
             if (!string.Equals(actual, target, StringComparison.OrdinalIgnoreCase))
             {
                 TelemetryRecorder.RecordError(TelemetryErrorTypes.LocalTool);
-                Console.Error.WriteLine(
+                XboxPartnerCommandSupport.WriteError(
                     $"{PcSandbox.ToolFileName} reported success, but this PC uses {actual} rather " +
                     $"than {target}. Run the switch again, then restart the PC if it still fails. " +
                     PcSandbox.HelpHint);
                 return 1;
             }
 
-            WriteResult(new { sandbox = actual, previousSandbox = previous }, parseResult);
+            WriteResult(
+                new { sandbox = actual, previousSandbox = previous },
+                parseResult,
+                () => [StatusRow.Outcome("Switched", actual, again ? "Again" : $"from {previous}")]);
             return 0;
         }
         catch (Exception exception) when (IsLocalFailure(exception))
@@ -406,7 +429,8 @@ internal static class PcCommandFactory
                 return 1;
             }
 
-            Console.Error.WriteLine($"Reopening the Microsoft Store and XBOX app in {sandbox}.");
+            var log = StepLog.Start();
+            log.Write(StatusRow.Info("Sandbox", sandbox, "This PC's sandbox"));
             using var output = new TeeWriter(Console.Error);
             var exitCode = await RunToolAsync(
                 parseResult,
@@ -418,11 +442,14 @@ internal static class PcCommandFactory
             if (exitCode != 0)
             {
                 TelemetryRecorder.RecordError(TelemetryErrorTypes.LocalTool);
-                Console.Error.WriteLine(PcSandbox.DescribeToolFailure(exitCode, output.Lines));
+                XboxPartnerCommandSupport.WriteError(PcSandbox.DescribeToolFailure(exitCode, output.Lines));
                 return 1;
             }
 
-            WriteResult(new { sandbox }, parseResult);
+            WriteResult(
+                new { sandbox },
+                parseResult,
+                () => [StatusRow.Outcome("Reopened", "Microsoft Store and XBOX app", $"in {sandbox}")]);
             return 0;
         }
         catch (Exception exception) when (IsLocalFailure(exception))
@@ -480,7 +507,7 @@ internal static class PcCommandFactory
         }
 
         TelemetryRecorder.RecordError(TelemetryErrorTypes.LocalTool);
-        Console.Error.WriteLine(exitCode != 0
+        XboxPartnerCommandSupport.WriteError(exitCode != 0
             ? PcSandbox.DescribeToolFailure(exitCode, output.Lines)
             : $"{PcSandbox.ToolFileName} /get did not report a sandbox. {PcSandbox.HelpHintAfter(output.Lines)}");
         return null;
@@ -504,7 +531,7 @@ internal static class PcCommandFactory
         }
 
         TelemetryRecorder.RecordError(TelemetryErrorTypes.Usage);
-        Console.Error.WriteLine(
+        XboxPartnerCommandSupport.WriteError(
             "The PC sandbox can only be read or changed on Windows.");
         return false;
     }
@@ -522,39 +549,11 @@ internal static class PcCommandFactory
         return description;
     }
 
-    private static bool Confirm(
-        bool confirmed,
-        string description,
-        PcSandboxDependencies dependencies)
-    {
-        if (confirmed)
-        {
-            return true;
-        }
-
-        Console.Error.WriteLine(description);
-        if (!dependencies.IsInteractive())
-        {
-            Console.Error.WriteLine(
-                "Re-run with --confirm (--yes, -y) to proceed without an interactive prompt.");
-            TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
-        }
-
-        ConfirmationPrompt.Write(Console.Error, "Switch the sandbox? [y/N]: ");
-        var answer = dependencies.ReadLine()?.Trim();
-        if (string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        Console.Error.WriteLine("Sandbox switch canceled.");
-        TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-        return false;
-    }
-
-    private static void WriteResult(object result, ParseResult parseResult)
+    /// <summary>
+    /// Writes <paramref name="result"/> as the declared table or as JSON, or, by default, as the
+    /// command's terminal view, or as <paramref name="rows"/> under the steps a command wrote.
+    /// </summary>
+    private static void WriteResult(object result, ParseResult parseResult, Func<IEnumerable<StatusRow>>? rows = null)
     {
         var json = JsonSerializer.Serialize(result);
         var output = OutputOptions.From(parseResult);
@@ -565,8 +564,25 @@ internal static class PcCommandFactory
             return;
         }
 
+        if (output.IsTerminal)
+        {
+            if (rows is null)
+            {
+                ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
+            }
+            else
+            {
+                ResultWriter.WriteAfterSteps(json, output, rows, Console.Out, Console.Error, envelope: false);
+            }
+
+            return;
+        }
+
         Console.WriteLine(PlayFabApiClient.FormatJson(json, output.IsCompact));
     }
+
+    private static string? Sandbox(JsonElement result) =>
+        TerminalValues.Read(result, "sandbox") is { ValueKind: JsonValueKind.String } sandbox ? sandbox.GetString() : null;
 
     /// <summary>
     /// Records each line the tool prints and, when <c>inner</c> is set, forwards it so the user

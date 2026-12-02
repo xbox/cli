@@ -28,9 +28,9 @@ Every `player-data` command takes these:
 
 | Command | Options |
 | --- | --- |
-| `player-data get` | `--key` for one key, or `--keys` for comma-separated keys; omit both for every key. `--value-only` with `--key` prints the bare value. `--if-changed-from-version` returns data only if its version differs; it can't be combined with `--value-only`. |
+| `player-data get` | `--key` for a key to read, repeated to read several; omit it for every key. `--value-only` with one `--key` prints the bare value. `--if-changed-from-version` returns data only if its version differs; it can't be combined with `--value-only`. |
 | `player-data set` | Either `--key` and `--value`, or `--data` with a JSON object of keys and values. Object and array values are stored as JSON strings. `--permission` is required, except with `--visibility internal`, where it isn't valid; see [Permission](#permission). |
-| `player-data delete` | `--keys` (required), the comma-separated keys to remove. |
+| `player-data delete` | `--key` (required) for a key to remove, repeated to remove several. |
 
 ## PlayFab API paths
 
@@ -58,23 +58,23 @@ permissions, set them in separate commands.
 Print the value of a player's `level` key:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab player-data get --playfab-id PLAYER123 --key level --value-only
+xbox playfab player-data get --playfab-id PLAYER123 --key level --value-only --playfab-title-id ABC123
 ```
 
 Set `level` in the player's read-only data, so other players can read it too:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public
+xbox playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public --playfab-title-id ABC123
 ```
 
 Set `rating` in the player's internal data:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab player-data set --playfab-id PLAYER123 --visibility internal --key rating --value 1500
+xbox playfab player-data set --playfab-id PLAYER123 --visibility internal --key rating --value 1500 --playfab-title-id ABC123
 ```
 
 Remove the player's `level` and `legacyFlag` keys:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab player-data delete --playfab-id PLAYER123 --keys level,legacyFlag
+xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123
 ```

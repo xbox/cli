@@ -7,15 +7,17 @@ using System.Globalization;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
 internal static class CommitDocumentsCommandFactory
 {
-    public static Command Create(PublishConfirmationDependencies? confirmationDependencies = null)
+    public static Command Create(TerminalPrompt? terminalPrompt = null)
     {
-        var dependencies = confirmationDependencies ?? PublishConfirmationDependencies.Default;
+        var defaultPrompt = terminalPrompt ?? TerminalPrompt.Default;
         var sellerOption = new XdtsSellerOption();
         var scope = new XboxLiveConfigurationScope("Case-sensitive sandbox ID.", account: true);
         var filesOption = new Option<string[]>("--file")
@@ -62,14 +64,15 @@ internal static class CommitDocumentsCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: "A sandbox's, the title's, or the seller account's XBOX services configuration draft.",
-            Output: "The validation or save result and local ETag metadata as JSON or a table.",
+            Output: "By default, whether the documents were saved, or with --validate-only validated, the "
+                + "configuration, and the ETag file it updated. With --output json, a JSON object with result, the "
+                + "service's validation or save result; etagFile; and files. Validation errors go to stderr.",
             Examples:
             [
-                "xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file \"xbox-config/*.xml\" --validate-only",
-                "xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml --output table",
+                "xbox xbl config save --sandbox-id XDKS.1 --file \"xbox-config/*.xml\" --validate-only",
+                "xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml --output table",
                 "xbox xbl config save --title-id 1234ABCD --scope title --file xbox-config-title/productdeveloper.xml --validate-only",
                 "xbox xbl config save --scope account --file \"xbox-config-account/*.xml\" --message \"Update account configuration\"",
-                "xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file \"xbox-config/*.xml\" --validate-only",
             ],
             SafetyDetails:
                 "Without --validate-only, saves the selected documents to the draft. " +
@@ -79,6 +82,7 @@ internal static class CommitDocumentsCommandFactory
                 "--title-id, validation included, to configuration other titles are bound to lists them and " +
                 "asks before changing it; without a terminal it's refused unless you pass " +
                 "--allow-shared-configuration. A write by --scid isn't checked.",
+            Terminal: TerminalView.Rendered,
             Table: XboxPartnerCommandSupport.DocumentCommitTableView));
         sellerOption.AddTo(command);
         scope.AddTo(command);
@@ -136,23 +140,23 @@ internal static class CommitDocumentsCommandFactory
                     cancellationToken,
                     selected?.TitleId,
                     parseResult.GetValue(allowSharedOption),
-                    dependencies,
-                    string.Join(' ', RecoveryCommandArguments.Create(parseResult))).ConfigureAwait(false);
+                    defaultPrompt,
+                    RecoveryCommandArguments.Suffix(parseResult)).ConfigureAwait(false);
             }
             catch (XboxPartnerApiException ex)
             {
-                Console.Error.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, output.IsCompact));
+                XboxPartnerCommandSupport.WriteProblem(
+                    XboxPartnerCommandErrorFormatter.Format(ex, compact: true), Console.Error);
                 return 1;
             }
             catch (XboxPartnerResponseException ex)
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, Console.Error);
-                return XboxPartnerCommandSupport.WriteLocalError(ex);
+                return XboxPartnerCommandSupport.WriteLocalError(ex, ex.CorrelationId);
             }
             catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                Console.Error.WriteLine($"Request failed: {ex.Message}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"Request failed: {ex.Message}", XboxPartnerCommandSupport.CorrelationIdOf(ex));
                 return 1;
             }
         });
@@ -177,8 +181,8 @@ internal static class CommitDocumentsCommandFactory
         CancellationToken cancellationToken,
         string? titleId = null,
         bool allowSharedConfiguration = false,
-        PublishConfirmationDependencies? sharedConfirmation = null,
-        string? recoveryPrefix = null)
+        TerminalPrompt? sharedConfirmation = null,
+        string recoveryOptions = "")
     {
         bool compact = output.IsCompact;
         TableView? tableView = output.TableView;
@@ -230,7 +234,7 @@ internal static class CommitDocumentsCommandFactory
                     // The service refused the first send, so nothing was saved.
                     sent = false;
                     if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
-                        XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, compact, validateOnly,
+                        XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, validateOnly,
                         sharedConfirmation, stderr,
                         cancellationToken).ConfigureAwait(false))
                     {
@@ -243,10 +247,12 @@ internal static class CommitDocumentsCommandFactory
             }
             catch (Exception ex) when (!validateOnly && sent && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
             {
-                XboxPartnerCommandSupport.WriteUncertainCause(ex, compact, stderr, cancellationToken, sentCorrelationId);
-                stderr.WriteLine("It is unknown whether the documents were saved. Don't resubmit them.");
-                stderr.WriteLine(
-                    $"Check with: {FormatDownloadCheck(documentType, scid, sandbox, sellerId, titleId, resolved, recoveryPrefix)}");
+                XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
+                var log = new StepLog(TerminalStream.For(stderr));
+                log.Write(StatusRow.Warning("Save", "Outcome unknown", "It is unknown whether the documents were saved"));
+                log.Note(
+                    "Don't resubmit them. Check with: " +
+                    FormatDownloadCheck(documentType, scid, sandbox, sellerId, titleId, resolved, recoveryOptions));
                 return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
             }
 
@@ -296,34 +302,52 @@ internal static class CommitDocumentsCommandFactory
                     validateOnly ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
             }
 
-            stdout.WriteLine(tableView is not null
-                ? XboxPartnerTableFormatter.FormatRows(
-                    tableView,
-                    [
+            if (output.IsTerminal)
+            {
+                ResultWriter.WriteRows(
+                    XboxLiveTerminalViews.Saved(
+                        scope,
+                        scope == XboxLiveScope.Sandbox ? normalizedSandbox : null,
+                        validateOnly,
+                        failed,
+                        !validateOnly && result.Committed == true,
+                        files.Length,
+                        savedEtagPath),
+                    stdout);
+            }
+            else
+            {
+                stdout.WriteLine(tableView is not null
+                    ? XboxPartnerTableFormatter.FormatRows(
+                        tableView,
                         [
-                            XboxLiveConfigurationScope.Name(scope),
-                            scope == XboxLiveScope.Sandbox ? normalizedSandbox ?? "" : "",
-                            validateOnly.ToString(),
-                            result.CanCommit?.ToString() ?? "",
-                            result.Committed?.ToString() ?? "",
-                            files.Length.ToString(
-                                System.Globalization.CultureInfo.InvariantCulture),
-                            savedEtagPath ?? "",
-                        ],
-                    ])
-                : JsonSerializer.Serialize(
-                    new
-                    {
-                        result,
-                        etagFile = savedEtagPath,
-                        files,
-                    },
-                    compact ? CompactJsonOptions : PrettyJsonOptions));
+                            [
+                                XboxLiveConfigurationScopes.Name(scope),
+                                scope == XboxLiveScope.Sandbox ? normalizedSandbox ?? "" : "",
+                                validateOnly.ToString(),
+                                result.CanCommit?.ToString() ?? "",
+                                result.Committed?.ToString() ?? "",
+                                files.Length.ToString(
+                                    System.Globalization.CultureInfo.InvariantCulture),
+                                savedEtagPath ?? "",
+                            ],
+                        ])
+                    : JsonSerializer.Serialize(
+                        new
+                        {
+                            result,
+                            etagFile = savedEtagPath,
+                            files,
+                        },
+                        compact ? CompactJsonOptions : PrettyJsonOptions));
+            }
+
             if (!failed)
             {
                 if (!validateOnly && result.Committed == true)
                 {
-                    stderr.WriteLine(DescribeSaved(recoveryPrefix ?? CliIdentity.CommandName, sellerId, scid, normalizedSandbox, titleId));
+                    new StepLog(TerminalStream.For(stderr)).Note(
+                        DescribeSaved(recoveryOptions, sellerId, scid, normalizedSandbox, titleId));
                 }
 
                 return 0;
@@ -334,39 +358,38 @@ internal static class CommitDocumentsCommandFactory
         }
         catch (OperationCanceledException) when (!validateOnly && !sent && cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine("Canceled before the request was sent, so no documents were saved.");
+            new StepLog(TerminalStream.For(stderr)).Note("Canceled before the request was sent, so no documents were saved.");
             return 1;
         }
         catch (XboxPartnerApiException ex)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(
+            XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(
                 ex,
-                compact,
-                CreateInvalidDocumentNameGuidance(ex, files)));
+                compact: true,
+                CreateInvalidDocumentNameGuidance(ex, files)), stderr);
             return 1;
         }
         catch (XboxPartnerResponseException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            XboxPartnerCommandSupport.WriteError($"Request failed: {ex.Message}", ex.CorrelationId, stderr);
             return 1;
         }
         catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {ex.Message}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
         }
     }
 
     /// <summary>
     /// The line every save ends with: where the documents went, that they aren't published, and the
-    /// command that shows or publishes them. <paramref name="commandPrefix"/> is <c>xbox</c> with
-    /// the caller's sign-in and profile options, so the command acts as the same account and seller.
+    /// command that shows or publishes them. <paramref name="recoveryOptions"/> holds the caller's
+    /// sign-in and profile options, so the command acts as the same account and seller.
     /// The command names the title the way the save did: by <paramref name="scid"/>, or else by
     /// <paramref name="titleId"/>.
     /// </summary>
-    internal static string DescribeSaved(string commandPrefix, long? sellerId, Guid? scid, string? sandbox, string? titleId = null)
+    internal static string DescribeSaved(string recoveryOptions, long? sellerId, Guid? scid, string? sandbox, string? titleId = null)
     {
         string seller = sellerId is { } id
             ? FormattableString.Invariant($" --seller-id {id}")
@@ -374,21 +397,21 @@ internal static class CommitDocumentsCommandFactory
         string target = scid is { } value ? $"--scid {value:D}" : $"--title-id {titleId}";
         if (sandbox is null)
         {
-            return $"Saved to the account draft. Not published yet. Run '{commandPrefix} xbl config publish --scope account{seller}' to publish it.";
+            return $"Saved to the account draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish --scope account{seller}{recoveryOptions}' to publish it.";
         }
 
         if (string.Equals(sandbox, XboxLiveConfigurationScope.TitleDraftSandbox, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Saved to the title draft. Not published yet. Run '{commandPrefix} xbl config status --scope title {target}{seller}' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.";
+            return $"Saved to the title draft. Not published yet. Run '{CliIdentity.CommandName} xbl config status --scope title {target}{seller}{recoveryOptions}' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.";
         }
 
         if (XboxLiveConfigurationScopes.IsTitleSandbox(sandbox))
         {
             // A publish to HIDDEN takes the title draft in ALL, not HIDDEN's own draft.
-            return $"Saved to the {sandbox} draft. Not published yet. Run '{FormatDownloadCheck("sandbox", scid, sandbox, sellerId, titleId, recoveryPrefix: commandPrefix)}' to check it.";
+            return $"Saved to the {sandbox} draft. Not published yet. Run '{FormatDownloadCheck("sandbox", scid, sandbox, sellerId, titleId, recoveryOptions: recoveryOptions)}' to check it.";
         }
 
-        return $"Saved to the {sandbox} draft. Not published yet. Run '{commandPrefix} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}{seller}' to publish it.";
+        return $"Saved to the {sandbox} draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}{seller}{recoveryOptions}' to publish it.";
     }
 
     /// <summary>
@@ -398,16 +421,16 @@ internal static class CommitDocumentsCommandFactory
     internal static string FormatDownloadCheck(
         string documentType, Guid? scid, string? sandbox, long? sellerId = null,
         string? titleId = null, XboxLiveResolvedConfigurationTarget? resolved = null,
-        string? recoveryPrefix = null)
+        string recoveryOptions = "")
     {
-        string prefix = recoveryPrefix ?? CliIdentity.CommandName;
+        string prefix = CliIdentity.CommandName;
         XboxLiveScope scope = XboxLiveConfigurationScope.ScopeOf(documentType, sandbox);
         if (scope == XboxLiveScope.Account)
         {
             long? seller = resolved?.SellerId ?? sellerId;
             return $"{prefix} xbl config download --scope account " +
                 (seller is { } s ? $"--seller-id {s.ToString(CultureInfo.InvariantCulture)} " : "") +
-                "--view draft --dest <directory>";
+                "--view draft --dest <directory>" + recoveryOptions;
         }
 
         return $"{prefix} xbl config download " +
@@ -415,7 +438,7 @@ internal static class CommitDocumentsCommandFactory
             (scope == XboxLiveScope.Title
                 ? " --scope title"
                 : $" --sandbox-id {ShellQuoting.Quote(sandbox?.Trim() ?? "")}") +
-            " --view draft --dest <directory>";
+            " --view draft --dest <directory>" + recoveryOptions;
     }
 
     internal static string DescribeCommit(XboxLiveCommitDocumentsRequest request)
@@ -520,7 +543,7 @@ internal static class CommitDocumentsCommandFactory
     /// Whether XBOX services didn't validate or commit the documents. Documents that match the latest ones
     /// aren't a failure.
     /// </summary>
-    private static bool IsValidationFailure(
+    internal static bool IsValidationFailure(
         XboxLiveCommitResponse result,
         bool validateOnly,
         IReadOnlyList<XboxLiveValidationMessage> messages)
@@ -530,7 +553,7 @@ internal static class CommitDocumentsCommandFactory
     }
 
     /// <summary>Writes the validation messages to stderr after XBOX services refused the documents.</summary>
-    private static void WriteValidationFailure(
+    internal static void WriteValidationFailure(
         IReadOnlyList<XboxLiveValidationMessage> messages,
         bool validateOnly,
         TextWriter stderr)
@@ -539,10 +562,11 @@ internal static class CommitDocumentsCommandFactory
             ? "XBOX services can't save these documents"
             : "XBOX services didn't save these documents";
         XboxLiveValidationMessage[] shown = [.. messages.Where(static message => message.HasText)];
-        stderr.WriteLine(shown.Length == 0 ? $"{summary}." : $"{summary}:");
+        var log = new StepLog(TerminalStream.For(stderr));
+        log.Write(StatusRow.Failed("Validation", "Rejected", summary));
         foreach (XboxLiveValidationMessage message in shown)
         {
-            stderr.WriteLine(XboxLiveValidationMessages.Format(message));
+            log.Note(XboxLiveValidationMessages.Format(message));
         }
     }
 

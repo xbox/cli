@@ -390,28 +390,6 @@ internal sealed partial class XboxPartnerClient
             .ConfigureAwait(false)).Body;
     }
 
-    /// <summary>Reads the newest page of a sandbox's saves, publishes, and copies, with their descriptions.</summary>
-    public async Task<string> GetXboxLiveConfigurationHistoryAsync(
-        long? sellerId,
-        Guid scid,
-        string sandbox,
-        int pageSize,
-        CancellationToken cancellationToken)
-    {
-        ValidateSellerId(sellerId);
-        ValidateRequiredGuid(scid, nameof(scid));
-        string validatedSandbox = ValidateSandbox(sandbox, nameof(sandbox));
-        return await SendAsync(
-            HttpMethod.Post,
-            "xboxpartner/v1/xboxlive/configurations/history",
-            JsonContent.Create(new XboxLiveConfigurationHistoryRequest(
-                sellerId,
-                scid,
-                validatedSandbox,
-                pageSize)),
-            cancellationToken).ConfigureAwait(false);
-    }
-
     /// <summary>
     /// Reads a sandbox's saves, publishes, and copies a page at a time, newest first, with one
     /// correlation ID. <paramref name="readEntry"/> sees each entry as its page arrives, and

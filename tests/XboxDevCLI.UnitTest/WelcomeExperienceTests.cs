@@ -9,6 +9,9 @@ namespace XboxDevCLI.UnitTest;
 
 public class WelcomeExperienceTests
 {
+    // The $ before an example command, dimmed.
+    private const string DimPrompt = "\u001b[38;2;119;123;120m$\u001b[0m";
+
     [Fact]
     public void RenderLogo_WithoutColor_ReturnsEmbeddedLogo()
     {
@@ -152,7 +155,7 @@ public class WelcomeExperienceTests
                 $"{Environment.NewLine}{Environment.NewLine}",
                 StringComparison.Ordinal));
         Assert.Contains(
-            $"XBOX® CLI: {CliIdentity.Tagline}",
+            $"XBOX CLI: {CliIdentity.Tagline}",
             output,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -171,15 +174,15 @@ public class WelcomeExperienceTests
     }
 
     [Fact]
-    public void WriteFirstRun_LeavesCommandExamplesUnstyledWhenColorIsEnabled()
+    public void WriteFirstRun_DimsOnlyThePromptOfCommandExamplesWhenColorIsEnabled()
     {
         using var writer = new StringWriter();
 
         WelcomeExperience.WriteFirstRun(writer, useColor: true);
 
         var output = writer.ToString();
-        Assert.Contains("  $ xbox auth login", output, StringComparison.Ordinal);
-        Assert.Contains("  $ xbox --help", output, StringComparison.Ordinal);
+        Assert.Contains($"  {DimPrompt} xbox auth login", output, StringComparison.Ordinal);
+        Assert.Contains($"  {DimPrompt} xbox --help", output, StringComparison.Ordinal);
         Assert.DoesNotContain(
             "\u001b[1;38;2;139;240;0mxbox",
             output,
@@ -199,105 +202,56 @@ public class WelcomeExperienceTests
             output,
             StringComparison.Ordinal);
         Assert.Contains(
-            $"\u001b[1;38;2;139;240;0mXBOX®\u001b[0m CLI: {CliIdentity.Tagline}",
+            $"\u001b[1;38;2;139;240;0mXBOX\u001b[0m CLI: {CliIdentity.Tagline}",
             output,
             StringComparison.Ordinal);
         Assert.Contains("\u001b[1mGET STARTED\u001b[0m", output, StringComparison.Ordinal);
         Assert.EndsWith(
-            $"  $ {CliIdentity.CommandName} --help{Environment.NewLine}{Environment.NewLine}",
+            $"  {DimPrompt} {CliIdentity.CommandName} --help{Environment.NewLine}{Environment.NewLine}",
             output,
             StringComparison.Ordinal);
-        Assert.Contains($"  $ {CliIdentity.CommandName} auth login", output, StringComparison.Ordinal);
+        Assert.Contains($"  {DimPrompt} {CliIdentity.CommandName} auth login", output, StringComparison.Ordinal);
         Assert.DoesNotContain("USAGE", output, StringComparison.Ordinal);
         Assert.DoesNotContain("Run this command to explore", output, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void WriteFirstRun_MarksTheLogoAndOnlyTheFirstXbox()
+    public void WriteFirstRun_HasNoRegisteredMark()
     {
         using var writer = new StringWriter();
-
-        WelcomeExperience.WriteFirstRun(writer, useColor: false);
-
-        var lines = writer.ToString().Split(Environment.NewLine);
-        var logoLines = WelcomeExperience.PlainLogo.Split(Environment.NewLine);
-        var logoEnd = lines[logoLines.Length];
-        Assert.Equal(
-            logoLines.Max(line => line.Length) + 1,
-            logoEnd.IndexOf('®', StringComparison.Ordinal));
-        Assert.Equal(2, writer.ToString().Count(character => character == '®'));
-    }
-
-    [Fact]
-    public void WriteFirstRun_FallsBackToParenthesizedMarkWhenEncodingLacksIt()
-    {
-        using var writer = new AsciiStringWriter();
 
         WelcomeExperience.WriteFirstRun(writer, useColor: false);
 
         var output = writer.ToString();
         Assert.DoesNotContain("®", output, StringComparison.Ordinal);
-        Assert.Contains($"XBOX(R) CLI: {CliIdentity.Tagline}", output, StringComparison.Ordinal);
-        Assert.Equal(2, Regex.Matches(output, Regex.Escape("(R)")).Count);
+        Assert.DoesNotContain("(R)", output, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void LogoAnimation_EndsOnTheStaticLogoAndPlainMarkWithCursorShown()
+    public void LogoAnimation_EndsOnTheStaticLogoWithCursorShown()
     {
         using var writer = new StringWriter();
         var finalLogo = WelcomeExperience.RenderLogo(useColor: true);
 
-        LogoAnimation.Write(writer, WelcomeExperience.PlainLogo, finalLogo, " ®", TimeSpan.Zero);
+        LogoAnimation.Write(writer, WelcomeExperience.PlainLogo, finalLogo, TimeSpan.Zero);
 
         var output = writer.ToString();
         Assert.StartsWith("\u001b[?25l", output, StringComparison.Ordinal);
-        Assert.Contains(finalLogo + " ®", output, StringComparison.Ordinal);
-        Assert.EndsWith("\u001b[1D®\u001b[?25h", output, StringComparison.Ordinal);
+        Assert.EndsWith(finalLogo + "\u001b[?25h", output, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData(0, 0, true)]
     [InlineData(-1, 0, false)]
     [InlineData(0, -1, false)]
-    public void LogoAnimation_FitsOnlyWhenTheWholeLogoAndMarkFit(int extraWidth, int extraHeight, bool expected)
+    public void LogoAnimation_FitsOnlyWhenTheWholeLogoFits(int extraWidth, int extraHeight, bool expected)
     {
         var lines = WelcomeExperience.PlainLogo.Split(Environment.NewLine);
-        var width = Math.Max(lines.Max(line => line.Length), lines[^1].Length + 2) + 1;
+        var width = lines.Max(line => line.Length) + 1;
 
         Assert.Equal(
             expected,
-            LogoAnimation.Fits(WelcomeExperience.PlainLogo, " ®", width + extraWidth, lines.Length + extraHeight));
-    }
-
-    private sealed class AsciiStringWriter : StringWriter
-    {
-        public override System.Text.Encoding Encoding => System.Text.Encoding.ASCII;
-    }
-
-    [Fact]
-    public void WriteInfo_PrintsVersionUrlAndPlainShellCommandAfterLogo()
-    {
-        using var writer = new StringWriter();
-
-        WelcomeExperience.WriteInfo(writer, "0.1.0", useColor: true);
-
-        var output = writer.ToString();
-        var logoEnd = output.IndexOf(WelcomeExperience.PlainLogo, StringComparison.Ordinal)
-            + WelcomeExperience.PlainLogo.Length;
-        var versionStart = output.IndexOf(
-            "\u001b[1;38;2;139;240;0mXBOX®\u001b[0m CLI version 0.1.0",
-            StringComparison.Ordinal);
-        var urlStart = output.IndexOf(ProjectLinks.Home, StringComparison.Ordinal);
-        var instructionStart = output.IndexOf("Run this command to get started:", StringComparison.Ordinal);
-
-        Assert.True(logoEnd < versionStart);
-        Assert.True(versionStart < urlStart);
-        Assert.True(urlStart < instructionStart);
-        Assert.Contains("  $ xbox auth login", output, StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            "\u001b[1;38;2;139;240;0mxbox",
-            output,
-            StringComparison.Ordinal);
+            LogoAnimation.Fits(WelcomeExperience.PlainLogo, width + extraWidth, lines.Length + extraHeight));
     }
 
     [Fact]
@@ -358,7 +312,7 @@ public class WelcomeExperienceTests
                 useColor: false);
 
             var rendered = output.ToString();
-            var tagline = $"XBOX® CLI: {CliIdentity.Tagline}";
+            var tagline = $"XBOX CLI: {CliIdentity.Tagline}";
             Assert.True(suppressRootHelp);
             Assert.StartsWith(
                 $"{Environment.NewLine}{WelcomeExperience.PlainLogo}",
@@ -418,7 +372,7 @@ public class WelcomeExperienceTests
                 width: 100);
 
             var rendered = output.ToString();
-            var tagline = $"XBOX® CLI: {CliIdentity.Tagline}";
+            var tagline = $"XBOX CLI: {CliIdentity.Tagline}";
             Assert.False(suppressRootHelp);
             Assert.StartsWith(
                 $"{Environment.NewLine}{WelcomeExperience.PlainLogo}",
@@ -443,7 +397,7 @@ public class WelcomeExperienceTests
     }
 
     [Theory]
-    [InlineData("--tenant-id", "nodpublishers.com", "--help")]
+    [InlineData("--output", "json", "--help")]
     [InlineData("--verbose", "-h")]
     public void ProgramWelcome_RootHelpWithGlobalOptionsWritesOnlyLogoBeforeCompleteHelp(
         params string[] arguments)
@@ -471,7 +425,7 @@ public class WelcomeExperienceTests
                 width: 100);
 
             var rendered = output.ToString();
-            var tagline = $"XBOX® CLI: {CliIdentity.Tagline}";
+            var tagline = $"XBOX CLI: {CliIdentity.Tagline}";
             Assert.False(suppressRootHelp);
             Assert.Empty(parseResult.Errors);
             Assert.StartsWith(
@@ -552,7 +506,7 @@ public class WelcomeExperienceTests
 
             var output = writer.ToString();
             Assert.Contains(
-                $"XBOX® CLI: {CliIdentity.Tagline}",
+                $"XBOX CLI: {CliIdentity.Tagline}",
                 output,
                 StringComparison.Ordinal);
             Assert.Contains("Run this command to get started:", output, StringComparison.Ordinal);

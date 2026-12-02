@@ -15,7 +15,7 @@ machines (VMs). It covers the same operations as PlayFab's
 `Set-PfTitle` is `xbox context set playfab-title-id <id>`. See [Context](../context.md).
 
 ```bash
-xbox --playfab-title-id ABC123 --output json-compact --data-only playfab mps build list
+xbox --output json-compact --data-only playfab mps build list --playfab-title-id ABC123
 ```
 
 ## Command tree
@@ -78,19 +78,44 @@ Each command runs under `xbox playfab mps`.
 ## Request body
 
 Most MPS commands send the operation's JSON request object, like
-[`playfab api`](api.md):
+[`playfab api`](api.md). Named options set its most-used fields, so a common request needs
+no JSON:
+
+```bash
+xbox playfab mps build get --build 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123
+xbox playfab mps server list --build 11111111-2222-3333-4444-555555555555 --region EastUs --playfab-title-id ABC123
+```
+
+| Option | Sets | Commands |
+| --- | --- | --- |
+| `--build <id>` | `BuildId` | `build get`, `build update-name`, `build delete`, `build region update`, `build region update-all`, `build region delete`, `server list`, `server list-archived`, `virtual-machine list`, `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
+| `--alias <id>` | `AliasId` | `build alias get`, `build alias update`, `build alias delete` |
+| `--region <region>` | `Region`, an Azure region such as `EastUs` | `build region delete`, `server list`, `server list-archived`, `virtual-machine list`, `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
+| `--session-id <id>` | `SessionId` | `server get`, `server shutdown`, `server get-session-logs` |
+| `--server-id <id>` | `ServerId`, from `server list-archived` | `server get-logs` |
+| `--vm-id <id>` | `VmId` | `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
+| `--name <name>` | `Name` | `certificate delete`, `secret delete` |
+| `--image <name>` | `ImageName` | `container-image list-tags`, `container-image untag`, `container-image repository delete` |
+| `--tag <tag>` | `Tag` | `container-image untag` |
+| `--asset-name <name>` | `FileName` | `asset delete`, `asset get-upload-url`, `asset get-download-url` |
+| `--request-id <id>` | `RequestId`, from `quota change list` | `quota change get` |
+
+`--build` and `--alias` take IDs; you can find them with `build list` and `build alias list`.
+
+For the rest of the request, pass the body:
 
 | Option | Description |
 | --- | --- |
 | `--body` | The JSON request body, inline. Defaults to `{}` when neither body option is passed. In Windows PowerShell 5.1, pipe the body to `--body-file -` instead. See [PlayFab API integration](../../playfab-api.md#windows-powershell-51). |
 | `--body-file` | Path to a file holding the JSON request body, or `-` to read it from stdin. |
 
-`--body` and `--body-file` can't be combined. `certificate upload` and `secret upload` take
-only `--body-file`, and `asset upload` takes neither; see their sections.
+Named options add their fields to the body. A body that sets the same field as a named
+option is refused. `--body` and `--body-file` can't be combined. `certificate upload` and
+`secret upload` take only `--body-file`, and `asset upload` takes neither; see their
+sections.
 
 ```bash
-echo '{ "BuildId": "11111111-2222-3333-4444-555555555555" }' | xbox --playfab-title-id ABC123 playfab mps build get --body-file -
-echo '{ "BuildId": "11111111-2222-3333-4444-555555555555", "Region": "EastUs" }' | xbox --playfab-title-id ABC123 --data-only playfab mps server list --body-file -
+echo '{ "BuildName": "nod-arena-1.0.3" }' | xbox playfab mps build update-name --build 11111111-2222-3333-4444-555555555555 --body-file - --playfab-title-id ABC123
 ```
 
 ## Destructive commands
@@ -103,7 +128,7 @@ need `--confirm` even in a terminal. Other MPS commands that change things run w
 asking. See [Safety and destructive operations](../../safety.md).
 
 ```bash
-echo '{ "BuildId": "11111111-2222-3333-4444-555555555555" }' | xbox --playfab-title-id ABC123 playfab mps build delete --body-file - --confirm
+xbox playfab mps build delete --build 11111111-2222-3333-4444-555555555555 --confirm --playfab-title-id ABC123
 ```
 
 ## Paging
@@ -124,17 +149,30 @@ results a page holds.
 Get the first page of builds:
 
 ```bash
-echo '{ "PageSize": 50 }' | xbox --playfab-title-id ABC123 --data-only playfab mps build list --body-file -
+echo '{ "PageSize": 50 }' | xbox playfab mps build list --body-file - --playfab-title-id ABC123 --output json --data-only
 ```
 
 If its `SkipToken` isn't `null`, get the next page by passing that token:
 
 ```bash
-echo '{ "PageSize": 50, "SkipToken": "<SkipToken from the previous page>" }' | xbox --playfab-title-id ABC123 --data-only playfab mps build list --body-file -
+echo '{ "PageSize": 50, "SkipToken": "<SkipToken from the previous page>" }' | xbox playfab mps build list --body-file - --playfab-title-id ABC123 --output json --data-only
 ```
 
-Table output has no column for `SkipToken`, so when more results exist, the table is
-followed by a notice on stderr with the token to send.
+The default output and table output have no column for `SkipToken`, so when more results
+exist, the list is followed by a notice on stderr with the token to send.
+
+## Output
+
+By default, each command shows the parts of its response that matter most, such as a
+build's name, ID, status, and regions, or a row per build. `--output json` writes the whole
+response. See [Output formats](../../commands.md#output-formats).
+
+The default output shows credentials and signed URLs as `********`: the container
+registry's password, asset upload and download URLs, and server log URLs. `--output json`
+writes them. After `container-registry credentials rollover`, run
+`container-registry credentials get --output json` to see the new password; running the
+rollover again would replace it. `remote-user create` shows the new user's password, because
+the service returns it only then.
 
 ## Table output
 
@@ -175,7 +213,7 @@ Redacted columns print `********`, because the value is a credential. JSON outpu
 the real value.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab mps build list --output table
+xbox playfab mps build list --output table --playfab-title-id ABC123
 ```
 
 ```text
@@ -197,7 +235,7 @@ request body like other MPS commands:
 | `process` | `/MultiplayerServer/CreateBuildWithProcessBasedServer` |
 
 ```bash
-xbox --playfab-title-id ABC123 playfab mps build create --type managed --body-file managed-build.json
+xbox playfab mps build create --type managed --body-file managed-build.json --playfab-title-id ABC123
 ```
 
 ## `mps certificate upload` and `mps secret upload`
@@ -228,29 +266,29 @@ file out of source control, and delete it once it's uploaded.
 ```
 
 ```bash
-xbox --playfab-title-id ABC123 playfab mps certificate upload --body-file certificate.json
+xbox playfab mps certificate upload --body-file certificate.json --playfab-title-id ABC123
 ```
 
 To build the body without writing the secret to another file, pipe it to `--body-file -`.
 Here, `jq` reads the value from `api-key.txt` rather than from its own arguments, so the
-value stays out of process listings, and `rtrimstr([10] | implode) | rtrimstr([13] | implode)`
-drops the line ending at the end of the file:
+value stays out of process listings:
 
 ```bash
-jq -n --arg name nod-arena-api-key --rawfile value api-key.txt '{GameSecret: {Name: $name, Value: ($value | rtrimstr([10] | implode) | rtrimstr([13] | implode))}}' | xbox --playfab-title-id ABC123 playfab mps secret upload --body-file -
+jq -n --arg name nod-arena-api-key --rawfile value api-key.txt '{GameSecret: {Name: $name, Value: ($value | rtrimstr([10] | implode) | rtrimstr([13] | implode))}}' | xbox playfab mps secret upload --body-file - --playfab-title-id ABC123
 ```
 
 ## `mps asset upload`
 
 `asset upload` uploads a local file as a multiplayer server asset. It takes options rather
-than a request body, and writes the asset name and upload status as JSON.
+than a request body, and shows the asset's name once it's uploaded. `--output json` writes
+the asset name and upload status as JSON.
 
 | Option | Required | Description |
 | --- | --- | --- |
 | `--file` | Yes | Path to the local file to upload. |
-| `--asset-name` | Yes | Name of the asset to create in PlayFab. |
+| `--asset-name` | No | Name of the asset to create in PlayFab. Defaults to the file's name. |
 | `--buffer-size` | No | Upload block size in bytes. Defaults to `4194304` (4 MiB). |
 
 ```bash
-xbox --playfab-title-id ABC123 playfab mps asset upload --file gameserver.zip --asset-name gameserver.zip
+xbox playfab mps asset upload --file gameserver.zip --playfab-title-id ABC123
 ```

@@ -112,7 +112,15 @@ internal static class CommandLineErrorWriter
 
         foreach (var token in parseResult.UnmatchedTokens)
         {
-            if (SuggestOption(command, token) is { } suggestion)
+            var name = token.Split('=', 2)[0];
+            if (OptionScope.IsShared(name))
+            {
+                var commandPath = GetCommandPath(rootCommand, command, cliName);
+                errorWriter.WriteLine(command.Options.Any(option => option.Name == name)
+                    ? $"Put {name} after '{commandPath}'."
+                    : $"{name} doesn't apply to '{commandPath}'.");
+            }
+            else if (SuggestOption(command, token) is { } suggestion)
             {
                 errorWriter.WriteLine($"Did you mean {suggestion}?");
             }

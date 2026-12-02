@@ -35,6 +35,9 @@ The command opens the system browser and, on success, prints the account and whe
 expires. Every later command uses that account. If more than one account is cached, for example
 by an earlier CLI version, commands fail until you run `auth login` again.
 
+Because signing in opens a browser, `auth login` fails with
+[`--no-input`](../commands.md#global-options).
+
 ## `auth logout`
 
 Sign out every cached account.
@@ -57,7 +60,8 @@ To see the saved seller and PlayFab title, run [`xbox context get`](context.md).
 xbox auth status
 ```
 
-The output is text unless you pass `--output`. For a script, request JSON and check `signedIn`:
+By default, the command shows the account, its tenant, and when its token expires. JSON output
+says whether an account is signed in in `signedIn`:
 
 ```bash
 xbox auth status --output json-compact
@@ -70,12 +74,12 @@ xbox auth status --output json-compact
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The status was read, whether or not an account is signed in. |
-| `1` | The CLI couldn't read its settings or token cache, or, in a service-principal mode, couldn't get a token. The error is on stderr, and stdout is empty. |
+| `1` | The CLI couldn't read its settings or token cache, or, in a service-principal mode, couldn't get a token. The error is on stderr, and stdout is empty. With `--output json` or `json-compact`, the error is JSON, with `signedIn` set to `false`, `error`, and, in a service-principal mode, `authenticationMode`. |
 
 ### Service-principal modes
 
-In a service-principal mode, `auth status` gets an app-only token and reports its claims. It
-never prints the token.
+In a service-principal mode, `auth status` gets an app-only token and reports its claims, such as
+the mode, app ID, tenant, and roles. It never prints the token.
 
 In bash or zsh:
 

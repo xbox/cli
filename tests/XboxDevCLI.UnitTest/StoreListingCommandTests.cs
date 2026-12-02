@@ -4,6 +4,7 @@
 using System.Net;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -31,11 +32,37 @@ public sealed class StoreListingCommandTests
     }
 
     [Fact]
+    public async Task Get_ShowsTheListingAFeatureALine()
+    {
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var (_, result) = await InvokeAsync(
+            RoutingHttpHandler.Json(
+                """{"storeId":"9N0000000000","language":"en-us","title":"Nod Arena","description":"Race your friends.\nWin the cup.","features":["Up to eight players online","Weekly events"]}"""),
+            "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "Title         Nod Arena",
+                "Language      en-us",
+                "Store ID      9N0000000000",
+                "Description   Race your friends.",
+                "              Win the cup.",
+                "Features      Up to eight players online",
+                "              Weekly events"),
+            result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
     public async Task Get_NamesTheTextThatIsNotSet()
     {
         var (_, result) = await InvokeAsync(
             RoutingHttpHandler.Json("""{"storeId":"9N0000000000","language":"en-us","title":"Nod Arena","description":"","features":[]}"""),
-            "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us");
+            "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us", "--output", "json");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("\"title\": \"Nod Arena\"", result.Stdout, StringComparison.Ordinal);
@@ -54,9 +81,10 @@ public sealed class StoreListingCommandTests
         Assert.Empty(result.Stdout);
         Assert.Contains(
             "Game 9N0000000000 has no Store listing in fr-fr. Partner Center matches the language code exactly: "
-                + $"en doesn't read an en-us listing, nor the reverse.{Environment.NewLine}HTTP 404.",
+                + "en doesn't read an en-us listing, nor the reverse.",
             result.Stderr,
             StringComparison.Ordinal);
+        Assert.Matches("Status +HTTP 404", result.Stderr);
     }
 
     [Fact]
@@ -72,9 +100,10 @@ public sealed class StoreListingCommandTests
         Assert.Empty(result.Stdout);
         Assert.Contains(
             "Game 9N0000000000 doesn't use Partner Center's modular publishing, which reading its Store listing needs. "
-                + $"Read the listing in Partner Center instead.{Environment.NewLine}HTTP 422.",
+                + "Read the listing in Partner Center instead.",
             result.Stderr,
             StringComparison.Ordinal);
+        Assert.Matches("Status +HTTP 422", result.Stderr);
     }
 
     [Fact]
@@ -88,9 +117,10 @@ public sealed class StoreListingCommandTests
         Assert.Empty(result.Stdout);
         Assert.Contains(
             "The Store listing couldn't be read. Partner Center fails this way for a language code it doesn't support. "
-                + $"Otherwise, try again later.{Environment.NewLine}HTTP 502.",
+                + "Otherwise, try again later.",
             result.Stderr,
             StringComparison.Ordinal);
+        Assert.Matches("Status +HTTP 502", result.Stderr);
     }
 
     // A page from a host that isn't the service, such as one a wrong --base-url names, is a failed request, not a crash.
@@ -103,7 +133,7 @@ public sealed class StoreListingCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Request failed:", result.Stderr, StringComparison.Ordinal);
     }
 

@@ -21,7 +21,7 @@ Both commands require `--playfab-id`, the player's PlayFab ID (master player acc
 List the titles a player has played:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab privacy played-titles --playfab-id PLAYER123
+xbox playfab privacy played-titles --playfab-id PLAYER123 --playfab-title-id ABC123
 ```
 
 ## What the export sends, and to whom
@@ -45,5 +45,5 @@ covers finding all of a player's accounts and verifying the request before you e
 After you verify the request, queue the export:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab privacy export --playfab-id PLAYER123
+xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123
 ```

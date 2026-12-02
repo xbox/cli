@@ -6,6 +6,7 @@ using XboxDevCLI.Output;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -60,6 +61,13 @@ internal static class PrivacyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: ["/Admin/ExportMasterPlayerData"],
+            Output: "That the export is queued, and its job receipt ID. --output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(
+                context => StatusRow.Done(
+                    "Queued",
+                    Line.Styled("Export", StyleNames.GridValueSubject),
+                    context.ParseResult?.GetValue(playFabIdOption) is { } playFabId ? $"player {playFabId}" : null),
+                context => [StatusRow.Field("Job receipt", context.Field(nameof(ExportMasterPlayerDataResult.JobReceiptId)) is { } id ? TerminalValues.Text(id) : TerminalValues.Missing)]),
             Examples:
             [
                 "xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123",
@@ -119,6 +127,11 @@ internal static class PrivacyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: ["/Admin/GetPlayedTitleList"],
+            Output: "The PlayFab title ID of each title the player has played. --output json writes the response as JSON.",
+            Terminal: TerminalView.Collection(
+                nameof(GetPlayedTitleListResult.TitleIds),
+                "title",
+                new TerminalColumn("TITLE ID", TerminalValues.Text, 32)),
             Examples:
             [
                 "xbox playfab privacy played-titles --playfab-id PLAYER123",

@@ -37,13 +37,11 @@ public class InfoCommandTests
             Assert.Contains(WelcomeExperience.PlainLogo, output, StringComparison.Ordinal);
             var expectedDetails =
                 $"""
-                XBOX® CLI version {CliIdentity.Version}
-                {ProjectLinks.Home}
-
-                Run this command to get started:
-                  $ {CliIdentity.CommandName} auth login
+                XBOX CLI      {CliIdentity.Version}
+                Project       {ProjectLinks.Home}
+                Get started   {CliIdentity.CommandName} auth login
                 """;
-            Assert.Contains(expectedDetails, output, StringComparison.Ordinal);
+            Assert.EndsWith(WelcomeExperience.PlainLogo + Environment.NewLine + Environment.NewLine + expectedDetails + Environment.NewLine, output, StringComparison.Ordinal);
             Assert.True(File.Exists(
                 Path.Combine(stateDirectory, WelcomeExperience.SentinelFileName)));
             Assert.Equal(

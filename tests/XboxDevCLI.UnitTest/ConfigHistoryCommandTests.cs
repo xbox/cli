@@ -46,10 +46,10 @@ public sealed class ConfigHistoryCommandTests
     [Fact]
     public async Task Sandbox_ReadsEveryPageNewestFirstAndNamesEachFeature()
     {
-        RouteHandler handler = Routes();
+        RoutingHttpHandler handler = Routes();
 
         var (exitCode, stdout, stderr) = await InvokeAsync(
-            ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1"],
+            ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1", "--output", "json"],
             handler);
 
         Assert.True(exitCode == 0, stderr);
@@ -60,8 +60,8 @@ public sealed class ConfigHistoryCommandTests
                 $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""",
                 $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1","continuationToken":"page-2"}""",
             ],
-            handler.Requests.Select(request => request.Body));
-        Assert.Single(handler.Requests.Skip(1).Select(request => request.CorrelationId).Distinct());
+            handler.Requests.Select(request => request.Text));
+        Assert.Single(handler.Requests.Skip(1).Select(request => request.Header(XboxPartnerClient.CorrelationIdHeader)).Distinct());
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement root = json.RootElement;
         Assert.False(root.TryGetProperty("scope", out _));
@@ -80,7 +80,7 @@ public sealed class ConfigHistoryCommandTests
     [Fact]
     public async Task Limit_StopsReadingOnceEnoughEntriesMatch()
     {
-        RouteHandler handler = Routes();
+        RoutingHttpHandler handler = Routes();
 
         var (exitCode, stdout, _) = await InvokeAsync(
             ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1", "--limit", "1", "--output", "json-compact"],
@@ -97,12 +97,12 @@ public sealed class ConfigHistoryCommandTests
     {
         var (exitCode, stdout, stderr) = await InvokeAsync(
             ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1",
-             "--action", "save", "--feature", "Leaderboards", "--feature", "sets.xml"],
+             "--action", "save", "--feature", "Leaderboards", "--feature", "sets.xml", "--output", "json"],
             Routes());
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            "XBOX services don't describe changes to 'sets.xml', so --feature 'sets.xml' matches no entry." + Environment.NewLine,
+            "! XBOX services don't describe changes to 'sets.xml', so --feature 'sets.xml' matches no entry." + Environment.NewLine,
             stderr);
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement entry = Assert.Single(json.RootElement.GetProperty("entries").EnumerateArray());
@@ -119,7 +119,7 @@ public sealed class ConfigHistoryCommandTests
     {
         var (exitCode, stdout, stderr) = await InvokeAsync(
             ["xbl", "config", "history", "--seller-id", "1234567", "--title-id", "1234ABCD", option, value],
-            new RouteHandler(_ => throw new InvalidOperationException("No request is expected.")));
+            new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected.")));
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
@@ -133,11 +133,11 @@ public sealed class ConfigHistoryCommandTests
     [Fact]
     public async Task TitleId_ReadsTheHistoryByTheResolvedScidAndSeller()
     {
-        var handler = new RouteHandler(request =>
+        var handler = new RoutingHttpHandler(request =>
         {
             if (request.Route != "get")
             {
-                return Ok(request.Body.Contains("continuationToken", StringComparison.Ordinal) ? SecondPage : FirstPage);
+                return Ok(request.Text.Contains("continuationToken", StringComparison.Ordinal) ? SecondPage : FirstPage);
             }
 
             HttpResponseMessage response = Ok(SandboxStatus);
@@ -147,13 +147,13 @@ public sealed class ConfigHistoryCommandTests
         });
 
         var (exitCode, stdout, _) = await InvokeAsync(
-            ["xbl", "config", "history", "--title-id", "1234ABCD", "--sandbox-id", "XDKS.1", "--limit", "1"],
+            ["xbl", "config", "history", "--title-id", "1234ABCD", "--sandbox-id", "XDKS.1", "--limit", "1", "--output", "json"],
             handler);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""",
-            handler.Requests[^1].Body);
+            handler.Requests[^1].Text);
         Assert.Equal(ScidText, JsonDocument.Parse(stdout).RootElement.GetProperty("scid").GetString());
     }
 
@@ -202,7 +202,7 @@ public sealed class ConfigHistoryCommandTests
         string[] lines = stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.StartsWith("VERSION", lines[0], StringComparison.Ordinal);
         Assert.Equal(7, lines.Length);
-        Assert.Matches(@"^60\s+publish\s+XDKS\.1\s+2026-10-30 09:12:00 Z\s+-\s+-\s+-$", lines[2]);
+        Assert.Matches(@"^60\s+publish\s+XDKS\.1\s+2026-10-30 09:12:00 Z\s+service\s+-\s+-$", lines[2]);
         Assert.Matches(@"^55\s+save\s+XDKS\.1\s+2026-10-29 21:40:12 Z\s+Nod Developer\s+Achievements\s+1 achievements added", lines[3]);
         Assert.Matches(@"^55\s+save\s+XDKS\.1\s+.+Leaderboards\s+Leaderboard FastestLap has been added\.$", lines[4]);
         Assert.Matches(@"^50\s+copy\s+XDKS\.1\s+", lines[6]);
@@ -211,9 +211,9 @@ public sealed class ConfigHistoryCommandTests
     [Fact]
     public async Task AFailedPageWritesTheErrorAndNoResults()
     {
-        var handler = new RouteHandler(request => request.Route == "get"
+        var handler = new RoutingHttpHandler(request => request.Route == "get"
             ? Ok(SandboxStatus)
-            : request.Body.Contains("continuationToken", StringComparison.Ordinal)
+            : request.Text.Contains("continuationToken", StringComparison.Ordinal)
                 ? new HttpResponseMessage(HttpStatusCode.GatewayTimeout)
                 {
                     Content = new StringContent("""{"status":504,"title":"Configuration history timed out.","code":"upstream_timeout"}"""),
@@ -221,7 +221,7 @@ public sealed class ConfigHistoryCommandTests
                 : Ok(FirstPage));
 
         var (exitCode, stdout, stderr) = await InvokeAsync(
-            ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1"],
+            ["xbl", "config", "history", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1", "--output", "json"],
             handler);
 
         Assert.Equal(1, exitCode);
@@ -241,13 +241,13 @@ public sealed class ConfigHistoryCommandTests
         Assert.Contains(errors, error => error.Message.Contains(expected, StringComparison.Ordinal));
     }
 
-    private static RouteHandler Routes(string status = SandboxStatus, string firstPage = FirstPage) =>
+    private static RoutingHttpHandler Routes(string status = SandboxStatus, string firstPage = FirstPage) =>
         new(request => Ok(
             request.Route == "get" ? status
-            : request.Body.Contains("continuationToken", StringComparison.Ordinal) ? SecondPage
+            : request.Text.Contains("continuationToken", StringComparison.Ordinal) ? SecondPage
             : firstPage));
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(string[] args, RouteHandler handler)
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(string[] args, RoutingHttpHandler handler)
     {
         TextWriter originalOut = Console.Out;
         TextWriter originalError = Console.Error;
@@ -273,40 +273,4 @@ public sealed class ConfigHistoryCommandTests
     }
 
     private static HttpResponseMessage Ok(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
-
-    private sealed record RecordedRequest(string Path, string Body, string? CorrelationId = null)
-    {
-        public string Route => Path[(Path.LastIndexOf('/') + 1)..];
-    }
-
-    private sealed class RouteHandler(Func<RecordedRequest, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        private readonly List<RecordedRequest> _requests = [];
-
-        public IReadOnlyList<RecordedRequest> Requests
-        {
-            get
-            {
-                lock (_requests)
-                {
-                    return [.. _requests];
-                }
-            }
-        }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            var recorded = new RecordedRequest(
-                request.RequestUri!.AbsolutePath,
-                body,
-                request.Headers.TryGetValues(XboxPartnerClient.CorrelationIdHeader, out var ids) ? ids.Single() : null);
-            lock (_requests)
-            {
-                _requests.Add(recorded);
-            }
-
-            return respond(recorded);
-        }
-    }
 }

@@ -14,6 +14,7 @@ internal sealed class AchievementImageUploadProgress : IDisposable
     private readonly string _fileName;
     private readonly long _totalBytes;
     private readonly ProgressLine _line;
+    private readonly string _ellipsis;
     private string _phase = "Preparing image";
     private TimeSpan _phaseStarted;
     private long _uploadedBytes;
@@ -30,6 +31,7 @@ internal sealed class AchievementImageUploadProgress : IDisposable
         _started = _time.GetTimestamp();
         _fileName = XboxPartnerTableFormatter.NormalizeCell(fileName);
         _totalBytes = totalBytes;
+        _ellipsis = Terminal.Symbols.Ellipsis.Text(Terminal.TerminalStream.For(stderr).Unicode);
         _line = new ProgressLine(stderr, enabled, Describe, columns, _time);
     }
 
@@ -67,7 +69,7 @@ internal sealed class AchievementImageUploadProgress : IDisposable
                     $"Uploading {_fileName}  {uploaded:F1} / {total:F1} MiB  {percent:F0}%  {rate:F1} MiB/s");
             }
 
-            return $"{_phase}... {(elapsed - _phaseStarted).TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)}s";
+            return $"{_phase}{_ellipsis} {(elapsed - _phaseStarted).TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)}s";
         }
     }
 

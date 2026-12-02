@@ -4,6 +4,7 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
+using XboxDevCLI.CommandLine;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
@@ -29,22 +30,9 @@ internal sealed class XboxLiveConfigurationTarget
                 result.AddError($"--scid must be a non-empty GUID; got '{result.Tokens[0].Value}'.");
             }
         });
-        _title = new Option<string?>("--title-id")
-        {
-            Description = "XBOX title ID: one to eight hexadecimal digits from 00000001 through 7FFFFFFF, with optional 0x prefix. Use --scid for other title IDs. Reads of a bound title use the primary title's shared configuration; writes to a bound title need the primary's --scid.",
-        }.AsContextValue(ContextEndpoint.XboxPartner,
+        _title = XboxPartnerCommandSupport.CreateTitleIdOption(
+            "XBOX title ID: one to eight hexadecimal digits from 00000001 through 7FFFFFFF, with optional 0x prefix. Reads of a bound title use the primary title's shared configuration; writes to a bound title need the primary's --scid.",
             result => (applies?.Invoke(result) ?? true) && result.GetResult(_scid) is not { Implicit: false });
-        _title.Validators.Add(result =>
-        {
-            if (result.Tokens.Count > 0 &&
-                !(XboxTitleId.TryNormalize(result.Tokens[0].Value, out var normalized) &&
-                  XboxPartnerClient.IsSupportedConfigurationTitle(normalized)))
-            {
-                result.AddError(
-                    "--title-id must be a hexadecimal title ID from 00000001 through 7FFFFFFF, with an optional 0x prefix. " +
-                    "Use --scid for other titles.");
-            }
-        });
     }
 
     public void AddTo(Command command)
@@ -70,6 +58,7 @@ internal sealed class XboxLiveConfigurationTarget
 
         if (result.GetValue(_title) is not { } title)
         {
+            TelemetryRecorder.RecordError(TelemetryErrorTypes.Context);
             throw new InvalidOperationException(await ContextResolver.GetMissingMessageAsync(result, _title));
         }
 
@@ -77,18 +66,25 @@ internal sealed class XboxLiveConfigurationTarget
         return new SelectedTarget(sellerId, null, normalized);
     }
 
+    /// <summary>
+    /// Writes the configuration a request used, as a row such as
+    /// <c>· Target   SCID …   seller 1234567 · title 1234ABCD</c>.
+    /// </summary>
     public static void WriteResolved(
         XboxLiveResolvedConfigurationTarget target, long? selectedSeller, TextWriter stderr) =>
-        stderr.WriteLine(
-            "Effective configuration target: " +
-            (target.SellerId is { } seller
-                ? $"seller {seller.ToString(CultureInfo.InvariantCulture)}" +
-                    (selectedSeller.HasValue ? "" : " (only authorized seller)")
-                : "seller unknown") +
-            (target.TitleId is null ? "" : $", title {target.TitleId}") +
-            (target.ResolvedTitleId is not null && target.ResolvedTitleId != target.TitleId
-                ? $", primary title {target.ResolvedTitleId}" : "") +
-            $", SCID {target.Scid:D}");
+        new Terminal.StepLog(Terminal.TerminalStream.For(stderr)).Write(Terminal.StatusRow.Info(
+            "Target",
+            $"SCID {target.Scid:D}",
+            Terminal.Line.Join([
+                target.SellerId is { } seller
+                    ? $"seller {seller.ToString(CultureInfo.InvariantCulture)}"
+                        + (selectedSeller.HasValue ? "" : " (only authorized seller)")
+                    : "seller unknown",
+                target.TitleId is null ? null : $"title {target.TitleId}",
+                target.ResolvedTitleId is not null && target.ResolvedTitleId != target.TitleId
+                    ? $"primary title {target.ResolvedTitleId}"
+                    : null,
+            ])));
 
     public const string AllowSharedConfigurationOptionName = "--allow-shared-configuration";
 
@@ -174,42 +170,45 @@ internal sealed class XboxLiveConfigurationTarget
     public static async Task<bool> ConfirmSharedConfigurationAsync(
         SharedConfiguration shared,
         XboxPartnerApiException refusal,
-        bool compact,
         bool validateOnly,
-        PublishConfirmationDependencies? dependencies,
+        TerminalPrompt? prompt,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
-        stderr.WriteLine(SharedConfigurationMessage(shared, validateOnly));
-        if (dependencies is null || !dependencies.IsInteractive())
+        Terminal.ErrorWriter.WriteWarning(SharedConfigurationMessage(shared, validateOnly), stderr);
+        if (prompt is null || !prompt.IsInteractive)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(refusal, compact));
+            XboxPartnerCommandSupport.WriteProblem(
+                XboxPartnerCommandErrorFormatter.Format(refusal, compact: true), stderr);
             TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
             return false;
         }
 
-        ConfirmationPrompt.Write(stderr, validateOnly
-            ? "Validate the shared configuration? [y/N]: "
-            : "Change the shared configuration? [y/N]: ");
-        string? answer;
+        var log = new Terminal.StepLog(Terminal.TerminalStream.For(stderr));
+        bool confirmed;
         try
         {
-            answer = (await dependencies.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim();
+            // A known refusal, so Ctrl+C here says nothing changed rather than exiting quietly.
+            confirmed = await prompt.ConfirmAsync(
+                log,
+                validateOnly ? "Validate the shared configuration?" : "Change the shared configuration?",
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine();
-            answer = null;
+            confirmed = false;
         }
 
-        if (string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase))
+        if (confirmed)
         {
             return true;
         }
 
-        stderr.WriteLine(validateOnly ? "Canceled. Nothing was validated." : "Canceled. Nothing was changed.");
-        XboxPartnerCommandSupport.WriteCorrelationId(refusal.CorrelationId, stderr);
+        log.Write(Terminal.StatusRow.Failed(
+            "Confirm",
+            "Canceled",
+            validateOnly ? "Nothing was validated." : "Nothing was changed."));
+        XboxPartnerCommandSupport.WriteCorrelationRow(refusal.CorrelationId, stderr);
         TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
         return false;
     }

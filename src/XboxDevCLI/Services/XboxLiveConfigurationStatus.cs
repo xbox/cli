@@ -281,16 +281,6 @@ internal sealed record XboxLiveConfigurationGetResponse
             : this;
 }
 
-/// <summary>A page of a sandbox's configuration history, newest first.</summary>
-internal sealed record XboxLiveConfigurationHistoryPage
-{
-    [JsonPropertyName("entries")]
-    public IReadOnlyList<XboxLiveHistoryEntry>? Entries { get; init; }
-
-    [JsonPropertyName("continuationToken")]
-    public string? ContinuationToken { get; init; }
-}
-
 internal static class XboxLiveHistoryActions
 {
     public const string Save = "save";

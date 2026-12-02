@@ -739,7 +739,7 @@ public class XboxPartnerClientTests
         Assert.IsType<InvalidOperationException>(exception.InnerException);
         Assert.Contains(
             "Try again in 30 seconds.",
-            XboxPartnerErrorGuidance.Describe(exception, isAutomation: false),
+            XboxPartnerErrorGuidanceTests.Guidance(exception),
             StringComparison.Ordinal);
     }
 

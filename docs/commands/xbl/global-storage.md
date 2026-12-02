@@ -51,7 +51,7 @@ which makes `RETAIL`'s files a copy of its files.
 | `--overwrite` | `upload` | No | Replace the file at `--path`, whatever its type. Without it, `upload` fails when the path holds a file. |
 | `--dest <path>` | `download` | No | Where to save the file: a file, a directory to save it in under its name, or `-` for stdout. Defaults to its name, in the current directory. An existing file is replaced. |
 | `--confirm`, `--yes`, `-y` | `delete` | Outside an interactive terminal | Delete without asking. |
-| `--output <format>` | all | No | `json` (default) or `json-compact`, and `table` for `get` and `list`. |
+| `--output <format>` | all | No | `terminal` (default), `json`, or `json-compact`, and `table` for `get` and `list`. |
 
 Without `--scid` or `--title-id`, `--sandbox-id`, or `--seller-id`, a command uses the value set
 as [Context](../context.md) describes.
@@ -97,7 +97,9 @@ xbox xbl global-storage delete --title-id 1234ABCD --sandbox-id XDKS.1 --path ne
 
 ## Output
 
-`get` writes the sandbox's usage:
+By default, `get` shows the bytes the sandbox's files use and its quota, and `list` shows a row for
+each file with its path, type, size, and when it was uploaded. With `--output json`, `get` writes
+the sandbox's usage:
 
 ```json
 {
@@ -109,7 +111,7 @@ xbox xbl global-storage delete --title-id 1234ABCD --sandbox-id XDKS.1 --path ne
 `usedBytes` is the space the sandbox's files use, and `quotaBytes` its quota: once the files use
 that much, uploads fail. Its table shows `USED BYTES` and `QUOTA BYTES`.
 
-`list` writes an array of files, or `[]` when there are none:
+With `--output json`, `list` writes an array of files, or `[]` when there are none:
 
 ```json
 [
@@ -133,16 +135,18 @@ that much, uploads fail. Its table shows `USED BYTES` and `QUOTA BYTES`.
 table shows `PATH`, `TYPE`, `SIZE`, and `UPLOADED`.
 
 `upload`, `download`, and `delete` are file operations, like `cp` and `rm`. They write nothing to
-stdout, except the file with `download --dest -`, and report what they did on stderr:
+stdout, except the file with `download --dest -`, and report what they did on stderr. `upload`
+names the local file before it sends it:
 
-| Command | stderr on success |
-| --- | --- |
-| `upload` | `Uploading '<file>' to 'news/today.json'.` before it sends the file, then `Uploaded '<file>' to 'news/today.json' (json, 512 bytes).` |
-| `download` | `Downloaded 'news/today.json' to '<path>' (512 bytes).` |
-| `delete` | `Deleted 'news/today.json' (json).` |
+```text
+· Upload      D:\NodArena\today.json      to news/today.json
+✓ Uploaded    news/today.json             json · 512 bytes
+```
 
-These messages might change between releases. These three commands don't accept
-`--output table`. A download that fails leaves a file already at the destination as it was.
+`download` ends with a `Downloaded` row that says where it saved the file and its size, and
+`delete` with a `Deleted` row that gives the file's type. These messages might change between
+releases. These three commands don't accept `--output table`. A download that fails leaves a file
+already at the destination as it was.
 
 ## Exit codes
 
@@ -151,10 +155,11 @@ These messages might change between releases. These three commands don't accept
 | `0` | The command succeeded. |
 | `1` | The command failed. For `upload` and `delete`, nothing changed: the request wasn't sent, or the service refused it. |
 | `3` | `upload` or `delete` was sent, but its outcome is unknown. Before you run it again, check the file with the `global-storage list` command that stderr shows. |
+| `130` | You pressed Ctrl+C at the `delete` confirmation prompt. Nothing was deleted. |
 
 ## Errors
 
-A refused request exits `1` and writes a JSON error to stderr, as [Errors](../xbl.md#errors)
+A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)
 describes. These are the ones you're most likely to see:
 
 | `code` | Cause |
@@ -164,4 +169,4 @@ describes. These are the ones you're most likely to see:
 | `global_storage_retail_read_only` | An upload or delete in `RETAIL`. Change a development sandbox's files, then publish it to `RETAIL`. |
 | `global_storage_quota_exceeded` | The sandbox's files have reached its quota. Delete files it doesn't need. |
 | `xbox_access_denied` | You don't have permission for the game's XBOX services configuration, or for the sandbox. |
-| `downstream_request_rejected` | XBOX services refused the request, such as a `json` file that isn't valid JSON. `detail` says why. |
+| `downstream_request_rejected` | XBOX services refused the request, such as a `json` file that isn't valid JSON. The error's detail says why. |

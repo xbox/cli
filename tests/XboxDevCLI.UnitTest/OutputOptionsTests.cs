@@ -124,96 +124,6 @@ public class OutputOptionsTests
     }
 
     // ---------------------------------------------------------------------------
-    // FormatErrorOutput tests
-    // ---------------------------------------------------------------------------
-
-    [Fact]
-    public void FormatErrorOutput_ValidJsonBody_ReturnsFormattedJson()
-    {
-        var rawBody = """{"code":400,"status":"BadRequest","error":"InvalidParams","errorCode":1000,"errorMessage":"Bad input"}""";
-        var ex = new PlayFabApiException(400, "BadRequest", rawBody);
-
-        var result = Program.FormatErrorOutput(ex, compact: false);
-
-        Assert.Contains("\n", result);
-        Assert.Contains("\"code\"", result);
-        Assert.Contains("\"errorMessage\"", result);
-    }
-
-    [Fact]
-    public void FormatErrorOutput_ValidJsonBody_CompactReturnsSingleLine()
-    {
-        var rawBody = """{"code":400,"status":"BadRequest","error":"InvalidParams","errorCode":1000,"errorMessage":"Bad input"}""";
-        var ex = new PlayFabApiException(400, "BadRequest", rawBody);
-
-        var result = Program.FormatErrorOutput(ex, compact: true);
-
-        Assert.DoesNotContain("\n", result);
-        Assert.Contains("\"errorCode\"", result);
-    }
-
-    [Fact]
-    public void FormatErrorOutput_NonJsonBody_WithApiErrorMessage_ReturnsHumanReadable()
-    {
-        // When ApiErrorMessage is set (PlayFab JSON error parsed from body), but the raw body
-        // itself is not JSON (e.g., a truncated or malformed response), fall back to ex.Message.
-        // This is a contrived case but tests the fallback path.
-        var rawBody = "not valid json";
-        var ex = new PlayFabApiException(503, "ServiceUnavailable", rawBody);
-
-        // ApiErrorMessage will be null because rawBody is not valid JSON
-        Assert.Null(ex.ApiErrorMessage);
-
-        var result = Program.FormatErrorOutput(ex, compact: false);
-
-        // Should contain both the human-readable message and the raw body
-        Assert.Contains(ex.Message, result);
-        Assert.Contains(rawBody, result);
-    }
-
-    [Fact]
-    public void FormatErrorOutput_ValidJsonPlayFabError_FormatsAsJson()
-    {
-        // Simulate a PlayFab error where the raw body is valid JSON with errorMessage
-        var rawBody = """{"code":401,"status":"Unauthorized","error":"NotAuthorized","errorCode":1089,"errorMessage":"Developer does not have admin permission for this title."}""";
-        var ex = new PlayFabApiException(401, "Unauthorized", rawBody);
-
-        Assert.NotNull(ex.ApiErrorMessage);
-
-        // Even though the body is JSON, the FormatErrorOutput should format it as JSON
-        var result = Program.FormatErrorOutput(ex, compact: false);
-
-        Assert.Contains("\"error\"", result);
-        Assert.Contains("\"errorMessage\"", result);
-    }
-
-    [Fact]
-    public void FormatErrorOutput_UnknownOutcome_AddsTheWarningToTheErrorJson()
-    {
-        var rawBody = """{"code":500,"status":"InternalServerError","error":"InternalServerError","errorCode":1110,"errorMessage":"oops"}""";
-        var ex = new PlayFabApiException("/Admin/SetTitleData", 500, "InternalServerError", rawBody, bodyFailure: null, innerException: null);
-
-        var result = Program.FormatErrorOutput(ex, compact: true);
-
-        using var doc = System.Text.Json.JsonDocument.Parse(result);
-        Assert.Equal("oops", doc.RootElement.GetProperty("errorMessage").GetString());
-        Assert.Equal(ex.OutcomeWarning, doc.RootElement.GetProperty("outcomeUnknown").GetString());
-    }
-
-    [Theory]
-    [InlineData("upstream timed out")]
-    [InlineData("[1]")]
-    public void FormatErrorOutput_UnknownOutcomeWithoutAnErrorObject_StillWarns(string rawBody)
-    {
-        var ex = new PlayFabApiException("/Admin/SetTitleData", 504, "GatewayTimeout", rawBody, bodyFailure: null, innerException: null);
-
-        var result = Program.FormatErrorOutput(ex, compact: true);
-
-        Assert.Contains(rawBody, result);
-        Assert.Contains("outcome is unknown", result);
-    }
-
-    // ---------------------------------------------------------------------------
     // Invalid UTF-16 handling (regression tests for defensive JSON parsing).
     // JsonDocument.Parse throws ArgumentException (not JsonException) when a string
     // contains an unpaired UTF-16 surrogate that cannot be transcoded to UTF-8.
@@ -238,19 +148,6 @@ public class OutputOptionsTests
 
         Assert.Equal(InvalidUtf16, full);
         Assert.Equal(InvalidUtf16, dataOnly);
-    }
-
-    [Fact]
-    public void FormatErrorOutput_InvalidUtf16Body_FallsBackToHumanReadable()
-    {
-        var ex = new PlayFabApiException(400, "BadRequest", InvalidUtf16);
-
-        // The exception constructor must not throw while parsing the body...
-        Assert.Null(ex.ApiErrorMessage);
-
-        // ...and formatting the error must fall back to the human-readable message.
-        var result = Program.FormatErrorOutput(ex, compact: false);
-        Assert.Contains(ex.Message, result);
     }
 
     [Fact]

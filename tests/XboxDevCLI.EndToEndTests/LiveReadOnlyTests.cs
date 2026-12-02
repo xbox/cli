@@ -34,9 +34,9 @@ public sealed class LiveReadOnlyTests(LiveCliFixture fixture)
         var body = fixture.WriteBodyFile("get-title-data.json", new { Keys = new[] { playFab.TitleData.Key } });
 
         using var response = await fixture.RunJsonAsync(
-            "--playfab-title-id", playFab.TitleId,
             "playfab", "api", "/Admin/GetTitleData",
             "--body-file", body,
+            "--playfab-title-id", playFab.TitleId,
             "--output", "json-compact");
 
         AssertTitleDataSentinel(response.RootElement, "playfab api /Admin/GetTitleData");
@@ -49,8 +49,8 @@ public sealed class LiveReadOnlyTests(LiveCliFixture fixture)
 
         // An explicit --output returns the envelope instead of the single-key bare value.
         using var response = await fixture.RunJsonAsync(
-            "--playfab-title-id", playFab.TitleId,
             "playfab", "title-data", "get", playFab.TitleData.Key,
+            "--playfab-title-id", playFab.TitleId,
             "--output", "json-compact");
 
         AssertTitleDataSentinel(response.RootElement, "playfab title-data get");

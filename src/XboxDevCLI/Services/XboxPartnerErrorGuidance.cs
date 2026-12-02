@@ -41,7 +41,14 @@ internal static class XboxPartnerErrorGuidance
             $"No game with {game} was found for {seller}. Check --store-id and --seller-id.");
     }
 
-    public static string Describe(XboxPartnerApiException exception, bool isAutomation)
+    /// <summary>What to say about a failure, a part at a time.</summary>
+    /// <param name="Diagnosis">What went wrong and what to do about it.</param>
+    /// <param name="Status">The HTTP status, as in <c>HTTP 404 (Not Found)</c>.</param>
+    /// <param name="BodyReadFailure">Why the response body couldn't be read, when it couldn't.</param>
+    /// <param name="Detail">The service's own explanation, when it gave one.</param>
+    internal sealed record Description(string Diagnosis, string Status, string? BodyReadFailure, string? Detail);
+
+    internal static Description DescribeParts(XboxPartnerApiException exception, bool isAutomation)
     {
         // The detail is server-supplied text written to the terminal.
         var detail = Output.TerminalText.SingleLine(TryReadProblemDetail(exception.ResponseBody));
@@ -83,21 +90,19 @@ internal static class XboxPartnerErrorGuidance
 
         string status = $"HTTP {(int)exception.StatusCode}"
             + (string.IsNullOrWhiteSpace(exception.ReasonPhrase)
-                ? "."
-                : $" ({Output.TerminalText.SingleLine(exception.ReasonPhrase)}).");
-        diagnosis = $"{diagnosis}{Environment.NewLine}{status}";
+                ? string.Empty
+                : $" ({Output.TerminalText.SingleLine(exception.ReasonPhrase)})");
+        string? bodyRead = null;
         if (exception.InnerException is { } bodyReadFailure)
         {
-            diagnosis += $"{Environment.NewLine}The response body could not be read.";
+            bodyRead = "The response body could not be read.";
             if (bodyReadFailure is InvalidOperationException)
             {
-                diagnosis += $" {Output.TerminalText.SingleLine(bodyReadFailure.Message)}";
+                bodyRead += $" {Output.TerminalText.SingleLine(bodyReadFailure.Message)}";
             }
         }
 
-        return detail == null
-            ? diagnosis
-            : $"{diagnosis}{Environment.NewLine}Error detail: {detail}";
+        return new Description(diagnosis, status, bodyRead, detail);
     }
 
     internal static bool IsRateLimited(string? responseBody) =>

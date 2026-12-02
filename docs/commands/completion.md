@@ -29,8 +29,7 @@ you saved, so those are still typed.
 
 ## Enable completion
 
-Add the line for your shell to its startup file, then open a new terminal. To try it in the
-current terminal first, run the same line there.
+Add the line for your shell to its startup file, then open a new terminal.
 
 Bash, in `~/.bashrc`:
 

@@ -30,20 +30,21 @@ The command is Experimental: its options and output might change. See
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--store-id <id>` | One of the two | The game's Store ID, such as `9N0000000000`. |
-| `--xbox-title-id <id>` | One of the two | The game's XBOX title ID, not its PlayFab title ID, such as `1234ABCD`. If it matches several games, the error lists their Store IDs to pass instead. |
+| `--store-id <id>` | One of the two, or a saved title | The game's Store ID, such as `9N0000000000`. |
+| `--title-id <id>` | One of the two, or a saved title | The game's XBOX title ID, not its PlayFab title ID, such as `1234ABCD`. Without `--store-id`, it defaults to your saved title; see [Context](context.md). If it matches several games, the error lists them by name and Store ID, so you can pass one with `--store-id`. |
 | `--language <code>` | Yes | The listing's language code, such as `en-us` or `zh-hans-cn`, in any case. It must match the listing's code exactly: `en` doesn't read an `en-us` listing, nor the reverse. |
 | `--seller-id <id>` | If not saved | Partner Center seller ID. See [Context](context.md). |
 | `--base-url <url>` | No | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
-| `--output <format>` | No | `json` (default) or `json-compact`. The command refuses `table`. |
+| `--output <format>` | No | `terminal` (default), `json`, or `json-compact`. The command refuses `table`. |
 
 ## Reading a listing
 
-```bash
-xbox store-listing get --store-id 9N0000000000 --language en-us
-```
+By default, the command shows the listing's title, language, and Store ID, then its description
+and its features, a feature a line. With `--output json`, it writes the listing as a JSON object:
 
-The command writes the listing as a JSON object:
+```bash
+xbox store-listing get --store-id 9N0000000000 --language en-us --output json
+```
 
 ```json
 {
@@ -64,15 +65,15 @@ Text that isn't set is empty: `""`, or `[]` for `features`. The command still su
 the empty fields on stderr:
 
 ```text
-Not set in the en-us listing: description, features.
+! Not set in the en-us listing: description, features.
 ```
 
 A game with no listing in the language fails instead; see [Errors](#errors).
 
 ## Errors
 
-Failures go to stderr with the correlation ID and exit `1`. A failure the service returns includes
-its HTTP status, and `--verbose` adds the service's response.
+Failures go to stderr as rows, with the correlation ID, and exit `1`. A failure the service
+returns includes its HTTP status, and `--verbose` adds the service's response.
 
 | Status | Meaning |
 | --- | --- |

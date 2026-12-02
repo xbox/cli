@@ -30,7 +30,6 @@ internal sealed class XboxLiveConfigurationComparer(
     private const string PublishedView = "published";
 
     private readonly Dictionary<string, (XboxLiveConfigurationStatus Status, IReadOnlyList<string> Notes)> _statuses = new(StringComparer.Ordinal);
-    private readonly Dictionary<ulong, XboxLiveConfigurationSnapshot> _versions = [];
 
     /// <summary>
     /// The scope's draft compared with its published version, with what each save since the last
@@ -72,32 +71,12 @@ internal sealed class XboxLiveConfigurationComparer(
 
     /// <summary>
     /// A version of <paramref name="sandbox"/>'s configuration, or of the title's or the account's
-    /// for those scopes, by its number: the draft or published version it names.
+    /// for those scopes, by its number: the draft or published version it names. The current draft or
+    /// published version reads from the scope's status, which has every document's hash. Any other
+    /// version is downloaded from the scope's drafts, and then, if they don't hold it, from its
+    /// published versions.
     /// </summary>
     public async Task<XboxLiveConfigurationSnapshot> GetVersionAsync(
-        ulong version,
-        string? sandbox,
-        CancellationToken cancellationToken)
-    {
-        if (!_versions.TryGetValue(version, out XboxLiveConfigurationSnapshot? snapshot))
-        {
-            snapshot = await FindVersionAsync(version, sandbox, cancellationToken).ConfigureAwait(false);
-            _versions[version] = snapshot;
-        }
-
-        return snapshot;
-    }
-
-    /// <summary>Local files, compared under their file names.</summary>
-    public XboxLiveConfigurationSnapshot FromFiles(IReadOnlyList<string> paths, IReadOnlyList<XboxDocumentUpload> documents) =>
-        XboxLiveConfigurationComparison.FromFiles(scope, paths, documents);
-
-    /// <summary>
-    /// A scope's current draft or published version reads from its status, which has every document's
-    /// hash. Any other version is downloaded from the scope's drafts, and then, if they don't hold
-    /// it, from its published versions.
-    /// </summary>
-    private async Task<XboxLiveConfigurationSnapshot> FindVersionAsync(
         ulong version,
         string? sandbox,
         CancellationToken cancellationToken)
@@ -226,7 +205,7 @@ internal sealed class XboxLiveConfigurationComparer(
             return published ? XboxLiveConfigurationScopes.Title : null;
         }
 
-        if (published && XboxLiveDiffDocuments.IsTitleOnly(name))
+        if (published && XboxLiveDiffDocuments.PublishesThroughHidden(name))
         {
             return null;
         }

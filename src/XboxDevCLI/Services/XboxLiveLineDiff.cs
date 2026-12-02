@@ -9,43 +9,14 @@ namespace XboxDevCLI.Services;
 /// <summary>Turns a configuration document's bytes into text for a line diff.</summary>
 internal static class XboxLiveDocumentText
 {
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
-
     /// <summary>
     /// Decodes by byte order mark, and as UTF-8 without one. The XML declaration's encoding is
     /// never used: some published documents are UTF-8 bytes that declare <c>utf-16</c>.
     /// </summary>
     public static string Decode(byte[] content)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        ReadOnlySpan<byte> bytes = content;
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
-        {
-            return Utf8.GetString(bytes[3..]);
-        }
-
-        // UTF-32's little-endian mark starts with UTF-16's, so it's checked first.
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE, 0x00, 0x00]))
-        {
-            return Encoding.UTF32.GetString(bytes[4..]);
-        }
-
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]))
-        {
-            return new UTF32Encoding(bigEndian: true, byteOrderMark: false).GetString(bytes[4..]);
-        }
-
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
-        {
-            return Encoding.Unicode.GetString(bytes[2..]);
-        }
-
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
-        {
-            return Encoding.BigEndianUnicode.GetString(bytes[2..]);
-        }
-
-        return Utf8.GetString(bytes);
+        using var reader = new StreamReader(new MemoryStream(content), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 }
 

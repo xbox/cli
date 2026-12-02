@@ -56,7 +56,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -subj "/CN=api.nodpublisher
 | `--claim <uri>` | `create`, `save` | No | A claim type URI its tokens carry. Repeat for more. See [Claims](#claims). |
 | `--confirm` (`--yes`, `-y`) | `create` | No | Create without asking. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 `save` changes only the settings you pass, and needs at least one of them.
 
@@ -129,7 +129,9 @@ xbox xbl config publish --scope account --seller-id 1234567
 
 ## Output
 
-`get`, `create`, and `save` write the relying party:
+By default, `list` shows a row for each relying party, and `get`, `create`, and `save` show its
+settings; `create` and `save` first say what they did. With `--output json`, `get`, `create`, and
+`save` write the relying party:
 
 ```json
 {
@@ -184,20 +186,21 @@ carries the upi claim, as Partner Center's relying party page does.
 | `0` | The command succeeded. |
 | `1` | The command failed. For `create` and `save`, nothing changed: the request wasn't sent, or the service refused it. The exception is `relying_party_settings_not_saved`; see [Errors](#errors). |
 | `3` | `create` or `save` was sent, but its outcome is unknown. Check the relying party with the `relying-party get` command that stderr shows. Running the same command again is safe. |
+| `130` | You pressed Ctrl+C at the `create` confirmation prompt. Nothing was created. |
 
 ## Errors
 
-A refused request exits `1` and writes a JSON error to stderr, as [Errors](../xbl.md#errors)
+A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)
 describes. These are the ones you're most likely to see:
 
 | `code` | Cause |
 | --- | --- |
 | `relying_party_not_found` | The account has no relying party with that name. `list` shows their names. |
-| `relying_party_exists` | `create` of a name the account already has. Change its settings with `save`. If its settings were never saved, run `create` again with the business partner that `detail` names as `--business-partner-id`. |
+| `relying_party_exists` | `create` of a name the account already has. Change its settings with `save`. If its settings were never saved, run `create` again with the business partner that the error's detail names as `--business-partner-id`. |
 | `relying_party_name_taken` | Another account has the name. Names are unique across XBOX services, so choose another. |
-| `relying_party_settings_not_saved` | `create` registered the name, but its settings weren't saved, so XBOX services don't issue its tokens. Fix what `detail` or `validation` names, then run `create` again with the same name and business partner. |
+| `relying_party_settings_not_saved` | `create` registered the name, but its settings weren't saved, so XBOX services don't issue its tokens. Fix what the error's detail or validation messages name, then run `create` again with the same name and business partner. |
 | `business_partner_not_found` | `--business-partner-id` names none of the account's business partners. [`business-partner list`](business-partner.md) lists them. |
-| `validation_failed` | XBOX services refused the settings, such as a claim the business partner's type doesn't allow. `validation` lists each message. |
+| `validation_failed` | XBOX services refused the settings, such as a claim the business partner's type doesn't allow. The error lists each message, in a `Check` row or under `validation`. |
 | `xbox_access_denied` | You don't have the Partner Center **Relying parties** Read permission, which `list` and `get` need. |
 | `xbox_permission_denied` | You don't have the Partner Center **Relying parties** Write permission, which `create` and `save` need. |
 

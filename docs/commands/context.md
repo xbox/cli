@@ -28,15 +28,26 @@ A key is the name of the option it fills in:
 | Key | Option | Variable | Used by |
 | --- | --- | --- | --- |
 | `playfab-title-id` | `--playfab-title-id` | `XBOX_PLAYFAB_TITLE_ID` | [`playfab`](playfab.md) commands |
-| `sandbox-id` | `--sandbox-id` | `XBOX_SANDBOX_ID` | [`xbl`](xbl.md) `config status`, `config diff`, `config history`, `config download`, `config save`, and `config publish`, with `--scope sandbox`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
+| `sandbox-id` | `--sandbox-id` | `XBOX_SANDBOX_ID` | [`test-account batch create`](test-account.md#creating-a-batch); [`xbl`](xbl.md) `config status`, `config diff`, `config history`, `config download`, `config save`, `config restore`, and `config publish`, with `--scope sandbox`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
 | `seller-id` | `--seller-id` | `XBOX_SELLER_ID` | [`audience`](audience.md), [`game`](game.md), [`package`](package.md), [`pc sandbox set`](pc.md#sandbox-numbers) with a sandbox number, [`playtest`](playtest.md), [`sandbox`](sandbox.md), [`store-listing`](store-listing.md), [`test-account`](test-account.md), and [`xbl`](xbl.md) commands |
-| `title-id` | `--title-id` | `XBOX_TITLE_ID` | [`xbl`](xbl.md#title-targeting) `config list`, `config status`, `config diff`, `config history`, `config publish`, and `config download` and `config save` with `--scope sandbox` or `title`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
+| `title-id` | `--title-id` | `XBOX_TITLE_ID` | [`package`](package.md), [`playtest`](playtest.md), and [`store-listing`](store-listing.md) commands; [`xbl`](xbl.md#title-targeting) `config list`, `config status`, `config diff`, `config history`, `config publish`, and `config download`, `config save`, and `config restore` with `--scope sandbox` or `title`; [`xbl achievement-image`](xbl/achievement-image.md) `get`, `list`, and `download`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
 
 No other option takes a saved value or a variable.
 
 `title-id` is an XBOX title ID in hexadecimal, such as `1234ABCD`, not a PlayFab title ID. The
 `xbl` commands use it to find the title's service configuration identifier (SCID), and ignore it
 when you pass `--scid`. See [Title targeting](xbl.md#title-targeting).
+
+The `package`, `playtest`, and `store-listing` commands use it to find the game's Store ID, as
+[`game get`](game.md) does, and ignore it when you pass `--store-id`. If the title ID has more
+than one game, they fail and list the games by name and Store ID. Before a change, they show the
+game they found on stderr:
+
+```text
+· Game        9N0000000000                Nod Arena · title 1234ABCD · seller 1234567
+```
+
+With `--verbose`, a read shows it too, as `Using Store ID 9N0000000000 for title 1234ABCD ("Nod Arena").`
 
 ## How commands use saved values
 
@@ -52,7 +63,7 @@ In bash or zsh:
 xbox context set playfab-title-id ABC123
 xbox playfab title-data get                                # uses ABC123
 XBOX_PLAYFAB_TITLE_ID=DEF456 xbox playfab title-data get   # uses DEF456
-xbox --playfab-title-id GHI789 playfab title-data get      # uses GHI789
+xbox playfab title-data get --playfab-title-id GHI789      # uses GHI789
 ```
 
 In PowerShell:
@@ -63,7 +74,7 @@ xbox playfab title-data get                                # uses ABC123
 $env:XBOX_PLAYFAB_TITLE_ID = "DEF456"
 xbox playfab title-data get                                # uses DEF456
 Remove-Item Env:XBOX_PLAYFAB_TITLE_ID                      # back to ABC123
-xbox --playfab-title-id GHI789 playfab title-data get      # uses GHI789
+xbox playfab title-data get --playfab-title-id GHI789      # uses GHI789
 ```
 
 A value from a variable or saved context is checked like a typed one, and an error names where it
@@ -72,10 +83,11 @@ supplies a value that a command needs, it says how to set one. Commands where th
 optional, `xbl` and `test-account`, use your only authorized seller.
 
 A command that changes something writes each value it filled in, and where it came from, to
-stderr, even with `--confirm`. With `--verbose`, every command does:
+stderr, even with `--confirm`. With `--verbose`, every command does. For a change, the line looks
+like this:
 
 ```text
-Using --playfab-title-id ABC123 from saved context.
+· Context     --playfab-title-id ABC123   saved context
 ```
 
 [Known issues](../known-issues.md) describes two problems that make `game` and `sandbox` commands
@@ -87,8 +99,8 @@ A profile is a named set of saved values, such as one for a test title and one f
 Commands use the profile `--profile` names, else the one `XBOX_PROFILE` names, else `default`.
 
 ```bash
-xbox --profile test context set playfab-title-id TEST1   # creates "test"
-xbox --profile test playfab title-data get               # uses TEST1
+xbox context set playfab-title-id TEST1 --profile test   # creates "test"
+xbox playfab title-data get --profile test               # uses TEST1
 xbox playfab title-data get                              # uses the default profile
 ```
 
@@ -151,17 +163,22 @@ Each value belongs to the account that saved it, so another account doesn't pick
 | `<key> <value>` | `set` | The key to save and its value. The value must be valid for the key's option: `seller-id` is a positive number (see [`xbox seller list`](seller.md)), and `playfab-title-id` is letters and digits. |
 | `<key>...` | `unset` | Keys to remove. Removing a key that isn't saved succeeds. |
 | `<name>` | `profile delete` | The profile to delete. `default` can't be deleted. |
-| `--profile <name>` | All | Use this profile instead of `XBOX_PROFILE`'s or `default`. A [global option](../commands.md). |
+| `--profile <name>` | `get`, `set`, `unset` | Use this profile instead of `XBOX_PROFILE`'s or `default`. A [global option](../commands.md). |
 | `--all` | `unset` | Remove every value saved in the selected profile. Can't be combined with key names. |
 | `--base-url <url>` | `get`, `set`, `unset` | Overrides the `XboxPartner:BaseUrl` setting. Saved seller values belong to the endpoint they were saved for. |
-| `--output <format>` | All | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | All | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 ## Behavior
 
-`get` returns the signed-in `account`, the `profile`, and a `values` array of `key` and `value`,
-with `null` for a key that isn't saved. It shows what's saved, not what a command would use; run
-the command with `--verbose` to see that. Signed out, `get` shows no values and says how to sign
-in.
+`get` shows the signed-in account, the profile, and each key with its saved value, or `-` when
+nothing is saved. With `--output json`, it returns the signed-in `account`, the `profile`, and a
+`values` array of `key` and `value`, with `null` for a key that isn't saved. It shows what's
+saved, not what a command would use; run the command with `--verbose` to see that. Signed out,
+`get` shows no values and says how to sign in.
+
+`set`, `unset`, and `profile delete` show what they saved, removed, or deleted. With
+`--output json`, `set` and `unset` return the `profile` and a `values` array of the keys they
+changed, and `profile delete` returns a `profiles` array with the deleted profile.
 
 `set`, `unset`, and the `profile` commands need a signed-in account. `set` doesn't check the
 value with the service, so a seller you can't use fails on the first command that sends it.
@@ -177,16 +194,17 @@ Saved context is shared by every terminal and agent your OS user runs, and envir
 don't appear on the command line. So besides naming each value it filled in:
 
 - An operation whose target is the context value itself must have it on the command line.
-  `/Admin/DeleteTitle` deletes the title, and `playfab api-policy set --overwrite` replaces its
-  whole API access policy, so each refuses a title from saved context or a variable, and prints
-  the command to run instead:
+  `/Admin/DeleteTitle` deletes the title, `playfab api-policy set --overwrite` replaces its
+  whole API access policy, and `playfab file delete --entity title` deletes the title's own
+  files, so each refuses a title from saved context or a variable, and prints the command to run
+  instead:
 
   ```text
   $ xbox playfab api /Admin/DeleteTitle --confirm
-  Using --playfab-title-id ABC123 from saved context.
-  '/Admin/DeleteTitle' acts on playfab-title-id ABC123, which comes from saved context.
-  The target of a destructive operation must be named on the command line. To proceed, run:
-    xbox --playfab-title-id ABC123 playfab api /Admin/DeleteTitle --confirm
+  · Context     --playfab-title-id ABC123   saved context
+  ✗ Error       '/Admin/DeleteTitle' acts on playfab-title-id ABC123, which comes from saved context.
+                The target of a destructive operation must be named on the command line. To proceed, run:
+                  xbox playfab api /Admin/DeleteTitle --confirm --playfab-title-id ABC123
   ```
 
   The printed command leaves out an inline `--body` or `--statements` value, because a request

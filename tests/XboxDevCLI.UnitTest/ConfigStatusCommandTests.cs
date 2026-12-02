@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -16,6 +17,7 @@ public sealed class ConfigStatusCommandTests
 {
     private const string ScidText = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     private static readonly Guid Scid = Guid.Parse(ScidText);
+    private static readonly TerminalCapabilities Terminal = new(true, false, false, true, 100);
 
     private const string SandboxStatus =
         """
@@ -57,19 +59,6 @@ public sealed class ConfigStatusCommandTests
         """;
 
     [Fact]
-    public async Task HistoryRead_SendsTheSandboxAndAFullPage()
-    {
-        var handler = new RouteHandler(_ => Ok("{}"));
-        using var client = CreateClient(handler);
-
-        await client.GetXboxLiveConfigurationHistoryAsync(12345, Scid, "XDKS.1", 100, CancellationToken.None);
-
-        RecordedRequest request = Assert.Single(handler.Requests);
-        Assert.Equal("/xboxpartner/v1/xboxlive/configurations/history", request.Path);
-        Assert.Equal($$"""{"sellerId":12345,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""", request.Body);
-    }
-
-    [Fact]
     public async Task SandboxStatus_ReadsItsStatusLastPublishTitleDraftAndHistory()
     {
         var (_, _, _, handler) = await RunStatusAsync(Routes(), OutputOptions.Json);
@@ -81,7 +70,7 @@ public sealed class ConfigStatusCommandTests
                 $$"""{"sellerId":12345,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""",
                 $$"""{"sellerId":12345,"scid":"{{ScidText}}","sandbox":"XDKS.1"}""",
             ],
-            handler.Requests.Take(1).Concat(handler.Requests.Skip(1).OrderBy(request => request.Route)).Select(request => request.Body));
+            handler.Requests.Take(1).Concat(handler.Requests.Skip(1).OrderBy(request => request.Route)).Select(request => request.Text));
     }
 
     [Fact]
@@ -162,6 +151,29 @@ public sealed class ConfigStatusCommandTests
         Assert.Equal("unavailable", Document(root, "sets.xml").GetProperty("descriptionStatus").GetString());
         Assert.Empty(Document(root, "sets.xml").GetProperty("changes").EnumerateArray());
         Assert.Equal("unavailable", Document(root, "dataplatformconfig.xml").GetProperty("descriptionStatus").GetString());
+    }
+
+    [Fact]
+    public async Task SandboxStatus_ByDefaultShowsTheVersionsAndEachDocumentThatDiffers()
+    {
+        using var terminal = TerminalStream.Simulate(Terminal);
+
+        var (exitCode, stdout, _, _) = await RunStatusAsync(
+            Routes(), OutputOptions.TerminalOutput(XboxLiveTerminalViews.ConfigurationStatus));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            Lines(
+                "Configuration   XDKS.1                   aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "Published       Version 52               Oct 27, 2026 18:05 UTC · Publishing Developer",
+                "Draft           Version 55               Oct 29, 2026 21:40 UTC · Nod Developer",
+                "Title draft     Version 60",
+                "Last publish    Success",
+                "Unpublished     3 documents",
+                "                achievements2017.xml     changed · 1 achievements added. Total gamerscore: 1000.",
+                "                sets.xml                 draft-only",
+                "                dataplatformconfig.xml   changed"),
+            stdout);
     }
 
     /// <summary>A sandbox status whose draft was saved a moment ago, so its description can still be pending.</summary>
@@ -262,7 +274,7 @@ public sealed class ConfigStatusCommandTests
         var (exitCode, stdout, stderr, _) = await RunStatusAsync(routes, OutputOptions.Json);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal($"Change descriptions are unavailable. The request timed out.{Environment.NewLine}", stderr);
+        Assert.Equal($"! Change descriptions are unavailable. The request timed out.{Environment.NewLine}", stderr);
         using JsonDocument json = JsonDocument.Parse(stdout);
         Assert.Equal("unavailable", Document(json.RootElement, "achievements2017.xml").GetProperty("descriptionStatus").GetString());
     }
@@ -277,14 +289,14 @@ public sealed class ConfigStatusCommandTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.EndsWith($"Request timed out.{Environment.NewLine}", stderr, StringComparison.Ordinal);
+        Assert.Equal("Request timed out.", TestAccountCommandTests.Row(stderr, "Error"));
     }
 
     [Fact]
     public async Task Status_LetsCtrlCThrough()
     {
         using var cancellation = new CancellationTokenSource();
-        var handler = new RouteHandler(_ =>
+        var handler = new RoutingHttpHandler(_ =>
         {
             cancellation.Cancel();
             throw new TaskCanceledException();
@@ -305,7 +317,7 @@ public sealed class ConfigStatusCommandTests
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        using var client = CreateClient(new RouteHandler(_ => throw new TaskCanceledException()));
+        using var client = CreateClient(new RoutingHttpHandler(_ => throw new TaskCanceledException()));
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
 
@@ -323,7 +335,7 @@ public sealed class ConfigStatusCommandTests
         string status = """{"scope":"title","sandbox":null,"workingVersion":60,"documents":[]}""";
         foreach (bool table in new[] { false, true })
         {
-            using var client = CreateClient(new RouteHandler(request => Ok(request.Route == "status" ? publish : status)));
+            using var client = CreateClient(new RoutingHttpHandler(request => Ok(request.Route == "status" ? publish : status)));
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
 
@@ -348,7 +360,7 @@ public sealed class ConfigStatusCommandTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            $"Change descriptions are unavailable. The configuration history response must contain an entries array of objects.{Environment.NewLine}",
+            $"! Change descriptions are unavailable. The configuration history response must contain an entries array of objects.{Environment.NewLine}",
             stderr);
     }
 
@@ -365,7 +377,7 @@ public sealed class ConfigStatusCommandTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            $"Change descriptions are unavailable. The request failed with HTTP 503 (Service Unavailable).{Environment.NewLine}",
+            $"! Change descriptions are unavailable. The request failed with HTTP 503 (Service Unavailable).{Environment.NewLine}",
             stderr);
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement achievements = Document(json.RootElement, "achievements2017.xml");
@@ -429,8 +441,8 @@ public sealed class ConfigStatusCommandTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.Contains("documents array", stderr, StringComparison.Ordinal);
-        Assert.Contains($"{XboxPartnerClient.CorrelationIdHeader}: ", stderr, StringComparison.Ordinal);
+        Assert.Contains("documents array", TestAccountCommandTests.Row(stderr, "Error"), StringComparison.Ordinal);
+        Assert.NotEmpty(TestAccountCommandTests.Row(stderr, "Correlation ID"));
     }
 
     [Fact]
@@ -442,7 +454,7 @@ public sealed class ConfigStatusCommandTests
         var (_, stdout, stderr, _) = await RunStatusAsync(Routes(history: history), OutputOptions.Json);
 
         Assert.Equal(
-            $"Change descriptions cover the latest 100 saves and publishes only, which don't reach the last publish.{Environment.NewLine}",
+            $"! Change descriptions cover the latest 100 saves and publishes only, which don't reach the last publish.{Environment.NewLine}",
             stderr);
         using JsonDocument json = JsonDocument.Parse(stdout);
         Assert.Equal("unavailable", Document(json.RootElement, "achievements2017.xml").GetProperty("descriptionStatus").GetString());
@@ -531,7 +543,7 @@ public sealed class ConfigStatusCommandTests
         {
             ["get"] = () => Ok("""{"scope":"account","sandbox":null,"workingVersion":3,"publishedVersion":null,"documents":[{"name":"relyingparty.xml","state":"same"}]}"""),
         };
-        var handler = new RouteHandler(request => routes[request.Route]());
+        var handler = new RoutingHttpHandler(request => routes[request.Route]());
         using var client = CreateClient(handler);
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -545,7 +557,7 @@ public sealed class ConfigStatusCommandTests
         Assert.Equal(
             string.Join(Environment.NewLine, "Published: never.", "Draft: version 3.", "The draft matches what's published.", string.Empty),
             stderr.ToString());
-        Assert.Equal("""{"sellerId":12345,"scope":"account"}""", Assert.Single(handler.Requests).Body);
+        Assert.Equal("""{"sellerId":12345,"scope":"account"}""", Assert.Single(handler.Requests).Text);
     }
 
     /// <summary>
@@ -571,10 +583,10 @@ public sealed class ConfigStatusCommandTests
         """;
 
     /// <summary>Answers the title-scope read and HIDDEN's publish status, and fails any other request, such as a sandbox's.</summary>
-    private static RouteHandler TitleOnly(string status = TitleStatus) => new(request =>
-        request.Route == "get" && request.Body.Contains("\"scope\":\"title\"", StringComparison.Ordinal) ? Ok(status)
-        : request.Route == "status" && request.Body.Contains("\"sandbox\":\"HIDDEN\"", StringComparison.Ordinal) ? Ok(PublishStatus)
-        : throw new InvalidOperationException($"No sandbox is read: {request.Path} {request.Body}"));
+    private static RoutingHttpHandler TitleOnly(string status = TitleStatus) => new(request =>
+        request.Route == "get" && request.Text.Contains("\"scope\":\"title\"", StringComparison.Ordinal) ? Ok(status)
+        : request.Route == "status" && request.Text.Contains("\"sandbox\":\"HIDDEN\"", StringComparison.Ordinal) ? Ok(PublishStatus)
+        : throw new InvalidOperationException($"No sandbox is read: {request.Path} {request.Text}"));
 
     [Theory]
     [InlineData("--scope", "title")]
@@ -583,10 +595,10 @@ public sealed class ConfigStatusCommandTests
     [InlineData("--sandbox-id", "all")]
     public async Task TitleStatus_EverySelectorListsTheSixTitleDocumentsAndReadsNoSandbox(string option, string value)
     {
-        RouteHandler handler = TitleOnly();
+        RoutingHttpHandler handler = TitleOnly();
 
         var (exitCode, stdout, stderr) = await InvokeAsync(
-            ["xbl", "config", "status", "--seller-id", "1234567", "--scid", ScidText, option, value],
+            ["xbl", "config", "status", "--seller-id", "1234567", "--scid", ScidText, option, value, "--output", "json"],
             handler);
 
         Assert.True(exitCode == 0, stderr);
@@ -595,7 +607,7 @@ public sealed class ConfigStatusCommandTests
                 $$"""{"sellerId":1234567,"scid":"{{ScidText}}","scope":"title"}""",
                 $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"HIDDEN"}""",
             ],
-            handler.Requests.Select(request => request.Body));
+            handler.Requests.Select(request => request.Text));
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement root = json.RootElement;
         Assert.Equal("title", root.GetProperty("scope").GetString());
@@ -616,7 +628,7 @@ public sealed class ConfigStatusCommandTests
     [Fact]
     public async Task TitleStatus_AChangePublishedOnlyToASandboxIsNeitherPendingForHiddenNorUpToDate()
     {
-        RouteHandler handler = TitleOnly(TitleStatus.Replace(
+        RoutingHttpHandler handler = TitleOnly(TitleStatus.Replace(
             """"state": "changed", "draftHash": "9E8F", "publishedHash": "7A6B"""",
             """"state": "same", "draftHash": "9E8F", "publishedHash": "9E8F"""",
             StringComparison.Ordinal));
@@ -653,7 +665,7 @@ public sealed class ConfigStatusCommandTests
     {
         string status =
             """{"scope":"title","sandbox":null,"hasWorkingConfiguration":true,"workingVersion":60,"hasUnpublishedChanges":false,"titleId":"1234ABCD","documents":[{"name":"productdeveloper.xml","scope":"title","state":"same","size":12}]}""";
-        using var client = CreateClient(new RouteHandler(request => Ok(request.Route == "status"
+        using var client = CreateClient(new RoutingHttpHandler(request => Ok(request.Route == "status"
             ? """{"Status":"Running","JobId":"","StatusMessage":null,"StartedAt":"2026-10-29T21:40:12Z"}"""
             : status)));
         using var stdout = new StringWriter();
@@ -686,7 +698,7 @@ public sealed class ConfigStatusCommandTests
     [Fact]
     public async Task StatusAction_ByTitleWithoutASellerReadsTheHistoryAsTheResolvedSeller()
     {
-        var handler = new RouteHandler(request =>
+        var handler = new RoutingHttpHandler(request =>
         {
             if (request.Route != "get")
             {
@@ -706,13 +718,13 @@ public sealed class ConfigStatusCommandTests
         Assert.Equal(0, exitCode);
         Assert.Equal(
             $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""",
-            handler.Requests[^1].Body);
+            handler.Requests[^1].Text);
     }
 
     [Fact]
     public async Task StatusAction_ByTitleReadsTheHistoryByTheResolvedScid()
     {
-        var handler = new RouteHandler(request =>
+        var handler = new RoutingHttpHandler(request =>
         {
             if (request.Route != "get")
             {
@@ -726,7 +738,7 @@ public sealed class ConfigStatusCommandTests
         });
 
         var (exitCode, stdout, stderr) = await InvokeAsync(
-            ["xbl", "config", "status", "--seller-id", "1234567", "--title-id", "1234ABCD", "--sandbox-id", "XDKS.1"],
+            ["xbl", "config", "status", "--seller-id", "1234567", "--title-id", "1234ABCD", "--sandbox-id", "XDKS.1", "--output", "json"],
             handler);
 
         Assert.Equal(0, exitCode);
@@ -735,7 +747,7 @@ public sealed class ConfigStatusCommandTests
              $$"""{"sellerId":1234567,"scid":"{{ScidText}}","scope":"title"}""",
              $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1","pageSize":100}""",
              $$"""{"sellerId":1234567,"scid":"{{ScidText}}","sandbox":"XDKS.1"}"""],
-            handler.Requests.Take(1).Concat(handler.Requests.Skip(1).OrderBy(request => request.Route)).Select(request => request.Body));
+            handler.Requests.Take(1).Concat(handler.Requests.Skip(1).OrderBy(request => request.Route)).Select(request => request.Text));
         using JsonDocument json = JsonDocument.Parse(stdout);
         Assert.Equal(ScidText, json.RootElement.GetProperty("scid").GetString());
     }
@@ -745,7 +757,7 @@ public sealed class ConfigStatusCommandTests
     {
         var (exitCode, _, stderr) = await InvokeAsync(
             ["xbl", "config", "status", "--seller-id", "1234567", "--title-id", "1234ABCD", "--sandbox-id", "HISTORY"],
-            new RouteHandler(_ => throw new InvalidOperationException("No request is expected.")));
+            new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected.")));
 
         Assert.Equal(1, exitCode);
         Assert.Contains(
@@ -757,10 +769,10 @@ public sealed class ConfigStatusCommandTests
     [Fact]
     public async Task List_ReadsEverySetAndLeavesOutTheTitlesOwnSandboxes()
     {
-        var handler = new RouteHandler(request => request.Route switch
+        var handler = new RoutingHttpHandler(request => request.Route switch
         {
             "configurations" => Ok(SandboxList("XDKS.1", "ALL", "CERT", "HIDDEN")),
-            "get" or "status" => Ok(StatusFor(request.Body)),
+            "get" or "status" => Ok(StatusFor(request.Text)),
             _ => throw new InvalidOperationException(request.Path),
         });
 
@@ -786,7 +798,7 @@ public sealed class ConfigStatusCommandTests
             ["CERT", "HIDDEN", "XDKS.1"],
             handler.Requests
                 .Where(request => request.Route == "status")
-                .Select(request => JsonDocument.Parse(request.Body).RootElement.GetProperty("sandbox").GetString())
+                .Select(request => JsonDocument.Parse(request.Text).RootElement.GetProperty("sandbox").GetString())
                 .Order());
 
         // A sandbox's row comes from the list: only the title and the account read their status.
@@ -794,7 +806,7 @@ public sealed class ConfigStatusCommandTests
             ["account", "title"],
             handler.Requests
                 .Where(request => request.Route == "get")
-                .Select(request => JsonDocument.Parse(request.Body).RootElement.GetProperty("scope").GetString())
+                .Select(request => JsonDocument.Parse(request.Text).RootElement.GetProperty("scope").GetString())
                 .Order());
         Assert.Equal(6, handler.Requests.Count);
     }
@@ -804,9 +816,9 @@ public sealed class ConfigStatusCommandTests
     [InlineData("Title", "title:")]
     public async Task List_ScopeKeepsOnlyThatScopesRows(string scope, string expected)
     {
-        var handler = new RouteHandler(request => request.Route == "configurations"
+        var handler = new RoutingHttpHandler(request => request.Route == "configurations"
             ? Ok("""{"configurations":[{"sandbox":"XDKS.1"},{"sandbox":"HIDDEN"},{"sandbox":"CERT"}]}""")
-            : Ok(StatusFor(request.Body)));
+            : Ok(StatusFor(request.Text)));
         using var client = CreateClient(handler);
         using var stdout = new StringWriter();
 
@@ -823,9 +835,9 @@ public sealed class ConfigStatusCommandTests
     [Fact]
     public async Task List_TableHasOneRowPerSet()
     {
-        var handler = new RouteHandler(request => request.Route == "configurations"
+        var handler = new RoutingHttpHandler(request => request.Route == "configurations"
             ? Ok(SandboxList("XDKS.1"))
-            : Ok(StatusFor(request.Body)));
+            : Ok(StatusFor(request.Text)));
 
         var (exitCode, stdout, _) = await RunListAsync(
             handler,
@@ -843,16 +855,40 @@ public sealed class ConfigStatusCommandTests
     }
 
     [Fact]
+    public async Task List_ByDefaultShowsARowPerSet()
+    {
+        var handler = new RoutingHttpHandler(request => request.Route == "configurations"
+            ? Ok(SandboxList("XDKS.1"))
+            : Ok(StatusFor(request.Text)));
+        using var terminal = TerminalStream.Simulate(Terminal);
+
+        var (exitCode, stdout, _) = await RunListAsync(
+            handler,
+            OutputOptions.TerminalOutput(XboxLiveTerminalViews.ConfigurationSets));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            Lines(
+                "CONFIGURATION  DRAFT  PUBLISHED  LAST PUBLISH  UNPUBLISHED",
+                "XDKS.1         55     52         Success       Yes",
+                "Title          55     52         Success       No",
+                "Account        55     52         -             No",
+                string.Empty,
+                "3 configuration sets"),
+            stdout);
+    }
+
+    [Fact]
     public async Task List_LeavesOutTheAccountWhenItsConfigurationIsDenied()
     {
-        var handler = new RouteHandler(request => request.Route switch
+        var handler = new RoutingHttpHandler(request => request.Route switch
         {
             "configurations" => Ok("""{"configurations":[{"sandbox":"XDKS.1"}]}"""),
-            _ when request.Body.Contains("\"account\"", StringComparison.Ordinal) => new HttpResponseMessage(HttpStatusCode.Forbidden)
+            _ when request.Text.Contains("\"account\"", StringComparison.Ordinal) => new HttpResponseMessage(HttpStatusCode.Forbidden)
             {
                 Content = new StringContent("""{"status":403,"title":"Forbidden"}"""),
             },
-            _ => Ok(StatusFor(request.Body)),
+            _ => Ok(StatusFor(request.Text)),
         });
 
         var (exitCode, stdout, stderr) = await RunListAsync(handler, OutputOptions.Json);
@@ -860,21 +896,21 @@ public sealed class ConfigStatusCommandTests
         Assert.Equal(0, exitCode);
         Assert.Equal(2, JsonDocument.Parse(stdout).RootElement.GetArrayLength());
         Assert.Equal(
-            $"The seller account's configuration isn't listed: access to it was denied (HTTP 403).{Environment.NewLine}",
+            $"! The seller account's configuration isn't listed: access to it was denied (HTTP 403).{Environment.NewLine}",
             stderr);
     }
 
     [Fact]
     public async Task List_PrintsNothingWhenASetCantBeRead()
     {
-        var handler = new RouteHandler(request => request.Route switch
+        var handler = new RoutingHttpHandler(request => request.Route switch
         {
             "configurations" => Ok("""{"configurations":[{"sandbox":"XDKS.1"},{"sandbox":"CERT"}]}"""),
-            _ when request.Body.Contains("\"CERT\"", StringComparison.Ordinal) => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            _ when request.Text.Contains("\"CERT\"", StringComparison.Ordinal) => new HttpResponseMessage(HttpStatusCode.InternalServerError)
             {
                 Content = new StringContent("""{"status":500,"title":"Internal Server Error","code":"cert_failed"}"""),
             },
-            _ => Ok(StatusFor(request.Body)),
+            _ => Ok(StatusFor(request.Text)),
         });
 
         var (exitCode, stdout, stderr) = await RunListAsync(handler, OutputOptions.Json);
@@ -888,7 +924,7 @@ public sealed class ConfigStatusCommandTests
     public async Task List_StopsReadingAfterTheFirstFailure()
     {
         string sandboxes = "{\"configurations\":[" + string.Join(',', Enumerable.Range(1, 20).Select(i => $"{{\"sandbox\":\"S{i}\"}}")) + "]}";
-        var handler = new RouteHandler(request => request.Route == "configurations"
+        var handler = new RoutingHttpHandler(request => request.Route == "configurations"
             ? Ok(sandboxes)
             : new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("""{"status":401,"title":"Unauthorized"}""") });
 
@@ -903,7 +939,7 @@ public sealed class ConfigStatusCommandTests
     [Fact]
     public async Task List_RejectsASandboxWithNoName()
     {
-        var handler = new RouteHandler(_ => Ok("""{"configurations":[{"sandbox":" "}]}"""));
+        var handler = new RoutingHttpHandler(_ => Ok("""{"configurations":[{"sandbox":" "}]}"""));
 
         var (exitCode, stdout, stderr) = await RunListAsync(handler, OutputOptions.Json);
 
@@ -913,20 +949,20 @@ public sealed class ConfigStatusCommandTests
     }
 
     [Theory]
-    [InlineData("XDKS.1", null, "Saved to the XDKS.1 draft. Not published yet. Run 'xbox --profile staging xbl config publish --scid " + ScidText + " --sandbox-id XDKS.1' to publish it.")]
-    [InlineData("all", null, "Saved to the title draft. Not published yet. Run 'xbox --profile staging xbl config status --scope title --scid " + ScidText + "' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.")]
-    [InlineData("HIDDEN", null, "Saved to the HIDDEN draft. Not published yet. Run 'xbox --profile staging xbl config download --scid " + ScidText + " --sandbox-id HIDDEN --view draft --dest <directory>' to check it.")]
-    [InlineData(null, 1234567L, "Saved to the account draft. Not published yet. Run 'xbox --profile staging xbl config publish --scope account --seller-id 1234567' to publish it.")]
+    [InlineData("XDKS.1", null, "Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --scid " + ScidText + " --sandbox-id XDKS.1 --profile staging' to publish it.")]
+    [InlineData("all", null, "Saved to the title draft. Not published yet. Run 'xbox xbl config status --scope title --scid " + ScidText + " --profile staging' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.")]
+    [InlineData("HIDDEN", null, "Saved to the HIDDEN draft. Not published yet. Run 'xbox xbl config download --scid " + ScidText + " --sandbox-id HIDDEN --view draft --dest <directory> --profile staging' to check it.")]
+    [InlineData(null, 1234567L, "Saved to the account draft. Not published yet. Run 'xbox xbl config publish --scope account --seller-id 1234567 --profile staging' to publish it.")]
     public void Save_EndsBySayingWhereTheDocumentsWent(string? sandbox, long? sellerId, string expected) =>
         Assert.Equal(
             expected,
-            CommitDocumentsCommandFactory.DescribeSaved("xbox --profile staging", sellerId, sandbox is null ? null : Scid, sandbox));
+            CommitDocumentsCommandFactory.DescribeSaved(" --profile staging", sellerId, sandbox is null ? null : Scid, sandbox));
 
     [Fact]
     public void Save_ByTitleSuggestsPublishingByTitle() =>
         Assert.Equal(
             "Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1' to publish it.",
-            CommitDocumentsCommandFactory.DescribeSaved("xbox", null, null, "XDKS.1", "1234ABCD"));
+            CommitDocumentsCommandFactory.DescribeSaved("", null, null, "XDKS.1", "1234ABCD"));
 
     /// <summary>
     /// The sandbox list, each sandbox with the versions <see cref="StatusFor"/> answers, and
@@ -989,12 +1025,15 @@ public sealed class ConfigStatusCommandTests
     private const string PublishStatus =
         """{"Status":"Success","JobId":"11111111-2222-3333-4444-555555555555","StatusMessage":" "}""";
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr, RouteHandler Handler)> RunStatusAsync(
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr, RoutingHttpHandler Handler)> RunStatusAsync(
         Dictionary<string, Func<HttpResponseMessage>> routes,
         OutputOptions output)
     {
-        var handler = new RouteHandler(request => routes[
-            request.Route == "get" && request.Body.Contains("\"scope\":\"title\"", StringComparison.Ordinal) ? "title" : request.Route]());
+        var handler = new RoutingHttpHandler(request => routes[
+            request.Route == "get" && request.Text.Contains("\"scope\":\"title\"", StringComparison.Ordinal) ? "title" : request.Route]());
         using var client = CreateClient(handler);
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -1003,7 +1042,7 @@ public sealed class ConfigStatusCommandTests
         return (exitCode, stdout.ToString(), stderr.ToString(), handler);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunListAsync(RouteHandler handler, OutputOptions output)
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunListAsync(RoutingHttpHandler handler, OutputOptions output)
     {
         using var client = CreateClient(handler);
         using var stdout = new StringWriter();
@@ -1013,7 +1052,7 @@ public sealed class ConfigStatusCommandTests
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(string[] args, RouteHandler handler)
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(string[] args, RoutingHttpHandler handler)
     {
         TextWriter originalOut = Console.Out;
         TextWriter originalError = Console.Error;
@@ -1054,39 +1093,4 @@ public sealed class ConfigStatusCommandTests
                 .Build(),
             new HttpClient(handler),
             () => Task.FromResult<string?>("caller-token"));
-
-    private sealed record RecordedRequest(string Path, string Body)
-    {
-        /// <summary>The route's last segment, such as <c>status</c> or <c>history</c>.</summary>
-        public string Route => Path[(Path.LastIndexOf('/') + 1)..];
-    }
-
-    /// <summary>Answers each request by its route; requests can arrive concurrently.</summary>
-    private sealed class RouteHandler(Func<RecordedRequest, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        private readonly List<RecordedRequest> _requests = [];
-
-        public IReadOnlyList<RecordedRequest> Requests
-        {
-            get
-            {
-                lock (_requests)
-                {
-                    return [.. _requests];
-                }
-            }
-        }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            var recorded = new RecordedRequest(request.RequestUri!.AbsolutePath, body);
-            lock (_requests)
-            {
-                _requests.Add(recorded);
-            }
-
-            return respond(recorded);
-        }
-    }
 }

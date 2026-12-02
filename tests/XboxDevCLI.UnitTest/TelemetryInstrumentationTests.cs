@@ -185,7 +185,7 @@ public class TelemetryInstrumentationTests
     {
         var root = Program.BuildRootCommand();
         var parseResult = root.Parse(
-            ["--playfab-title-id", "ABC123", "playfab", "mps", "build", "list", "-o", "table", "--verbose"],
+            ["playfab", "mps", "build", "list", "-o", "table", "--playfab-title-id", "ABC123", "--verbose"],
             Program.NoResponseFileConfig);
 
         Assert.Equal(["output", "playfab-title-id", "verbose"], TelemetryInstrumentation.GetSuppliedOptions(parseResult));

@@ -5,6 +5,7 @@ using System.CommandLine;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -21,7 +22,7 @@ internal static class LogoutCommandFactory
             var authService = authenticationServiceFactory(parseResult);
             if (authService.IsAutomation)
             {
-                Console.Error.WriteLine(authService.GetNotApplicableMessage("logout"));
+                ErrorWriter.WriteMessage(authService.GetNotApplicableMessage("logout"), Console.Error);
                 return 1;
             }
 
@@ -29,30 +30,31 @@ internal static class LogoutCommandFactory
 
             if (result.RemovedAccountCount == 0)
             {
-                Console.WriteLine("No account is currently signed in.");
+                StatusCommandFactory.WriteRows([StatusRow.Info("Signed out", "No account was signed in")]);
                 return 0;
             }
 
             var usernames = result.Usernames
                 .Where(username => !string.IsNullOrWhiteSpace(username))
                 .ToArray();
-
-            if (result.RemovedAccountCount == 1)
-            {
-                Console.WriteLine(usernames.Length == 0
-                    ? "Signed out 1 account."
-                    : $"Signed out {usernames[0]}.");
-                return 0;
-            }
-
-            Console.WriteLine(usernames.Length == 0
-                ? $"Signed out {result.RemovedAccountCount} accounts."
-                : $"Signed out {result.RemovedAccountCount} accounts: {string.Join(", ", usernames)}.");
+            var accounts = TerminalValues.Count(result.RemovedAccountCount, "account");
+            StatusCommandFactory.WriteRows(
+            [
+                usernames.Length == 0
+                    ? StatusRow.Done("Signed out", accounts)
+                    : StatusRow.Done(
+                        "Signed out",
+                        Line.Join(usernames.Select(username => (Line?)username)).In(StyleNames.GridValueSubject),
+                        result.RemovedAccountCount == 1 ? null : accounts),
+            ]);
             return 0;
         });
 
         return command
             .FormatsErrors((_, message) => $"Logout failed: {message}")
-            .WithMetadata(new CommandMetadata(Examples: ["xbox auth logout"]));
+            .WithMetadata(new CommandMetadata(
+                Output: "The accounts signed out. --output doesn't change it.",
+                Examples: ["xbox auth logout"],
+                Terminal: TerminalView.Rendered));
     }
 }

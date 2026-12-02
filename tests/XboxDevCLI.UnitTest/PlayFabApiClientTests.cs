@@ -1106,11 +1106,11 @@ public class PlayFabApiClientTests
             "/Admin/SetTitleData may have reached PlayFab, but the request failed with HTTP 502",
             ex.OutcomeWarning);
 
-        var stderr = Program.FormatErrorOutput(ex, compact: true);
-        Assert.Contains("HTTP 502", stderr);
-        Assert.Contains("PlayFab:MaxResponseBytes", stderr);
-        Assert.Contains("outcome is unknown", stderr);
-        Assert.False(stderr.EndsWith(Environment.NewLine, StringComparison.Ordinal));
+        using var stderr = new StringWriter();
+        Terminal.ErrorWriter.Write(ex, stderr);
+        Assert.Contains("HTTP 502", stderr.ToString());
+        Assert.Contains("PlayFab:MaxResponseBytes", stderr.ToString());
+        Assert.Contains("outcome is unknown", stderr.ToString());
     }
 }
 

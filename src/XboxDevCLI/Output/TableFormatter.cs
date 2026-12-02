@@ -28,7 +28,11 @@ namespace XboxDevCLI.Output;
 /// </remarks>
 internal static class TableFormatter
 {
-    private const string NullCell = "-";
+    // Its own instance, so IsMissing can tell it from a value that is the text "-".
+    private static readonly string NullCell = new('-', 1);
+
+    /// <summary>Whether <paramref name="cell"/>, from <see cref="ExtractRows(JsonElement, TableView)"/>, stands for a missing value.</summary>
+    internal static bool IsMissing(string cell) => ReferenceEquals(cell, NullCell);
 
     /// <summary>What a truncated cell ends with, and how many cells that costs.</summary>
     private const string Ellipsis = "...";
@@ -64,31 +68,76 @@ internal static class TableFormatter
     /// </exception>
     internal static string Format(JsonElement payload, TableView view)
     {
-        ArgumentNullException.ThrowIfNull(view);
-        ValidateColumns(view);
-
-        if (view.IsRecord)
-        {
-            return FormatRecord(payload, view);
-        }
-
-        // A merged view reads each of its collections by the same rule, labelling each one's rows.
-        var rows = view.Sources.Count > 0
-            ? [.. view.Sources.SelectMany(source => ReadCollection(payload, source.Collection, view, source.Label))]
-            : ReadCollection(payload, view.Collection, view, label: null);
-
+        var rows = ExtractRows(payload, view);
         return rows.Count == 0
             ? EmptyNotice
             : Render(view.Columns, rows);
     }
 
-    /// <summary>Renders a collection, including a gateway response that is a bare JSON array.</summary>
-    internal static string FormatCollection(JsonElement collection, TableView view)
+    /// <summary>
+    /// The cells <paramref name="view"/> reads from <paramref name="payload"/>, a row per record,
+    /// or per item of an expanded list, with transforms and redaction applied: the rows a table
+    /// shows, for another layout to show them.
+    /// </summary>
+    internal static IReadOnlyList<string[]> ExtractRows(JsonElement payload, TableView view) =>
+        ExtractRows(payload, view, out _);
+
+    /// <inheritdoc cref="ExtractRows(JsonElement, TableView)"/>
+    /// <param name="payload">The response payload.</param>
+    /// <param name="view">The declared collection and columns.</param>
+    /// <param name="expandedItems">
+    /// How many items the expanded lists of the view's records hold in all, which is fewer than the
+    /// rows when a record's list is empty and it keeps a row of its own.
+    /// </param>
+    internal static IReadOnlyList<string[]> ExtractRows(JsonElement payload, TableView view, out int expandedItems)
     {
         ArgumentNullException.ThrowIfNull(view);
         ValidateColumns(view);
+        expandedItems = 0;
 
-        var rows = ReadRows(collection, view.Collection, view, label: null);
+        if (view.IsRecord)
+        {
+            var record = payload;
+            if (!string.IsNullOrEmpty(view.Collection))
+            {
+                _ = payload.TryGetProperty(view.Collection, out record);
+                if (record.ValueKind == JsonValueKind.Null)
+                {
+                    return [];
+                }
+            }
+
+            return [.. ExpandedItems(record, view.Expand, ref expandedItems)
+                .Select(item => view.Columns.Select(column => ReadCell(record, column, view.Expand, item)).ToArray())];
+        }
+
+        if (view.Sources.Count == 0)
+        {
+            return ReadCollection(payload, view.Collection, view, label: null, ref expandedItems);
+        }
+
+        var rows = new List<string[]>();
+        foreach (var source in view.Sources)
+        {
+            rows.AddRange(ReadCollection(payload, source.Collection, view, source.Label, ref expandedItems));
+        }
+
+        return rows;
+    }
+
+    /// <summary>The cells <paramref name="view"/> reads from a bare collection, such as a gateway's JSON array.</summary>
+    internal static IReadOnlyList<string[]> ExtractCollectionRows(JsonElement collection, TableView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ValidateColumns(view);
+        var expandedItems = 0;
+        return ReadRows(collection, view.Collection, view, label: null, ref expandedItems);
+    }
+
+    /// <summary>Renders a collection, including a gateway response that is a bare JSON array.</summary>
+    internal static string FormatCollection(JsonElement collection, TableView view)
+    {
+        var rows = ExtractCollectionRows(collection, view);
         return rows.Count == 0
             ? EmptyNotice
             : Render(view.Columns, rows);
@@ -98,7 +147,7 @@ internal static class TableFormatter
     /// Reads the rows of the collection named <paramref name="name"/> in
     /// <paramref name="payload"/>.
     /// </summary>
-    private static List<string[]> ReadCollection(JsonElement payload, string name, TableView view, string? label)
+    private static List<string[]> ReadCollection(JsonElement payload, string name, TableView view, string? label, ref int expandedItems)
     {
         // A missing collection is left as a default element, which JsonElement refuses to read.
         _ = payload.TryGetProperty(name, out var collection);
@@ -108,14 +157,14 @@ internal static class TableFormatter
         // non-zero while the JSON path prints an empty result happily.
         return collection.ValueKind == JsonValueKind.Null
             ? []
-            : ReadRows(collection, name, view, label);
+            : ReadRows(collection, name, view, label, ref expandedItems);
     }
 
     /// <summary>
     /// Reads one row per record of <paramref name="collection"/>, or per item of each record's
     /// expanded list when the view declares one.
     /// </summary>
-    private static List<string[]> ReadRows(JsonElement collection, string name, TableView view, string? label)
+    private static List<string[]> ReadRows(JsonElement collection, string name, TableView view, string? label, ref int expandedItems)
     {
         // Some responses key their records by id or name rather than returning an array — file
         // metadata is keyed by file name, for example. Those are still a list of records to a
@@ -127,7 +176,7 @@ internal static class TableFormatter
         var rows = new List<string[]>();
         foreach (var record in records)
         {
-            foreach (var item in ExpandedItems(record, view.Expand))
+            foreach (var item in ExpandedItems(record, view.Expand, ref expandedItems))
             {
                 rows.Add([.. view.Columns.Select(column =>
                     column.IsSourceLabel ? label ?? NullCell
@@ -142,9 +191,9 @@ internal static class TableFormatter
     /// <summary>
     /// The items of a record's expanded list, one per row. A view that expands nothing, or a
     /// record whose list is absent, null, or empty, gets one undefined item, so the record keeps
-    /// its row.
+    /// its row. <paramref name="count"/> grows by the items the list holds.
     /// </summary>
-    private static IEnumerable<JsonElement> ExpandedItems(JsonElement record, string? expand)
+    private static JsonElement[] ExpandedItems(JsonElement record, string? expand, ref int count)
     {
         if (expand is null
             || !record.TryGetProperty(expand, out var items)
@@ -154,6 +203,7 @@ internal static class TableFormatter
         }
 
         var itemRecords = items.EnumerateArray().ToArray();
+        count += itemRecords.Length;
         return itemRecords.Length > 0 ? itemRecords : [default];
     }
 
@@ -167,41 +217,6 @@ internal static class TableFormatter
                 "element itself alongside other columns. A scalar collection has one value per " +
                 "element, so it must declare exactly one column.");
         }
-    }
-
-    /// <summary>
-    /// Renders a single record as a one-row table, or as a row per item of its expanded list, with
-    /// the same headers and separator a collection gets.
-    /// </summary>
-    /// <remarks>
-    /// One layout for everything: a reader should not have to work out which shape a command
-    /// returns before they can read its output, and a one-row table still pastes into a report or
-    /// pipes to <c>awk</c> the way the list commands do.
-    /// <para>
-    /// The cost is width, since a row must fit across a terminal. That is answered by declaring
-    /// fewer columns rather than by turning the table on its side — a view is an editorial choice
-    /// about the few fields worth seeing, and anyone who needs all of them wants JSON.
-    /// </para>
-    /// </remarks>
-    private static string FormatRecord(JsonElement payload, TableView view)
-    {
-        var record = payload;
-
-        if (!string.IsNullOrEmpty(view.Collection))
-        {
-            // A missing record is left as a default element, which JsonElement refuses to read.
-            _ = payload.TryGetProperty(view.Collection, out record);
-
-            if (record.ValueKind == JsonValueKind.Null)
-            {
-                return EmptyNotice;
-            }
-        }
-
-        var rows = ExpandedItems(record, view.Expand)
-            .Select(item => view.Columns.Select(column => ReadCell(record, column, view.Expand, item)).ToArray())
-            .ToArray();
-        return Render(view.Columns, rows);
     }
 
     /// <summary>
@@ -395,7 +410,7 @@ internal static class TableFormatter
     /// dropped whole, so a result can land one cell short of the width. Padding closes that gap.
     /// </para>
     /// </remarks>
-    internal static string Truncate(string value, int width)
+    internal static string Truncate(string value, int width, string ellipsis = Ellipsis)
     {
         if (width <= 0)
         {
@@ -411,8 +426,9 @@ internal static class TableFormatter
 
         // At or below the ellipsis' own width there is no room to signal the cut and still show
         // anything, so the value is cut short rather than replaced entirely by dots.
-        var budget = width <= EllipsisWidth ? width : width - EllipsisWidth;
-        var suffix = width <= EllipsisWidth ? string.Empty : Ellipsis;
+        var ellipsisWidth = DisplayWidth.Measure(ellipsis);
+        var budget = width <= ellipsisWidth ? width : width - ellipsisWidth;
+        var suffix = width <= ellipsisWidth ? string.Empty : ellipsis;
 
         var kept = 0;
         var taken = 0;

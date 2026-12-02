@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -92,10 +93,9 @@ internal static class TitleDataCommandFactory
     };
 
     /// <summary>
-    /// True when the caller explicitly asked for structured JSON instead of the single-key
-    /// bare-value default. An explicit <c>-o</c>/<c>--output</c> selects the PlayFab envelope;
-    /// <c>--data-only</c> selects the unwrapped <c>data</c> payload. An omitted <c>--output</c>
-    /// is implicit and does not count.
+    /// True when the caller explicitly asked for a format instead of the single-key bare-value
+    /// default: an explicit <c>-o</c>/<c>--output</c>, or <c>--data-only</c>. An omitted
+    /// <c>--output</c> is implicit and does not count.
     /// </summary>
     internal static bool RequestsExplicitStructuredOutput(ParseResult parseResult) =>
         parseResult.GetResult(Program.OutputOption) is { Implicit: false } ||
@@ -107,24 +107,20 @@ internal static class TitleDataCommandFactory
         var keyArgument = new Argument<string?>("key")
         {
             Description = "Single title data key to retrieve. Prints only that key's raw value " +
-                "unless -o/--output or --data-only asks for structured JSON.",
+                "unless -o/--output or --data-only asks for a format.",
             Arity = ArgumentArity.ZeroOrOne,
         };
-        var keyOption = new Option<string?>("--key")
-        {
-            Description = "Single title data key to retrieve (equivalent to the positional key).",
-        };
-        var keysOption = new Option<string?>("--keys")
-        {
-            Description = "Comma-separated title data keys to retrieve. Omit to fetch all keys.",
-        };
+        var keyOption = RepeatableOption(
+            "--key",
+            "key",
+            "Title data key to retrieve. Repeat for more keys. One key works like the positional " +
+                "key; omit both to get every key.");
 
         var command = new Command("get", "Get title data values")
         {
             keyArgument,
             internalOption,
             keyOption,
-            keysOption,
         };
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -133,21 +129,22 @@ internal static class TitleDataCommandFactory
                     client,
                     parseResult.GetValue(internalOption),
                     parseResult.GetValue(keyArgument),
-                    parseResult.GetValue(keyOption),
-                    parseResult.GetValue(keysOption),
-                    // A single key prints its bare value by default. An explicit -o/--output request
-                    // returns the PlayFab envelope; --data-only returns the unwrapped data payload.
-                    // Either is structured JSON and wins over the bare-value default.
+                    TrimValues(parseResult.GetValue(keyOption)),
+                    // A single key prints its bare value by default. An explicit -o/--output or
+                    // --data-only wins over it.
                     RequestsExplicitStructuredOutput(parseResult),
                     output, stdout, stderr,
                     cancellationToken)));
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: GetPaths,
+            Output: "With one key, that key's value as it's stored. Otherwise, a row for each key with its value. "
+                + "--output json writes the response as JSON, even for one key.",
+            Terminal: TerminalView.Rows(context => KeyRows(context.Payload)),
             Examples:
             [
                 "xbox playfab title-data get MyKey",
-                "xbox playfab title-data get --keys MyKey,OtherKey",
+                "xbox playfab title-data get --key MyKey --key OtherKey",
                 "xbox playfab title-data get --internal",
             ],
             LearnMore: [TierLearnMore]));
@@ -157,8 +154,7 @@ internal static class TitleDataCommandFactory
         PlayFabApiClient client,
         bool internalTier,
         string? positionalKey,
-        string? key,
-        string? keysCsv,
+        IReadOnlyList<string> keyOptions,
         bool explicitStructuredOutput,
         OutputOptions output,
         TextWriter stdout,
@@ -166,51 +162,36 @@ internal static class TitleDataCommandFactory
         CancellationToken cancellationToken)
     {
         // The positional key and --key are the same input; supplying both is ambiguous.
-        if (positionalKey is not null && key is not null)
+        if (positionalKey is not null && keyOptions.Count > 0)
         {
-            stderr.WriteLine("Use the positional key or --key, not both.");
+            ErrorWriter.WriteMessage("Use the positional key or --key, not both.", stderr);
             return 1;
         }
-
-        var singleKey = positionalKey ?? key;
 
         // A present-but-blank key is user error (e.g. an empty shell variable); reject it rather
         // than silently treating it as "all keys", which would be a surprising wide read.
-        if (singleKey is not null && string.IsNullOrWhiteSpace(singleKey))
+        if (positionalKey is not null && string.IsNullOrWhiteSpace(positionalKey))
         {
-            stderr.WriteLine("Key must not be blank.");
+            ErrorWriter.WriteMessage("Key must not be blank.", stderr);
             return 1;
         }
 
-        if (!string.IsNullOrWhiteSpace(singleKey) && keysCsv is not null)
-        {
-            stderr.WriteLine("Use a single key or --keys, not both.");
-            return 1;
-        }
-
-        var keys = !string.IsNullOrWhiteSpace(singleKey)
-            ? new List<string> { singleKey.Trim() }
-            : ParseCsv(keysCsv);
-
-        if (keysCsv is not null && (keys is null || keys.Count == 0))
-        {
-            stderr.WriteLine("--keys must contain at least one key.");
-            return 1;
-        }
+        List<string>? keys = positionalKey is not null
+            ? [positionalKey.Trim()]
+            : keyOptions.Count > 0 ? [.. keyOptions] : null;
+        var singleKey = keys is [var onlyKey] ? onlyKey : null;
 
         var (apiPath, request) = BuildGetCall(internalTier, keys);
         var jsonBody = JsonSerializer.Serialize(request, RequestOptions);
-        var compact = output.IsCompact;
 
         try
         {
             var response = await client.CallApiAsync(apiPath, jsonBody, cancellationToken: cancellationToken);
-            if (!string.IsNullOrWhiteSpace(singleKey))
+            if (singleKey is not null)
             {
-                var trimmedKey = singleKey!.Trim();
-                if (!TryExtractTitleDataValue(response, trimmedKey, out var value))
+                if (!TryExtractTitleDataValue(response, singleKey, out var value))
                 {
-                    stderr.WriteLine($"Key '{trimmedKey}' was not found.");
+                    ErrorWriter.WriteMessage($"Key '{singleKey}' was not found.", stderr);
                     return 1;
                 }
 
@@ -221,12 +202,12 @@ internal static class TitleDataCommandFactory
                 }
             }
 
-            stdout.WriteLine(Program.FormatOutput(response, compact, output.DataOnly));
+            ResultWriter.Write(response, output, stdout, stderr);
             return 0;
         }
         catch (PlayFabApiException ex)
         {
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
     }
@@ -268,6 +249,8 @@ internal static class TitleDataCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
+            Output: MutationOutput("set"),
+            Terminal: MutationView("Saved", internalOption),
             Examples:
             [
                 "xbox playfab title-data set --key MyKey --value my-value --playfab-title-id ABC123",
@@ -293,19 +276,19 @@ internal static class TitleDataCommandFactory
 
         if ((keyProvided || valueProvided) && dataProvided)
         {
-            stderr.WriteLine("Use --key/--value or --data, not both.");
+            ErrorWriter.WriteMessage("Use --key/--value or --data, not both.", stderr);
             return 1;
         }
 
         if (keyProvided && string.IsNullOrWhiteSpace(key))
         {
-            stderr.WriteLine("--key must not be blank.");
+            ErrorWriter.WriteMessage("--key must not be blank.", stderr);
             return 1;
         }
 
         if (keyProvided != valueProvided)
         {
-            stderr.WriteLine("--key and --value must be used together.");
+            ErrorWriter.WriteMessage("--key and --value must be used together.", stderr);
             return 1;
         }
 
@@ -314,7 +297,7 @@ internal static class TitleDataCommandFactory
         {
             if (!TryParseDataObject(dataJson, out data, out var dataError))
             {
-                stderr.WriteLine(dataError);
+                ErrorWriter.WriteMessage(dataError!, stderr);
                 return 1;
             }
         }
@@ -329,7 +312,7 @@ internal static class TitleDataCommandFactory
 
         if (data is null || data.Count == 0)
         {
-            stderr.WriteLine("Nothing to set: provide --key and --value, or --data.");
+            ErrorWriter.WriteMessage("Nothing to set: provide --key and --value, or --data.", stderr);
             return 1;
         }
 
@@ -340,16 +323,12 @@ internal static class TitleDataCommandFactory
     private static Command CreateDeleteCommand()
     {
         var internalOption = CreateInternalOption();
-        var keysOption = new Option<string>("--keys")
-        {
-            Description = "Comma-separated title data keys to remove.",
-            Required = true,
-        };
+        var keyOption = RepeatableOption("--key", "key", "Title data key to remove. Repeat for more keys.", required: true);
 
         var command = new Command("delete", "Delete one or more title data keys")
         {
             internalOption,
-            keysOption,
+            keyOption,
         };
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -357,20 +336,22 @@ internal static class TitleDataCommandFactory
                 RunDeleteAsync(
                     client,
                     parseResult.GetValue(internalOption),
-                    parseResult.GetValue(keysOption)!,
+                    TrimValues(parseResult.GetValue(keyOption)),
                     output, stdout, stderr,
                     cancellationToken)));
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
+            Output: MutationOutput("deleted"),
+            Terminal: MutationView("Deleted", internalOption),
             Examples:
             [
-                "xbox playfab title-data delete --keys MyKey,OldKey --playfab-title-id ABC123",
+                "xbox playfab title-data delete --key MyKey --key OldKey --playfab-title-id ABC123",
             ],
             SafetyDetails:
                 "The named keys are removed by writing a null value through SetTitleData or " +
-                "SetTitleInternalData, so --confirm does not apply; only the keys named in " +
-                "--keys are affected.",
+                "SetTitleInternalData, so --confirm does not apply; only the keys named with " +
+                "--key are affected.",
             LearnMore: [TierLearnMore]));
     }
 
@@ -388,20 +369,14 @@ internal static class TitleDataCommandFactory
     internal static async Task<int> RunDeleteAsync(
         PlayFabApiClient client,
         bool internalTier,
-        string keysCsv,
+        IReadOnlyList<string> keys,
         OutputOptions output,
         TextWriter stdout,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
-        var keys = ParseCsv(keysCsv);
-        if (keys is null || keys.Count == 0)
-        {
-            stderr.WriteLine("--keys must contain at least one key.");
-            return 1;
-        }
-
-        var data = keys.ToDictionary(k => k, _ => (string?)null, StringComparer.Ordinal);
+        // A key named twice is removed once; the dictionary would otherwise throw on the repeat.
+        var data = keys.Distinct(StringComparer.Ordinal).ToDictionary(k => k, _ => (string?)null, StringComparer.Ordinal);
         return await RunMutationAsync(client, internalTier, data, includeNullValues: true, output, stdout, stderr, cancellationToken: cancellationToken);
     }
 
@@ -500,6 +475,7 @@ internal static class TitleDataCommandFactory
     {
         var applied = new List<string>();
         var compact = output.IsCompact;
+        var (done, notDone) = includeNullValues ? ("Deleted", "Not deleted") : ("Saved", "Not saved");
 
         foreach (var pair in data)
         {
@@ -520,14 +496,96 @@ internal static class TitleDataCommandFactory
             }
             catch (Exception ex)
             {
-                // Keep the summary on every failure: the earlier keys were applied.
-                stderr.WriteLine(FormatMutationSummary(applied, pair.Key, ex, compact, output.DataOnly));
+                // Name the keys already applied on every failure.
+                WriteMutationFailure(applied, pair.Key, ex, done, notDone, stderr);
                 return 1;
             }
         }
 
-        stdout.WriteLine(FormatMutationSummary(applied, failedKey: null, exception: null, compact, output.DataOnly));
+        var summary = FormatMutationSummary(applied, failedKey: null, exception: null, compact, output.DataOnly);
+        if (output.IsJson)
+        {
+            stdout.WriteLine(summary);
+        }
+        else
+        {
+            ResultWriter.Write(summary, output, stdout, stderr, envelope: false);
+        }
+
         return 0;
+    }
+
+    /// <summary>What <c>set</c> and <c>delete</c> write, for their Help.</summary>
+    private static string MutationOutput(string change) =>
+        $"The keys {change}. Keys are sent one at a time; if one fails, stderr names the keys {change} before it, " +
+        "the key that failed and why, and the keys after it aren't sent. --output json writes a JSON object " +
+        $"whose applied lists the keys {change}; on failure it goes to stderr, with failed, unknown, or notSent " +
+        "naming the key that failed.";
+
+    /// <summary>The keys a change applied, read from its summary's <c>applied</c>.</summary>
+    private static TerminalView MutationView(string change, Option<bool> internalOption) =>
+        TerminalView.Outcome(context => StatusRow.Done(
+            change,
+            (context.Field("applied") is { } applied ? TerminalValues.Text(applied) : TerminalValues.Missing)
+                .In(StyleNames.GridValueSubject),
+            context.ParseResult?.GetValue(internalOption) == true ? "Internal title data" : "Title data"));
+
+    /// <summary>
+    /// A failed change: the keys it applied, then the key that failed and why. The keys after it
+    /// weren't sent. For JSON output, it's the summary, naming the failed key in <c>failed</c>,
+    /// <c>unknown</c>, or <c>notSent</c>.
+    /// </summary>
+    private static void WriteMutationFailure(
+        IReadOnlyList<string> applied,
+        string failedKey,
+        Exception exception,
+        string done,
+        string notDone,
+        TextWriter stderr)
+    {
+        if (ErrorWriter.TryWriteJson(
+            stderr, compact => FormatMutationSummary(applied, failedKey, exception, compact, dataOnly: false)))
+        {
+            return;
+        }
+
+        List<StatusRow> rows = [];
+        if (applied.Count > 0)
+        {
+            rows.Add(StatusRow.Done(done, Line.Join(applied.Select(key => (Line?)Line.Plain(key)))));
+        }
+
+        var apiException = exception as PlayFabApiException;
+        rows.Add(apiException?.Outcome switch
+        {
+            PlayFabCallOutcome.Rejected => StatusRow.Failed(notDone, failedKey),
+            PlayFabCallOutcome.NoResponse or PlayFabCallOutcome.Inconclusive => StatusRow.Warning("Unknown", failedKey, "might have changed"),
+            _ => StatusRow.Failed("Not sent", failedKey),
+        });
+        ResultWriter.WriteTerminal(new StatusGrid(rows).ToRenderable(ResultWriter.Unicode(stderr)), stderr);
+
+        if (apiException is not null && apiException.Outcome != PlayFabCallOutcome.NotSent)
+        {
+            ErrorWriter.Write(apiException, stderr);
+        }
+        else
+        {
+            ErrorWriter.WriteMessage(apiException?.FailureMessage ?? TerminalText.Message(exception.Message), stderr);
+        }
+    }
+
+    /// <summary>The title's keys, a row each, with their values as text.</summary>
+    internal static IEnumerable<StatusRow> KeyRows(JsonElement payload)
+    {
+        if (TerminalValues.Read(payload, nameof(GetTitleDataResult.Data)) is not { ValueKind: JsonValueKind.Object } data
+            || !data.EnumerateObject().Any())
+        {
+            return [StatusRow.Field("Title data", Line.Styled("No keys found.", StyleNames.GridDetail))];
+        }
+
+        return [.. data.EnumerateObject().Select(key => StatusRow.Field(
+            key.Name,
+            key.Value.ValueKind == JsonValueKind.String ? Line.Plain(key.Value.GetString()) : Line.Plain(key.Value.GetRawText())))];
     }
 
     private static string FormatMutationSummary(

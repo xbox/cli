@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using XboxDevCLI.Presentation;
+
 namespace XboxDevCLI.Commands;
 
 /// <summary>
@@ -9,10 +11,10 @@ namespace XboxDevCLI.Commands;
 internal sealed record XboxPartnerJobDependencies(
     Func<TimeSpan, CancellationToken, Task> DelayAsync,
     Func<DateTimeOffset> GetUtcNow,
-    Func<bool> IsInteractive)
+    TerminalPrompt Prompt)
 {
     internal static XboxPartnerJobDependencies Default { get; } = new(
         Task.Delay,
         () => DateTimeOffset.UtcNow,
-        () => XboxPartnerCommandSupport.IsInteractiveTerminal());
+        TerminalPrompt.Default);
 }

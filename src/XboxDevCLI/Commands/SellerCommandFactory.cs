@@ -31,7 +31,8 @@ internal static class SellerCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "The sellers associated with the signed-in Partner Center developer.",
-            Output: "JSON by default; table output contains SELLER ID and NAME columns.",
+            Output: "Each seller's name and seller ID, a row each. --output json writes a JSON object with a sellers "
+                + "array; --output table has SELLER ID and NAME columns.",
             Examples:
             [
                 "xbox seller list",
@@ -41,7 +42,8 @@ internal static class SellerCommandFactory
             [
                 "Save one for later commands with 'xbox context set seller-id <id>'.",
             ],
-            Table: XboxPartnerCommandSupport.SellerTableView));
+            Table: XboxPartnerCommandSupport.SellerTableView,
+            Terminal: XboxPartnerCommandSupport.SellerTerminalView));
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             ListAsync(parseResult, baseUrlOption, clientFactory, cancellationToken));

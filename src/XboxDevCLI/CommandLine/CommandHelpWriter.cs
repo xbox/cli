@@ -34,10 +34,9 @@ internal static class CommandHelpWriter
 
     private static readonly string[][] RootOptionGroups =
     [
-        ["--playfab-title-id", "--profile", "--output", "--data-only"],
-        ["--client-id", "--tenant-id", "--scopes"],
-        ["--confirm", "--verbose", "--disable-telemetry"],
-        ["--help", "--version"],
+        ["--output", "--data-only"],
+        ["--confirm", "--no-input", "--verbose", "--disable-telemetry"],
+        ["--help", "--version", "--skill"],
     ];
 
     /// <summary>
@@ -176,7 +175,8 @@ internal static class CommandHelpWriter
             $"Use `{cliName} <command> [subcommand...] --help` for more information about a command.",
             $"Use `{cliName} help <command> [subcommand...]` for the same information.",
             $"Read the documentation at {ProjectLinks.Documentation}",
-            $"Run `{cliName} info` for version and getting-started links.");
+            $"Run `{cliName} info` for version and getting-started links.",
+            $"Run `{cliName} --skill` to give an AI agent the CLI's agent skill.");
     }
 
     private static void WriteGroupHelp(
@@ -648,7 +648,9 @@ internal static class CommandHelpWriter
         WriteSectionTitle(writer, title, useAnsi);
         foreach (var line in lines)
         {
-            writer.WriteLine($"  {line}");
+            writer.WriteLine(line.StartsWith("$ ", StringComparison.Ordinal)
+                ? $"  {Terminal.TerminalStream.ExampleCommand(line[2..], useAnsi)}"
+                : $"  {line}");
         }
 
         writer.WriteLine();
@@ -705,19 +707,9 @@ internal static class CommandHelpWriter
         string? description,
         int width)
     {
-        var lines = Wrap(description ?? string.Empty, width).ToArray();
-        foreach (var (line, index) in lines.Select((line, index) => (line, index)))
+        foreach (var line in Wrap(description ?? string.Empty, width))
         {
-            if (index == 0 &&
-                line.StartsWith(CliIdentity.DisplayName, StringComparison.Ordinal))
-            {
-                writer.Write("XBOX" + WelcomeExperience.RegisteredMark(writer));
-                writer.WriteLine(line["XBOX".Length..]);
-            }
-            else
-            {
-                writer.WriteLine(line);
-            }
+            writer.WriteLine(line);
         }
     }
 

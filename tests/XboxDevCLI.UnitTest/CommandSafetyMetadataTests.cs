@@ -214,6 +214,8 @@ public class CommandSafetyMetadataTests
                 "Calls the XboxPartner gateway, not PlayFab; classified explicitly."),
             ["xbl config save"] = (CommandSafety.RemoteMutation,
                 "Saves through the XboxPartner gateway, not PlayFab; classified explicitly."),
+            ["xbl config restore"] = (CommandSafety.RemoteMutation,
+                "Saves an earlier version through the XboxPartner gateway, not PlayFab; classified explicitly."),
             ["xbl config publish"] = (CommandSafety.RemoteMutation,
                 "Publishes through the XboxPartner gateway, not PlayFab; classified explicitly."),
         };
@@ -710,6 +712,22 @@ public class CommandSafetyMetadataTests
         }
 
         return current;
+    }
+
+    /// <summary>
+    /// SAFETY text states what a command does. Whether a person approves it is up to the agent's
+    /// own settings, which the CLI can't see, so Help doesn't tell agents to get approval.
+    /// </summary>
+    [Fact]
+    public void SafetyText_DoesNotTellAgentsToGetApproval()
+    {
+        var offenders = EnumerateGuardedCommands()
+            .Where(entry => CommandMetadataRegistry.GetMetadata(entry.Command).SafetyDetails?
+                .Contains("Agent approval", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(entry => entry.Path)
+            .ToArray();
+
+        Assert.Empty(offenders);
     }
 
     /// <summary>

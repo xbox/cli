@@ -223,16 +223,3 @@ internal sealed record XboxLiveGlobalStorageUsage(
     [JsonIgnore]
     public string RawResponse { get; init; } = string.Empty;
 }
-
-/// <summary>A global storage file, as listed.</summary>
-/// <param name="Path">The file's path, such as <c>news/today.json</c>.</param>
-/// <param name="Type"><c>binary</c>, <c>json</c>, or <c>config</c>.</param>
-/// <param name="Size">Its size in bytes.</param>
-/// <param name="ETag">Its entity tag.</param>
-/// <param name="ClientFileTime">When it was uploaded, as the uploader reported it.</param>
-internal sealed record XboxLiveGlobalStorageFile(
-    [property: JsonPropertyName("path")] string? Path,
-    [property: JsonPropertyName("type")] string? Type,
-    [property: JsonPropertyName("size")] long? Size,
-    [property: JsonPropertyName("etag")] string? ETag,
-    [property: JsonPropertyName("clientFileTime")] string? ClientFileTime);

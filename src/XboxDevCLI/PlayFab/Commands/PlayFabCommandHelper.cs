@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
 
@@ -99,37 +100,23 @@ internal static class PlayFabCommandHelper
         }
         catch (PlayFabApiException ex)
         {
-            stderr.WriteLine(Program.FormatErrorOutput(ex, output.IsCompact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
         catch (DestructiveOperationNotConfirmedException ex)
         {
             // The client refuses, before signing in, a destructive call the caller didn't confirm.
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            ErrorWriter.WriteMessage($"Request failed: {ex.Message}", stderr);
             return 1;
         }
     }
 
     /// <summary>
-    /// Writes a successful response to <paramref name="stdout"/> in the shape
-    /// <paramref name="output"/> asks for: JSON, or the command's declared table. A table has no
-    /// place for a next-page token, so when the response carries one, the notice that more results
-    /// exist goes to <paramref name="stderr"/>.
+    /// Writes a successful response to <paramref name="stdout"/> in the format
+    /// <paramref name="output"/> asks for. See <see cref="ResultWriter"/>.
     /// </summary>
-    internal static void WriteResponse(string response, OutputOptions output, TextWriter stdout, TextWriter stderr)
-    {
-        if (output.TableView is null)
-        {
-            stdout.WriteLine(Program.FormatOutput(response, output.IsCompact, output.DataOnly));
-            return;
-        }
-
-        stdout.WriteLine(Program.FormatTableOutput(response, output.TableView));
-        if (Program.FormatNextPageNotice(response, output.Paging) is { } notice)
-        {
-            stderr.WriteLine(notice);
-        }
-    }
+    internal static void WriteResponse(string response, OutputOptions output, TextWriter stdout, TextWriter stderr) =>
+        ResultWriter.Write(response, output, stdout, stderr);
 
     /// <summary>
     /// Testable action core: serializes <paramref name="request"/> and routes it through
@@ -158,7 +145,7 @@ internal static class PlayFabCommandHelper
     /// constructs the shared <see cref="PlayFabApiClient"/>, and invokes <paramref name="run"/>
     /// with the client, resolved output options, and the process-global <see cref="Console"/>
     /// streams. A failure the error boundary expects, such as a settings error, is written to
-    /// stderr as <c>Request failed: &lt;message&gt;</c> with exit code 1. Anything else is a bug,
+    /// stderr as a row, <c>Request failed: &lt;message&gt;</c>, with exit code 1. Anything else is a bug,
     /// and escapes with its stack trace.
     /// The per-command logic lives in <paramref name="run"/> (a <c>Run*Async</c> method) so it can
     /// be unit-tested with an injected client and captured writers. <paramref name="cancellationToken"/>
@@ -178,7 +165,7 @@ internal static class PlayFabCommandHelper
         }
         catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex))
         {
-            Console.Error.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+            ErrorWriter.WriteMessage($"Request failed: {TerminalText.Message(ex.Message)}", Console.Error);
             return 1;
         }
     }
@@ -195,20 +182,33 @@ internal static class PlayFabCommandHelper
         string description = "Unique PlayFab assigned ID of the user to operate on.") =>
         RequiredOption("--playfab-id", description);
 
+    /// <summary>
+    /// Creates an option that takes one value each time it's repeated, as in
+    /// <c>--key A --key B</c>. Values are never split, so one can hold a comma.
+    /// </summary>
+    internal static Option<string[]> RepeatableOption(
+        string name, string helpName, string description, bool required = false)
+    {
+        var option = new Option<string[]>(name)
+        {
+            Description = description,
+            HelpName = helpName,
+            Required = required,
+            AllowMultipleArgumentsPerToken = false,
+        };
+        option.Validators.Add(result => OptionValues.RequireNonBlankValues(result, name));
+        return option;
+    }
+
     #endregion
 
     #region Option-value parsing helpers
 
     /// <summary>
-    /// Splits a comma-separated option value into a trimmed list, or returns <c>null</c> when the
-    /// value is absent so the corresponding request field is omitted.
+    /// Trims each value of a <see cref="RepeatableOption"/>, keeping their order.
     /// </summary>
-    internal static List<string>? ParseCsv(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? null
-            : value
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToList();
+    internal static List<string> TrimValues(IEnumerable<string>? values) =>
+        values?.Select(value => value.Trim()).ToList() ?? [];
 
     /// <summary>
     /// Parses an optional enum option value (case-insensitive). Returns <c>true</c> with a

@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 using System.Text;
+using XboxDevCLI.Terminal;
+using XboxDevCLI.Presentation;
 
 namespace XboxDevCLI.Commands;
 
@@ -12,18 +14,14 @@ namespace XboxDevCLI.Commands;
 internal sealed record TestAccountCommandDependencies(
     Func<TimeSpan, CancellationToken, Task> DelayAsync,
     Func<DateTimeOffset> GetUtcNow,
-    Func<bool> IsInteractive,
-    Func<string, string?> ReadMaskedSecret,
-    Func<string?> ReadConfirmation,
+    TerminalPrompt Prompt,
     Func<TextReader> GetStandardInput,
     Func<bool> IsStandardInputRedirected)
 {
     internal static TestAccountCommandDependencies Default { get; } = new(
         Task.Delay,
         () => DateTimeOffset.UtcNow,
-        () => XboxPartnerCommandSupport.IsInteractiveTerminal(),
-        TestAccountSecretReader.ReadMaskedFromConsole,
-        Console.ReadLine,
+        TerminalPrompt.Default,
         // Console.In decodes with the console code page, which is not UTF-8 on Windows; a
         // non-ASCII secret piped in would be sent garbled.
         () => new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)),
@@ -48,9 +46,9 @@ internal static class TestAccountSecretReader
         TestAccountCommandDependencies dependencies,
         CancellationToken cancellationToken)
     {
-        if (file is null && dependencies.IsInteractive())
+        if (file is null && dependencies.Prompt.IsInteractive)
         {
-            Console.Error.WriteLine(PasswordRequirements);
+            StepLog.Start().Note(PasswordRequirements);
         }
 
         return ReadAsync(file, "--password-file", "Password", dependencies, cancellationToken);
@@ -86,7 +84,7 @@ internal static class TestAccountSecretReader
             return;
         }
 
-        if (!dependencies.IsInteractive())
+        if (!dependencies.Prompt.IsInteractive)
         {
             throw NoTerminal(fileOptionName, label);
         }
@@ -95,7 +93,7 @@ internal static class TestAccountSecretReader
     /// <summary>
     /// Returns the secret, or throws <see cref="InvalidOperationException"/> with guidance, and
     /// <see cref="OperationCanceledException"/> when <paramref name="cancellationToken"/> is
-    /// canceled while stdin is waiting for input. <paramref name="prompt"/> replaces
+    /// canceled while stdin or the masked prompt is waiting for input. <paramref name="prompt"/> replaces
     /// <paramref name="label"/> in the terminal prompt.
     /// </summary>
     public static async Task<string> ReadAsync(
@@ -132,11 +130,15 @@ internal static class TestAccountSecretReader
                     $"Could not read {fileOptionName} '{file}': {exception.Message}", exception);
             }
         }
-        else if (dependencies.IsInteractive())
+        else if (dependencies.Prompt.IsInteractive)
         {
-            value = dependencies.ReadMaskedSecret($"{prompt ?? label}: ");
+            var log = StepLog.Start();
+            value = await dependencies.Prompt.AskSecretAsync(log, prompt ?? label, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(value) &&
-                !string.Equals(value, dependencies.ReadMaskedSecret($"Confirm {label.ToLowerInvariant()}: "), StringComparison.Ordinal))
+                !string.Equals(
+                    value,
+                    await dependencies.Prompt.AskSecretAsync(log, $"Confirm {label.ToLowerInvariant()}", cancellationToken).ConfigureAwait(false),
+                    StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"The {label.ToLowerInvariant()} entries did not match.");
             }
@@ -155,7 +157,7 @@ internal static class TestAccountSecretReader
     }
 
     private static InvalidOperationException NoTerminal(string fileOptionName, string label) =>
-        new($"No terminal is available to prompt for the {label.ToLowerInvariant()}. Pass {fileOptionName} " +
+        new($"Can't prompt for the {label.ToLowerInvariant()} without a terminal or with --no-input. Pass {fileOptionName} " +
             $"with a file path, or {fileOptionName} - to read it from piped stdin.");
 
     // The prompt also needs stderr to be a terminal, so it's offered only when it can run.
@@ -163,7 +165,7 @@ internal static class TestAccountSecretReader
         string fileOptionName, string label, TestAccountCommandDependencies dependencies) =>
         new($"{fileOptionName} - reads the {label.ToLowerInvariant()} from stdin, which is a terminal here, so " +
             "it would show on screen as you type it. " +
-            (dependencies.IsInteractive()
+            (dependencies.Prompt.IsInteractive
                 ? $"Leave out {fileOptionName} to type it at a prompt that doesn't show it, pipe it in, or pass "
                 : "Pipe it in, or pass ") +
             $"{fileOptionName} with the path of a file that holds it.");
@@ -172,33 +174,4 @@ internal static class TestAccountSecretReader
         value.EndsWith("\r\n", StringComparison.Ordinal) ? value[..^2]
         : value.EndsWith('\n') ? value[..^1]
         : value;
-
-    /// <summary>Reads a line from the console without echoing it. The prompt goes to stderr.</summary>
-    internal static string? ReadMaskedFromConsole(string prompt)
-    {
-        Console.Error.Write(prompt);
-        Console.Error.Flush();
-        var builder = new StringBuilder();
-        while (true)
-        {
-            ConsoleKeyInfo key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Enter)
-            {
-                Console.Error.WriteLine();
-                return builder.ToString();
-            }
-
-            if (key.Key == ConsoleKey.Backspace)
-            {
-                if (builder.Length > 0)
-                {
-                    builder.Length--;
-                }
-            }
-            else if (!char.IsControl(key.KeyChar))
-            {
-                builder.Append(key.KeyChar);
-            }
-        }
-    }
 }

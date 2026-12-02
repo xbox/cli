@@ -104,7 +104,7 @@ internal sealed class CommandInvocation
             RefuseUserAuthenticationOptionsInAutomation();
             ContextResolver.RefuseProfileInAutomation(
                 _parseResult,
-                ContextProfiles.Normalize(_parseResult.GetValue(ContextProfiles.Option)));
+                ContextProfiles.Normalize(_parseResult.GetSharedValue(ContextProfiles.Option)));
             _authentication = AuthenticationService.Create(LoadedConfiguration.Configuration, AuthenticationEnvironment);
         }
     }
@@ -128,7 +128,7 @@ internal sealed class CommandInvocation
             AuthenticationEnvironment,
             LoadedConfiguration.With(new Dictionary<string, string?>
             {
-                ["PlayFab:TitleId"] = resolved.GetValue(Program.PlayFabTitleIdOption)?.Trim(),
+                ["PlayFab:TitleId"] = resolved.GetSharedValue(Program.PlayFabTitleIdOption)?.Trim(),
             }),
             _written)
         {
@@ -151,7 +151,7 @@ internal sealed class CommandInvocation
             }
 
             _written.Endpoints |= endpoint;
-            Console.Error.WriteLine(warning);
+            Terminal.ErrorWriter.WriteWarning(warning, Console.Error);
         }
     }
 
@@ -169,7 +169,7 @@ internal sealed class CommandInvocation
         var mode = AuthenticationModeName;
         foreach (var option in new[] { Program.ClientIdOption, Program.TenantIdOption })
         {
-            if (_parseResult.GetResult(option) is not { Implicit: false })
+            if (_parseResult.GetSharedResult(option) is not { Implicit: false })
             {
                 continue;
             }

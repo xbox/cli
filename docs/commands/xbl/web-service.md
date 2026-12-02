@@ -59,7 +59,7 @@ web service fails its next configuration validation until you remove it from the
 | `--public-key-file <file>` | `certificate create` | No | Use your own key. See [Using your own key](#using-your-own-key). |
 | `--confirm`, `--yes`, `-y` | `delete`, `certificate create` | Outside an interactive terminal | Go ahead without asking. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 ## Examples
 
@@ -136,7 +136,9 @@ xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444
 
 ## Output
 
-`list` writes an array of web services, or `[]` when there are none:
+By default, `list` shows a row for each web service, and `get`, `create`, `update`, and `delete`
+show its name, ID, business partner, and access; the changes first say what they did. With
+`--output json`, `list` writes an array of web services, or `[]` when there are none:
 
 ```json
 [
@@ -156,7 +158,8 @@ refuses a web service with any other (`business_partner_not_supported`). `get`, 
 `update` write one web service the same way, and `delete` writes it as it was. The table shows
 `WEB SERVICE ID`, `NAME`, `BUSINESS PARTNER`, `TELEMETRY`, and `APP CHANNELS`.
 
-`certificate create` writes what it saved:
+By default, `certificate create` shows the file it saved, the web service, sandbox, thumbprint,
+and when the certificate expires. With `--output json`, it writes what it saved:
 
 ```json
 {
@@ -179,10 +182,11 @@ is its SHA-1 thumbprint, and `notAfter` is when it expires, in UTC. The table sh
 | `0` | The command succeeded. |
 | `1` | The command failed. For a change, nothing changed: you didn't confirm, the request wasn't sent, or the service refused it. |
 | `3` | A change was sent, but its outcome is unknown. Before you run `create`, `update`, or `delete` again, check with the `list` or `get` command that stderr shows. After `certificate create`, run it again: a certificate created then can't be retrieved, and no file is left. |
+| `130` | You pressed Ctrl+C at the `delete` or `certificate create` confirmation prompt. Nothing changed. |
 
 ## Errors
 
-A refused request exits `1` and writes a JSON error to stderr, as [Errors](../xbl.md#errors)
+A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)
 describes. These are the ones you're most likely to see:
 
 | `code` | Cause |
@@ -190,6 +194,6 @@ describes. These are the ones you're most likely to see:
 | `web_service_not_found` | The seller has no web service with that ID. |
 | `business_partner_not_supported` | The web service acts for a business partner other than the seller's default one. Create its certificates in Partner Center. |
 | `sandbox_not_found` | `--sandbox-id` isn't `RETAIL`, `CERT`, `CERT.DEBUG`, or one of the seller's sandboxes. No certificate was created. |
-| `xbox_permission_denied` | You don't have the Partner Center permissions the command needs. `detail` names them. |
+| `xbox_permission_denied` | You don't have the Partner Center permissions the command needs. The error's detail names them. |
 | `xbox_access_denied` | You don't have permission to read the seller's web services. |
 | `identity_override_not_authorized` | You don't belong to that seller. Find yours with `xbox seller list`. |

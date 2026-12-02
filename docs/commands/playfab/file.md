@@ -8,14 +8,18 @@ description: List, download, upload, and delete entity files through the PlayFab
 `playfab file` manages the files stored on a PlayFab entity, such as a player.
 
 ```text
-xbox --playfab-title-id ABC123 playfab file <command>
+xbox playfab file <command> [flags]
 ```
 
-Every file command requires `--entity-id` and `--entity-type`. For a player, pass their
-title player account ID with `--entity-type title_player_account`, not their master player
-account ID; [`playfab player account get`](player.md) returns it as
-`UserInfo.TitleInfo.TitlePlayerAccount.Id`. PlayFab runs these commands as the title, which can
-read and change any player's files; see
+Name the entity whose files to use with `--entity <type>/<id>`, such as
+`--entity title_player_account/TITLEPLAYER123`, or with `--entity title` for the title's own
+files. You can pass `--entity-type` and `--entity-id` instead, but not both forms. For a
+player, pass their title player account ID, not their master player account ID;
+[`playfab player account get`](player.md) returns it as
+`UserInfo.TitleInfo.TitlePlayerAccount.Id`.
+
+Every command needs an entity. PlayFab runs these commands as the title, which can read and
+change any player's files; see
 [How PlayFab authentication works](../../authentication.md#how-playfab-authentication-works).
 
 | Command | PlayFab API path | Description |
@@ -27,64 +31,65 @@ read and change any player's files; see
 
 ## Output
 
-`playfab file list` writes the files' metadata to stdout as JSON, or as a table with
-`--output table`, which shows `FILE NAME`, `LAST MODIFIED`, and `CHECKSUM`.
+`playfab file list` shows each file's name, size, and when it was last modified.
+`--output json` writes the files' metadata as JSON, keyed by file name, and
+`--output table` shows `FILE NAME`, `LAST MODIFIED`, and `CHECKSUM`.
 
 `upload`, `download`, and `delete` are file operations, like `cp` and `rm`. They write
 nothing to stdout, and report what they did on stderr:
 
 | Command | stderr on success |
 | --- | --- |
-| `playfab file upload` | `Uploading source file: <path>` when it starts, then `Uploaded '<name>' (<bytes> bytes).` |
-| `playfab file download` | `Downloaded '<name>' to '<path>' (<bytes> bytes).` |
-| `playfab file delete` | `Deleted file: '<name>'`, or `Deleted files: '<name>', '<name>'` for several |
+| `playfab file upload` | The local file when it starts, then the file's name and size |
+| `playfab file download` | The file's name and size, and the path it saved the file to |
+| `playfab file delete` | The names of the files it deleted |
 
 These messages might change between releases. These three commands don't accept
-`--output table`, and `--data-only` doesn't change what they write.
+`--output table`, and `--output` and `--data-only` don't change what they write on success.
+With `--output json` or `json-compact`, a PlayFab error is written as JSON; see
+[PlayFab error responses](../../playfab-api.md#error-responses).
 
 ## `playfab file list`
 
 ```bash
-xbox --playfab-title-id ABC123 playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account
-xbox --playfab-title-id ABC123 playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account --output table
+xbox playfab file list --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123
+xbox playfab file list --entity title_player_account/TITLEPLAYER123 --output table --playfab-title-id ABC123
 ```
 
 ## `playfab file download`
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--entity-id <entity-id>` | Yes | Entity ID. |
-| `--entity-type <entity-type>` | Yes | Entity type. |
+| `--entity <type/id>` | Yes | The entity whose files to use, or `title`. |
 | `--name <name>` | Yes | Name of the file to download. |
 | `--dest <dest>` | No | Local path to write. Defaults to the file's name in the current directory. Pass it when that name isn't valid locally. `-` for stdout isn't supported. |
 
 `download` replaces a local file that's already at the destination path.
 
 ```bash
-xbox --playfab-title-id ABC123 playfab file download --entity-id TITLEPLAYER123 --entity-type title_player_account --name data.json --dest data.json
+xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name data.json --dest data.json --playfab-title-id ABC123
 ```
 
 When the entity has no file with that name, the error shows the `file list` command to run:
 
 ```console
-$ xbox --playfab-title-id ABC123 playfab file download --entity-id TITLEPLAYER123 --entity-type title_player_account --name save.json
-Error: File 'save.json' not found on this entity. To see its files, run:
-  xbox --playfab-title-id ABC123 playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account
+$ xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json --playfab-title-id ABC123
+✗ Error       File 'save.json' not found on this entity. To see its files, run:
+              xbox playfab file list --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123
 ```
 
 ## `playfab file upload`
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--entity-id <entity-id>` | Yes | Entity ID. |
-| `--entity-type <entity-type>` | Yes | Entity type. |
+| `--entity <type/id>` | Yes | The entity whose files to use, or `title`. |
 | `--file <file>` | Yes | Path to the local file to upload. `-` for stdin isn't supported. |
 | `--name <name>` | No | Name to store the file under. Defaults to the local file's name. |
 
 ```console
-$ xbox --playfab-title-id ABC123 playfab file upload --entity-id TITLEPLAYER123 --entity-type title_player_account --file save.json
-Uploading source file: D:\NodArena\save.json
-Uploaded 'save.json' (2048 bytes).
+$ xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123
+· Source      D:\NodArena\save.json
+✓ Uploaded    save.json                   2048 bytes
 ```
 
 ### If an upload fails
@@ -105,10 +110,17 @@ the game started.
 | Argument / option | Required | Description |
 | --- | --- | --- |
 | `<names...>` | Yes | One or more file names to delete. |
-| `--entity-id <entity-id>` | Yes | Entity ID. |
-| `--entity-type <entity-type>` | Yes | Entity type. |
+| `--entity <type/id>` | Yes | The entity whose files to delete, or `title`. |
 | `--confirm`, `--yes`, `-y` | Outside an interactive terminal | Confirm the deletion. |
 
 ```bash
-xbox --playfab-title-id ABC123 playfab file delete data.json --entity-id TITLEPLAYER123 --entity-type title_player_account --confirm
+xbox playfab file delete data.json --entity title_player_account/TITLEPLAYER123 --confirm --playfab-title-id ABC123
+```
+
+With `--entity title`, `delete` deletes the title's own files, and you must name the title with
+`--playfab-title-id`; see
+[Values that don't come from the command line](../context.md#values-that-dont-come-from-the-command-line).
+
+```bash
+xbox playfab file delete data.json --entity title --confirm --playfab-title-id ABC123
 ```

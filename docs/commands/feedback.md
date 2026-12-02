@@ -22,10 +22,11 @@ problems, choose another template in the issue chooser.
 
 | Option | Description |
 | --- | --- |
-| `--no-browser` | Print the environment summary and the draft's URL without asking or opening a browser. Use it in scripts and on headless machines. |
+| `--no-browser` | Print the environment summary and the draft's URL without asking or opening a browser. |
 
 Without `--no-browser`, the command needs an interactive terminal, and otherwise fails and
-suggests `--no-browser`. If no browser opens, open the printed URL yourself.
+suggests `--no-browser`. With [`--no-input`](../commands.md#global-options), it also needs
+`--no-browser`. If no browser opens, open the printed URL yourself.
 
 ## What the draft includes
 
@@ -36,8 +37,10 @@ draft sends the summary to GitHub in the URL.
 
 ## Output
 
-The summary and URL are text on stdout, whatever `--output` is, and `--output table` is refused.
+The summary, a row for each item, and the URL, on a line of its own, go to stdout whatever
+`--output` is, and `--output table` is refused.
 Prompts, warnings, and errors go to stderr. The command exits `0` when it opens or prints the
-draft or you decline, and nonzero if it fails or you press Ctrl+C.
+draft or you decline, `1` if it fails, and `130`, with nothing more written, if you press
+Ctrl+C.
 
 `xbox report-issue` is a hidden alias for this command; see [Report issue](report-issue.md).

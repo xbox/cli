@@ -43,7 +43,7 @@ sent once and never retried. See [Safety and destructive operations](../safety.m
 | `--limit <count>` | `list` | Return at most this many of the newest matching batches. |
 | `--include-sandboxes` | `list` | Also return each batch's tags (`keywords`) and `sandboxAccess`. Without `--limit`, lists at most the newest 10 matching batches; set `--limit` to list more. |
 | `--expired` | `list` | Only batches whose sandbox access has expired. `--limit` then applies to the expired batches. See [Expired batches](#expired-batches). |
-| `--output <format>` | `batch list`, `batch get`, `test-account get` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `batch list`, `batch get`, `test-account get` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 Tags appear as `keywords` in JSON output and in error codes such as
 `test_account_keyword_invalid`. `--tag` matches a whole tag, not part of one.
@@ -59,7 +59,8 @@ sign in.
 
 ## Response shape
 
-`list` returns:
+By default, each command shows what it read or changed; see [Terminal output](#terminal-output).
+With `--output json`, `list` returns:
 
 ```json
 {
@@ -114,16 +115,18 @@ Each account has only `xuid`, `email`, `gamertag`, and `isDeleted`. `xuid` is a 
 ## Errors when reading batches
 
 `batch list`, `batch get`, and `test-account get` exit 1 on failure. When the service returns
-a JSON error, stderr gets a JSON error with `status`, `title`, `detail`, `code` when the
-response includes one, and its `correlationId`; most add a hint to `detail`. Other failures
-print a line of text, after an `x-ms-correlation-id` line when the request was sent.
+an error, stderr gets a row each for its title, its `Detail`, which most failures add a hint to,
+its HTTP `Status`, its `Code` when the response includes one, and its `Correlation ID`. With
+`--output json` or `json-compact`, stderr gets a JSON error instead, with `status`, `title`,
+`detail`, `code` when the response includes one, and `correlationId`. Other failures write their
+message as rows, with the correlation ID when the request was sent, whatever `--output` is.
 
 | Status | Meaning |
 | --- | --- |
 | 400 | A filter was rejected, or you have several sellers and didn't pick one; pass `--seller-id`. |
 | 403 | You aren't a member of this seller, or lack the Partner Center test account role for it. For `batch get`, the batch might belong to another seller (pass `--seller-id`), or another developer created it and you can't read every batch for the seller. If the error asks you to sign in again, do that. |
 | 404 | No batch with that ID exists, or test accounts aren't available yet. |
-| 429 | With code `rate_limited`, you sent too many requests in a short time. The error includes `retryAfterSeconds`; see [Rate limits](../cli-for-agents.md#rate-limits). |
+| 429 | With code `rate_limited`, you sent too many requests in a short time. The error says how long to wait, in its `Retry after` row or the JSON error's `retryAfterSeconds`; see [Rate limits](../cli-for-agents.md#rate-limits). |
 | 502 | The service couldn't complete the request; retry. If it fails again, you might lack the test account role, or, for `batch get`, another developer might have created the batch: the service can return 502 rather than 403 for those. |
 | 503 | Test accounts aren't available. |
 | 504 | The service didn't answer in time; retry. |
@@ -145,7 +148,7 @@ To look up by XUID, pass the XUID:
 xbox test-account get 2814600000000001
 ```
 
-Either way, it returns the following, shortened here; `batch` holds every batch field that
+Either way, with `--output json`, it returns the following, shortened here; `batch` holds every batch field that
 `batch list` returns:
 
 ```json
@@ -189,7 +192,7 @@ Without a terminal, pass `--password-file`, `--security-answer-file`, and `--con
 | --- | --- |
 | `--email-prefix <text>` | Required. The sandbox group, a hyphen, and a template, for example `ABCD-tester`. The sandbox group is the part of a sandbox ID before the dot, such as `ABCD` in `ABCD.1`. |
 | `--count <count>` | Required. Number of accounts to create; at least 1. The service sets the maximum. |
-| `--sandbox-id <id>` | Required. A sandbox the accounts can access. Repeat for more sandboxes. |
+| `--sandbox-id <id>` | Required. A sandbox the accounts can access. Repeat for more sandboxes. Defaults to `XBOX_SANDBOX_ID`, then the saved sandbox ID; see [Context](context.md#how-commands-use-saved-values). Sandboxes you pass replace the default. |
 | `--password-file <path>` | File holding the account password, or `-` for piped stdin. See [Secrets](#secrets). |
 | `--security-answer-file <path>` | File holding the security answer, or `-` for piped stdin. See [Secrets](#secrets). |
 | `--child-count <count>` | Total child accounts in the batch, all linked to the first account; 0 or more. `--count 5 --child-count 2` creates 5 accounts and 2 children, not 2 for each. The service sets the maximum. |
@@ -205,7 +208,7 @@ Without a terminal, pass `--password-file`, `--security-answer-file`, and `--con
 | `--confirm`, `--yes`, `-y` | Create without the confirmation prompt. |
 | `--no-wait` | Return as soon as the service accepts the job. Can't be combined with `--timeout`. |
 | `--timeout <duration>` | How long to wait for the job, such as `90s`, `10m`, `2h`, or `1d`. Defaults to `5m`; at most `7d`. |
-| `--output <format>` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 ### Choosing a security question
 
@@ -222,7 +225,7 @@ without the picker, pass its text with `--security-question`:
 7. What was your favorite city to visit as a child?
 
 Without a terminal, or with an answer file and no question, the question is
-`What is your favorite hobby?`. Ctrl+C at the picker cancels without creating anything.
+`What is your favorite hobby?`. Ctrl+C at the picker cancels without creating anything, and exits `130`.
 Choosing a question doesn't confirm the create.
 
 ### Secrets
@@ -236,7 +239,7 @@ variables, so they stay out of shell history, process listings, and logs. Each c
 
 The password must be 8 to 16 characters and contain at least three of: lowercase letters,
 uppercase letters, numbers, and symbols. Underscore doesn't count as a symbol. The password
-can't match the security answer.
+and the security answer can't contain each other.
 
 ### Waiting and exit codes
 
@@ -246,18 +249,19 @@ the same shape as [`job get`](#following-a-creation-job).
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The job succeeded, or was accepted with `--no-wait`. stderr gives the command to follow it. |
-| 1 | Nothing was created: the request was refused or rejected, failed or was canceled before it was sent, or got a 503 with `feature_disabled` or `service_configuration_invalid`. |
+| 1 | Nothing was created: the request was refused or rejected, failed before it was sent, was canceled after you confirmed but before it was sent, or got a 503 with `feature_disabled` or `service_configuration_invalid`. |
 | 2 | The job failed. Some accounts might have been created; stderr gives the counts and the command to inspect the batch. |
 | 3 | The outcome is unknown. See [When the outcome is unknown](#when-the-outcome-is-unknown). |
 | 4 | The batch exists, but the wait ended before the job stopped: `--timeout` passed, you pressed Ctrl+C, or reading the job failed. The job keeps running. stderr gives the command to resume waiting. Don't create again. |
+| 130 | You pressed Ctrl+C at the security question picker or the confirmation prompt. Nothing was created. |
 
 ### When the outcome is unknown
 
 When the CLI can't tell whether the service created a batch, such as when the connection drops
 after the request is sent or the service returns a `5xx` error, it exits 3. It never sends the
-create again. stderr prints the request's correlation ID, as an `x-ms-correlation-id` line or the
-JSON error's `correlationId`. It also prints the time the request
-started, in UTC, and these steps:
+create again. stderr prints the request's correlation ID, in its `Correlation ID` row or the
+JSON error's `correlationId`. It also prints the time the request started, in UTC, and these
+steps:
 
 1. Wait a few minutes; a batch still being created might not be listed yet.
 2. Run `xbox test-account batch list --mine --email-prefix <prefix>` and look for a batch with
@@ -272,8 +276,10 @@ them as they are.
 
 ### Errors when creating
 
-Failures write a JSON error to stderr with `status`, `title`, `detail`, and `code` when the
-response includes one. The wording of `detail` might change.
+Failures write the error to stderr as rows: its title, `Detail`, HTTP `Status`, and `Code` when
+the response includes one. With `--output json` or `json-compact`, the error is JSON instead,
+with `status`, `title`, `detail`, and `code` when the response includes one. The wording of the
+detail might change.
 
 | Code | Meaning |
 | --- | --- |
@@ -286,23 +292,30 @@ response includes one. The wording of `detail` might change.
 | `test_account_security_question_invalid` | `--security-question` was rejected. |
 | `test_account_security_answer_invalid` | The security answer was rejected, for example because it equals the password or appears in the security question. |
 | `test_account_alternate_email_invalid` | `--alternate-email` was rejected. |
+| `test_account_invalid_characters` | A value contains characters that Microsoft accounts don't accept. `detail` doesn't say which one. |
 | `test_account_keyword_invalid` | A `--tag` value was rejected, or there are too many. |
 | `test_account_locale_invalid` | `--locale` isn't supported; try `en-US`. |
 | `test_account_subscription_unavailable` | That `--subscription` isn't available; try `--subscription Silver`. |
 | `test_account_limit_exceeded` | The seller has reached its test account limit. |
 | `test_account_access_denied` | You lack the Partner Center role to create test accounts for this seller. |
 | `test_account_create_outcome_unknown` | Exit code 3; see [When the outcome is unknown](#when-the-outcome-is-unknown). |
-| `downstream_request_rejected` | The request was rejected without naming a field, for example because the `--email-prefix` group isn't one of your sandbox groups, or the security question or answer is too long. |
+| `downstream_request_rejected` | The request was rejected without naming a field. |
 | `downstream_throttled` | Requests are being throttled and nothing was created. Wait, then try again. |
 | `rate_limited` | 429: you sent too many requests in a short time and nothing was created. See [Rate limits](../cli-for-agents.md#rate-limits). |
 | Any other code, or none, on a 5xx | Exit code 3, because a batch might exist; see [When the outcome is unknown](#when-the-outcome-is-unknown). |
 | `feature_disabled`, `service_configuration_invalid` | 503: test account creation isn't available. Exit code 1. |
-| `invalid_request`, or a `400` with no code | The request was malformed or a value isn't allowed; `detail` or `errors` names the field. A CLI newer than the service can get this for an option the service doesn't support yet. |
+| `invalid_request`, or a `400` with no code | The request was malformed or a value isn't allowed; the detail, or a `Field` row or `errors` in JSON, names the field. A CLI newer than the service can get this for an option the service doesn't support yet. |
 
 ## Following a creation job
 
 `batch create` prints the batch and job IDs as soon as the job is accepted. A job can run for
-days, so you can stop waiting at any time and follow it later:
+days, so you can stop waiting at any time and follow it later. The service keeps a job for a
+limited time after it starts; after that, `job get` and `job wait` can't find it. To see how an
+older job ended, read its batch with `xbox test-account batch get <batch-id>`: `isComplete`
+says whether the job stopped, and comparing the number of accounts with `batchSize` says
+whether every account was created. See [Response shape](#response-shape).
+
+`job get` and `job wait` take these options:
 
 | Option | Commands | Description |
 | --- | --- | --- |
@@ -310,9 +323,9 @@ days, so you can stop waiting at any time and follow it later:
 | `--batch-id <id>` | `get`, `wait` | Required. The batch the job belongs to. |
 | `--seller-id <id>` | `get`, `wait` | Seller that owns the batch. |
 | `--timeout <duration>` | `wait` | How long to wait, such as `90s`, `10m`, `2h`, or `1d`. Defaults to `5m`; at most `7d`. |
-| `--output <format>` | `get`, `wait` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `get`, `wait` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
-Both return the job:
+With `--output json`, both return the job:
 
 ```json
 {
@@ -347,7 +360,7 @@ These error codes point at the job ID, `--batch-id`, or `--seller-id`:
 | --- | --- |
 | `test_account_job_not_in_batch` | 404: the job isn't in the batch that `--batch-id` names. |
 | `test_account_batch_not_found` | 404: no such batch for this seller. |
-| `downstream_request_rejected` | 404: no job with that ID exists. |
+| `downstream_request_rejected` | 404: no job with that ID was found. The job ID is wrong, or the job is older than the service keeps jobs; read its batch with `batch get` to see how it ended. |
 | `test_account_access_denied` | 403: the batch or job belongs to another seller, so `--batch-id` or `--seller-id` might be wrong. Otherwise, another developer started the job and you can't read every batch for the seller. |
 
 ## Updating a batch
@@ -375,14 +388,14 @@ refuses, and sends nothing.
 | `--confirm`, `--yes`, `-y` | Update without the confirmation prompt. |
 | `--no-wait` | Return as soon as the service accepts the update. Can't be combined with `--timeout`. |
 | `--timeout <duration>` | How long to wait for the update, such as `90s`, `10m`, or `2h`. Defaults to `5m`; at most `7d`. |
-| `--output <format>` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 Pass at least one change. A batch can have at most 20 tags. `--replace-tags` and
 `--clear-tags` keep the tag that records which tool created the batch, which doesn't count
 toward the limit. Changing sandboxes or the expiry needs access to those sandboxes;
 extending the expiry needs access to every sandbox on the batch.
 
-The command returns the batch's values once the update completes:
+With `--output json`, the command returns the batch's values once the update completes:
 
 ```json
 {
@@ -409,6 +422,7 @@ followed with `job get` or `job wait`.
 | 2 | The update job ended, but the batch doesn't show the change. stderr names the fields that differ. Read the batch with `batch get`, then update it again. |
 | 3 | The outcome is unknown. Read the batch with the printed `batch get` command before updating again. Once no job is running, sending the same change again is safe. |
 | 4 | The update was accepted, but the wait ended while it was still running: `--timeout` passed, you pressed Ctrl+C, or reading the batch failed. A `jobId` that never clears suggests the job failed or stalled. |
+| 130 | You pressed Ctrl+C at the confirmation prompt. Nothing was changed. |
 
 ### Errors when updating
 
@@ -446,9 +460,9 @@ and sends nothing. There's no bulk delete; delete batches one at a time.
 | `--confirm`, `--yes`, `-y` | Delete without the confirmation prompt. |
 | `--no-wait` | Return as soon as the service accepts the delete. Can't be combined with `--timeout`. |
 | `--timeout <duration>` | How long to wait for the batch to be gone, such as `90s`, `10m`, or `2h`. Defaults to `5m`; at most `7d`. |
-| `--output <format>` | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | `terminal` (default), `json`, `json-compact`, or `table`. |
 
-The command returns:
+With `--output json`, the command returns:
 
 ```json
 {
@@ -473,6 +487,7 @@ the batch shows its `jobId`.
 | 2 | The delete job stopped, but the batch still exists. Inspect it with `batch get`. |
 | 3 | The outcome is unknown. Read the batch with the printed `batch get` command: a `404` with `test_account_batch_not_found` means it was deleted, and a set `jobId` means the delete is likely running. If `jobId` is `null`, wait a minute and read it again; delete again only if it's still `null`. |
 | 4 | The delete was accepted, but the wait ended while the batch still existed: `--timeout` passed, you pressed Ctrl+C, or reading the batch failed. A `jobId` that stays set with `progress` unchanged suggests the delete stalled. |
+| 130 | You pressed Ctrl+C at the confirmation prompt. Nothing was deleted. |
 
 ### Errors when deleting
 
@@ -488,6 +503,19 @@ the batch shows its `jobId`.
 | `feature_disabled`, `service_configuration_invalid` | 503: test accounts aren't available. Exit code 1. |
 
 A `404` or `405` with no code means deleting batches isn't available.
+
+## Terminal output
+
+By default, each command shows these fields, with times in UTC:
+
+| Command | Shows |
+| --- | --- |
+| `test-account batch list` | Each batch's ID, email template, size, state, and access expiry, a row each, and with `--include-sandboxes` its sandboxes. |
+| `test-account batch get` | The batch's ID, email template, state, sandboxes, tags, and access expiry, then each account's email, gamertag, and XUID. |
+| `test-account get` | The account's gamertag, email, and XUID, its batch, and whether its access has expired. |
+| `test-account batch create`, `job get`, `job wait` | The job's state and how many accounts it created, with its batch, job ID, progress, and error. |
+| `test-account batch update` | Whether the batch is updated, unchanged, or still updating, with its sandboxes, access expiry, tags, and job ID. |
+| `test-account batch delete` | Whether the batch is deleted or still deleting, with its email template, size, and job ID. |
 
 ## Table output
 

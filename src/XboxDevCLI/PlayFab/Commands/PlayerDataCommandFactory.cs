@@ -7,6 +7,7 @@ using XboxDevCLI.CommandLine;
 using System.Text.Json;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -98,11 +99,14 @@ internal static class PlayerDataCommandFactory
         var playFabIdOption = PlayFabIdRequired();
         var visibilityOption = VisibilityOption();
         var publisherOption = PublisherOption();
-        var keysOption = OptionalOption("--keys", "Optional: comma-separated list of specific keys to return (defaults to all). Mutually exclusive with --key.");
-        var keyOption = OptionalOption("--key", "Optional: a single key to return. Use with --value-only to print just the value.");
+        var keyOption = RepeatableOption(
+            "--key",
+            "key",
+            "Optional: a key to return. Repeat for more keys; omit to get every key. With one key, " +
+                "--value-only prints just its value.");
         var valueOnlyOption = new Option<bool>("--value-only")
         {
-            Description = "With --key, write just that key's value to stdout (no JSON envelope). Pipe-friendly. Cannot be combined with --if-changed-from-version.",
+            Description = "With one --key, write just that key's value to stdout (no JSON envelope). Pipe-friendly. Cannot be combined with --if-changed-from-version.",
         };
         var ifChangedOption = new Option<double?>("--if-changed-from-version")
         {
@@ -114,7 +118,6 @@ internal static class PlayerDataCommandFactory
             playFabIdOption,
             visibilityOption,
             publisherOption,
-            keysOption,
             keyOption,
             valueOnlyOption,
             ifChangedOption,
@@ -127,8 +130,7 @@ internal static class PlayerDataCommandFactory
                     parseResult.GetValue(playFabIdOption)!,
                     parseResult.GetValue(visibilityOption),
                     parseResult.GetValue(publisherOption),
-                    parseResult.GetValue(keysOption),
-                    parseResult.GetValue(keyOption),
+                    TrimValues(parseResult.GetValue(keyOption)),
                     parseResult.GetValue(valueOnlyOption),
                     parseResult.GetValue(ifChangedOption),
                     output, stdout, stderr,
@@ -136,6 +138,9 @@ internal static class PlayerDataCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: GetPaths,
+            Output: "A row for each key with its value, its permission, and when it was last updated. With "
+                + "--value-only, just the key's value. --output json writes the response as JSON, with the data version.",
+            Terminal: TerminalView.Rows(context => KeyRows(context.Payload)),
             Examples:
             [
                 "xbox playfab player-data get --playfab-id PLAYER123",
@@ -147,36 +152,25 @@ internal static class PlayerDataCommandFactory
     /// <summary>
     /// Action for <c>player-data get</c>. Resolves the endpoint from <c>--visibility</c>/
     /// <c>--publisher</c>; with <c>--value-only</c> it returns the bare value for a single
-    /// <c>--key</c>, otherwise it returns the full response for the requested key(s) (or all keys).
+    /// <c>--key</c>, otherwise it returns the full response for the requested keys (or all keys).
     /// </summary>
     internal static async Task<int> RunGetAsync(
         PlayFabApiClient client, string playFabId, string? visibility, bool publisher,
-        string? keysCsv, string? key, bool valueOnly, double? ifChanged,
+        IReadOnlyList<string> keys, bool valueOnly, double? ifChanged,
         OutputOptions output, TextWriter stdout, TextWriter stderr,
         CancellationToken cancellationToken)
     {
         if (!TryResolvePaths(visibility, publisher, out var getPath, out _, out _, out var error))
         {
-            stderr.WriteLine(error);
-            return 1;
-        }
-
-        // Normalize blank values to "absent": --key "" and --keys "  " are treated as not
-        // provided (and the key is trimmed), so we never send an empty key to PlayFab.
-        var normalizedKey = string.IsNullOrWhiteSpace(key) ? null : key.Trim();
-        var hasKeys = !string.IsNullOrWhiteSpace(keysCsv);
-
-        if (normalizedKey is not null && hasKeys)
-        {
-            stderr.WriteLine("Use --key or --keys, not both.");
+            ErrorWriter.WriteMessage(error!, stderr);
             return 1;
         }
 
         if (valueOnly)
         {
-            if (normalizedKey is null)
+            if (keys.Count != 1)
             {
-                stderr.WriteLine("--value-only requires --key.");
+                ErrorWriter.WriteMessage("--value-only requires exactly one --key.", stderr);
                 return 1;
             }
 
@@ -185,21 +179,20 @@ internal static class PlayerDataCommandFactory
             // combination rather than silently dropping the filter or printing a misleading error.
             if (ifChanged.HasValue)
             {
-                stderr.WriteLine("--value-only cannot be combined with --if-changed-from-version.");
+                ErrorWriter.WriteMessage("--value-only cannot be combined with --if-changed-from-version.", stderr);
                 return 1;
             }
 
-            return await RunGetValueAsync(client, getPath, playFabId, normalizedKey, output.Format, stdout, stderr, cancellationToken);
+            return await RunGetValueAsync(client, getPath, playFabId, keys[0], output, stdout, stderr, cancellationToken);
         }
 
-        var keys = normalizedKey is not null ? new List<string> { normalizedKey } : ParseCsv(keysCsv);
-        var request = BuildGetRequest(playFabId, keys, ifChanged);
+        var request = BuildGetRequest(playFabId, keys.Count > 0 ? [.. keys] : null, ifChanged);
         return await RunAsync(client, getPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
     }
 
     private static async Task<int> RunGetValueAsync(
         PlayFabApiClient client, string getPath, string playFabId, string key,
-        string outputFormat, TextWriter stdout, TextWriter stderr,
+        OutputOptions output, TextWriter stdout, TextWriter stderr,
         CancellationToken cancellationToken)
     {
         var request = BuildGetRequest(playFabId, new List<string> { key }, null);
@@ -214,13 +207,12 @@ internal static class PlayerDataCommandFactory
                 return 0;
             }
 
-            stderr.WriteLine($"Key '{key}' not found for the player.");
+            ErrorWriter.WriteMessage($"Key '{key}' not found for the player.", stderr);
             return 1;
         }
         catch (PlayFabApiException ex)
         {
-            var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
     }
@@ -268,6 +260,11 @@ internal static class PlayerDataCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
+            Output: "The keys set, and the player's new data version. --output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Saved",
+                SetKeys(context.ParseResult?.GetValue(keyOption), context.ParseResult?.GetValue(dataOption)).In(StyleNames.GridValueSubject),
+                DataVersion(context.Payload))),
             Examples:
             [
                 "xbox playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public --playfab-title-id ABC123",
@@ -297,7 +294,7 @@ internal static class PlayerDataCommandFactory
     {
         if (!TryResolvePaths(visibility, publisher, out _, out var setPath, out var isInternal, out var pathError))
         {
-            stderr.WriteLine(pathError);
+            ErrorWriter.WriteMessage(pathError!, stderr);
             return 1;
         }
 
@@ -307,19 +304,19 @@ internal static class PlayerDataCommandFactory
 
         if ((keyProvided || valueProvided) && dataProvided)
         {
-            stderr.WriteLine("Use --key/--value or --data, not both.");
+            ErrorWriter.WriteMessage("Use --key/--value or --data, not both.", stderr);
             return 1;
         }
 
         if (keyProvided && string.IsNullOrWhiteSpace(key))
         {
-            stderr.WriteLine("--key must not be blank.");
+            ErrorWriter.WriteMessage("--key must not be blank.", stderr);
             return 1;
         }
 
         if (keyProvided != valueProvided)
         {
-            stderr.WriteLine("--key and --value must be used together.");
+            ErrorWriter.WriteMessage("--key and --value must be used together.", stderr);
             return 1;
         }
 
@@ -328,7 +325,7 @@ internal static class PlayerDataCommandFactory
         {
             if (!TryParseDataObject(dataJson, out data, out var dataError))
             {
-                stderr.WriteLine(dataError);
+                ErrorWriter.WriteMessage(dataError!, stderr);
                 return 1;
             }
         }
@@ -343,28 +340,29 @@ internal static class PlayerDataCommandFactory
 
         if (data is null || data.Count == 0)
         {
-            stderr.WriteLine("Nothing to set: provide --key and --value, or --data.");
+            ErrorWriter.WriteMessage("Nothing to set: provide --key and --value, or --data.", stderr);
             return 1;
         }
 
         if (!TryParseEnum<UserDataPermission>("--permission", permissionRaw, out var permission, out var permError))
         {
-            stderr.WriteLine(permError);
+            ErrorWriter.WriteMessage(permError!, stderr);
             return 1;
         }
 
         if (permission.HasValue && isInternal)
         {
-            stderr.WriteLine("--permission is not valid for '--visibility internal' (internal data is server-only).");
+            ErrorWriter.WriteMessage("--permission is not valid for '--visibility internal' (internal data is server-only).", stderr);
             return 1;
         }
 
         if (!permission.HasValue && !isInternal)
         {
-            stderr.WriteLine(
+            ErrorWriter.WriteMessage(
                 "--permission is required: PlayFab replaces the permission of every key it writes. " +
                 "Add '--permission Private' so only the player can read the keys, or '--permission Public' " +
-                "so other players can read them too.");
+                "so other players can read them too.",
+                stderr);
             return 1;
         }
 
@@ -387,14 +385,14 @@ internal static class PlayerDataCommandFactory
         var playFabIdOption = PlayFabIdRequired();
         var visibilityOption = VisibilityOption();
         var publisherOption = PublisherOption();
-        var keysOption = RequiredOption("--keys", "Comma-separated list of keys to delete.");
+        var keyOption = RepeatableOption("--key", "key", "Key to delete. Repeat for more keys.", required: true);
 
         var command = new Command("delete", "Delete one or more keys from a player's custom data.")
         {
             playFabIdOption,
             visibilityOption,
             publisherOption,
-            keysOption,
+            keyOption,
         };
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -404,19 +402,25 @@ internal static class PlayerDataCommandFactory
                     parseResult.GetValue(playFabIdOption)!,
                     parseResult.GetValue(visibilityOption),
                     parseResult.GetValue(publisherOption),
-                    parseResult.GetValue(keysOption)!,
+                    TrimValues(parseResult.GetValue(keyOption)),
                     output, stdout, stderr,
                     cancellationToken)));
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
+            Output: "The keys deleted, and the player's new data version. --output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Deleted",
+                Line.Join(TrimValues(context.ParseResult?.GetValue(keyOption)).Select(key => (Line?)Line.Plain(key)))
+                    .In(StyleNames.GridValueSubject),
+                DataVersion(context.Payload))),
             Examples:
             [
-                "xbox playfab player-data delete --playfab-id PLAYER123 --keys level,legacyFlag --playfab-title-id ABC123",
+                "xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123",
             ],
             SafetyDetails:
                 "The named keys are removed through the update endpoint's KeysToRemove, so " +
-                "--confirm does not apply; only the keys named in --keys are affected.",
+                "--confirm does not apply; only the keys named with --key are affected.",
             LearnMore: [TierLearnMore]));
     }
 
@@ -433,32 +437,71 @@ internal static class PlayerDataCommandFactory
     /// than requiring confirmation.
     /// </remarks>
     internal static async Task<int> RunDeleteAsync(
-        PlayFabApiClient client, string playFabId, string? visibility, bool publisher, string keysCsv,
+        PlayFabApiClient client, string playFabId, string? visibility, bool publisher, IReadOnlyList<string> keys,
         OutputOptions output, TextWriter stdout, TextWriter stderr,
         CancellationToken cancellationToken)
     {
         if (!TryResolvePaths(visibility, publisher, out _, out var setPath, out var isInternal, out var pathError))
         {
-            stderr.WriteLine(pathError);
-            return 1;
-        }
-
-        var keys = ParseCsv(keysCsv);
-        if (keys is null || keys.Count == 0)
-        {
-            stderr.WriteLine("--keys must contain at least one key.");
+            ErrorWriter.WriteMessage(pathError!, stderr);
             return 1;
         }
 
         if (isInternal)
         {
-            var internalRequest = BuildUpdateInternalRequest(playFabId, null, keys);
+            var internalRequest = BuildUpdateInternalRequest(playFabId, null, [.. keys]);
             return await RunAsync(client, setPath, internalRequest, output, stdout, stderr, cancellationToken: cancellationToken);
         }
 
-        var request = BuildUpdateRequest(playFabId, null, keys, null);
+        var request = BuildUpdateRequest(playFabId, null, [.. keys], null);
         return await RunAsync(client, setPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
     }
+
+    #endregion
+
+    #region Terminal views
+
+    /// <summary>The player's keys, a row each, with their values as text.</summary>
+    internal static IEnumerable<StatusRow> KeyRows(JsonElement payload)
+    {
+        if (TerminalValues.Read(payload, nameof(GetUserDataResult.Data)) is not { ValueKind: JsonValueKind.Object } data
+            || !data.EnumerateObject().Any())
+        {
+            return [StatusRow.Field("Player data", Line.Styled("No keys found.", StyleNames.GridDetail))];
+        }
+
+        return [.. data.EnumerateObject().Select(key => StatusRow.Field(
+            key.Name,
+            TerminalValues.Read(key.Value, nameof(UserDataRecord.Value)) is { ValueKind: JsonValueKind.String } value
+                ? Line.Plain(value.GetString())
+                : TerminalValues.Missing,
+            Line.Join([
+                TerminalValues.Read(key.Value, nameof(UserDataRecord.Permission)) is { ValueKind: JsonValueKind.String } permission
+                    ? TerminalValues.Text(permission)
+                    : null,
+                TerminalValues.Read(key.Value, nameof(UserDataRecord.LastUpdated)) is { ValueKind: JsonValueKind.String } updated
+                    ? Line.Plain("updated ").Then(TerminalValues.Time(updated))
+                    : null,
+            ])))];
+    }
+
+    // The keys a set named, from --key or the keys of --data.
+    private static Line SetKeys(string? key, string? dataJson)
+    {
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            return Line.Plain(key.Trim());
+        }
+
+        return TryParseDataObject(dataJson, out var data, out _) && data is { Count: > 0 }
+            ? Line.Join(data.Keys.Select(name => (Line?)Line.Plain(name)))
+            : Line.Plain("Player data");
+    }
+
+    private static Line? DataVersion(JsonElement response) =>
+        TerminalValues.Read(response, nameof(UpdateUserDataResult.DataVersion)) is { ValueKind: JsonValueKind.Number } version
+            ? Line.Plain($"data version {version.GetRawText()}")
+            : null;
 
     #endregion
 

@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using XboxDevCLI.Presentation;
 
 namespace XboxDevCLI.Services;
 
@@ -22,16 +23,14 @@ internal sealed record PcSandboxDependencies(
     Func<string, bool> FileExists,
     Func<IEnumerable<string>> GetSearchDirectories,
     Func<string, IReadOnlyList<string>, TextWriter, CancellationToken, Task<int>> RunToolAsync,
-    Func<bool> IsInteractive,
-    Func<string?> ReadLine)
+    TerminalPrompt Prompt)
 {
     internal static PcSandboxDependencies Default { get; } = new(
         OperatingSystem.IsWindows,
         File.Exists,
         PcSandbox.DefaultSearchDirectories,
         PcSandbox.RunProcessAsync,
-        () => Environment.UserInteractive && !Console.IsInputRedirected && !Console.IsErrorRedirected,
-        Console.ReadLine);
+        TerminalPrompt.Default);
 }
 
 internal static partial class PcSandbox

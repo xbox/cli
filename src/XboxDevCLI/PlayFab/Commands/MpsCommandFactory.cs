@@ -10,6 +10,7 @@ using XboxDevCLI.Output;
 using XboxDevCLI.PlayFab.Generated.Multiplayer;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.PlayFab.Commands;
 
@@ -52,53 +53,53 @@ internal static class MpsCommandFactory
         new MpsApiCommand(new[] { "title", "status" }, "/MultiplayerServer/GetTitleEnabledForMultiplayerServersStatus", "Gets whether a title is enabled for the multiplayer server feature.", "xbox playfab mps title status"),
 
         // build
-        new MpsApiCommand(new[] { "build", "get" }, "/MultiplayerServer/GetBuild", "Gets a multiplayer server build.", "xbox playfab mps build get --body-file get-build.json"),
+        new MpsApiCommand(new[] { "build", "get" }, "/MultiplayerServer/GetBuild", "Gets a multiplayer server build.", "xbox playfab mps build get --build 11111111-2222-3333-4444-555555555555"),
         new MpsApiCommand(new[] { "build", "list" }, "/MultiplayerServer/ListBuildSummariesV2", "Lists one page of summarized details of multiplayer server builds for a title.", "xbox playfab mps build list --output table"),
-        new MpsApiCommand(new[] { "build", "update-name" }, "/MultiplayerServer/UpdateBuildName", "Updates a multiplayer server build's name.", "xbox playfab mps build update-name --body-file update-build-name.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "build", "delete" }, "/MultiplayerServer/DeleteBuild", "Deletes a multiplayer server build.", "xbox playfab mps build delete --body-file delete-build.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "build", "update-name" }, "/MultiplayerServer/UpdateBuildName", "Updates a multiplayer server build's name.", "xbox playfab mps build update-name --build 11111111-2222-3333-4444-555555555555 --body-file build-name.json --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "build", "delete" }, "/MultiplayerServer/DeleteBuild", "Deletes a multiplayer server build.", "xbox playfab mps build delete --build 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123 --confirm"),
 
         // build alias
-        new MpsApiCommand(new[] { "build", "alias", "get" }, "/MultiplayerServer/GetBuildAlias", "Gets a multiplayer server build alias.", "xbox playfab mps build alias get --body-file get-build-alias.json"),
+        new MpsApiCommand(new[] { "build", "alias", "get" }, "/MultiplayerServer/GetBuildAlias", "Gets a multiplayer server build alias.", "xbox playfab mps build alias get --alias 11111111-2222-3333-4444-555555555555"),
         new MpsApiCommand(new[] { "build", "alias", "list" }, "/MultiplayerServer/ListBuildAliases", "Lists one page of build alias details for a title.", "xbox playfab mps build alias list --output table"),
         new MpsApiCommand(new[] { "build", "alias", "create" }, "/MultiplayerServer/CreateBuildAlias", "Creates a multiplayer server build alias.", "xbox playfab mps build alias create --body-file create-build-alias.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "build", "alias", "update" }, "/MultiplayerServer/UpdateBuildAlias", "Updates a multiplayer server build alias.", "xbox playfab mps build alias update --body-file update-build-alias.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "build", "alias", "delete" }, "/MultiplayerServer/DeleteBuildAlias", "Deletes a multiplayer server build alias.", "xbox playfab mps build alias delete --body-file delete-build-alias.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "build", "alias", "update" }, "/MultiplayerServer/UpdateBuildAlias", "Updates a multiplayer server build alias.", "xbox playfab mps build alias update --alias 11111111-2222-3333-4444-555555555555 --body-file build-alias.json --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "build", "alias", "delete" }, "/MultiplayerServer/DeleteBuildAlias", "Deletes a multiplayer server build alias.", "xbox playfab mps build alias delete --alias 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123 --confirm"),
 
         // build region
-        new MpsApiCommand(new[] { "build", "region", "update" }, "/MultiplayerServer/UpdateBuildRegion", "Updates a multiplayer server build's region.", "xbox playfab mps build region update --body-file update-build-region.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "build", "region", "update-all" }, "/MultiplayerServer/UpdateBuildRegions", "Updates all of a multiplayer server build's regions in bulk.", "xbox playfab mps build region update-all --body-file update-build-regions.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "build", "region", "delete" }, "/MultiplayerServer/DeleteBuildRegion", "Removes a multiplayer server build's region.", "xbox playfab mps build region delete --body-file delete-build-region.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "build", "region", "update" }, "/MultiplayerServer/UpdateBuildRegion", "Updates a multiplayer server build's region.", "xbox playfab mps build region update --build 11111111-2222-3333-4444-555555555555 --body-file build-region.json --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "build", "region", "update-all" }, "/MultiplayerServer/UpdateBuildRegions", "Updates all of a multiplayer server build's regions in bulk.", "xbox playfab mps build region update-all --build 11111111-2222-3333-4444-555555555555 --body-file build-regions.json --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "build", "region", "delete" }, "/MultiplayerServer/DeleteBuildRegion", "Removes a multiplayer server build's region.", "xbox playfab mps build region delete --build 11111111-2222-3333-4444-555555555555 --region EastUs --playfab-title-id ABC123 --confirm"),
 
         // server (running sessions)
-        new MpsApiCommand(new[] { "server", "get" }, "/MultiplayerServer/GetMultiplayerServerDetails", "Gets multiplayer server session details for a build.", "xbox playfab mps server get --body-file get-server-details.json"),
-        new MpsApiCommand(new[] { "server", "list" }, "/MultiplayerServer/ListMultiplayerServers", "Lists one page of multiplayer server sessions for a build in a region.", "xbox playfab mps server list --body-file list-servers.json --output table"),
-        new MpsApiCommand(new[] { "server", "list-archived" }, "/MultiplayerServer/ListArchivedMultiplayerServers", "Lists one page of archived multiplayer server sessions for a build.", "xbox playfab mps server list-archived --body-file list-archived-servers.json --output table"),
+        new MpsApiCommand(new[] { "server", "get" }, "/MultiplayerServer/GetMultiplayerServerDetails", "Gets multiplayer server session details for a build.", "xbox playfab mps server get --session-id 11111111-2222-3333-4444-555555555555"),
+        new MpsApiCommand(new[] { "server", "list" }, "/MultiplayerServer/ListMultiplayerServers", "Lists one page of multiplayer server sessions for a build in a region.", "xbox playfab mps server list --build 11111111-2222-3333-4444-555555555555 --region EastUs --output table"),
+        new MpsApiCommand(new[] { "server", "list-archived" }, "/MultiplayerServer/ListArchivedMultiplayerServers", "Lists one page of archived multiplayer server sessions for a build.", "xbox playfab mps server list-archived --build 11111111-2222-3333-4444-555555555555 --region EastUs --output table"),
         new MpsApiCommand(new[] { "server", "request" }, "/MultiplayerServer/RequestMultiplayerServer", "Requests a multiplayer server session.", "xbox playfab mps server request --body-file request-server.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "server", "shutdown" }, "/MultiplayerServer/ShutdownMultiplayerServer", "Shuts down a multiplayer server session.", "xbox playfab mps server shutdown --body-file shutdown-server.json --playfab-title-id ABC123 --confirm"),
-        new MpsApiCommand(new[] { "server", "get-logs" }, "/MultiplayerServer/GetMultiplayerServerLogs", "Gets multiplayer server logs after a server has terminated.", "xbox playfab mps server get-logs --body-file get-server-logs.json"),
-        new MpsApiCommand(new[] { "server", "get-session-logs" }, "/MultiplayerServer/GetMultiplayerSessionLogsBySessionId", "Gets multiplayer server logs by session ID after a server has terminated.", "xbox playfab mps server get-session-logs --body-file get-session-logs.json"),
+        new MpsApiCommand(new[] { "server", "shutdown" }, "/MultiplayerServer/ShutdownMultiplayerServer", "Shuts down a multiplayer server session.", "xbox playfab mps server shutdown --session-id 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "server", "get-logs" }, "/MultiplayerServer/GetMultiplayerServerLogs", "Gets multiplayer server logs after a server has terminated.", "xbox playfab mps server get-logs --server-id SERVER123"),
+        new MpsApiCommand(new[] { "server", "get-session-logs" }, "/MultiplayerServer/GetMultiplayerSessionLogsBySessionId", "Gets multiplayer server logs by session ID after a server has terminated.", "xbox playfab mps server get-session-logs --session-id 11111111-2222-3333-4444-555555555555"),
 
         // asset
         new MpsApiCommand(new[] { "asset", "list" }, "/MultiplayerServer/ListAssetSummaries", "Lists one page of multiplayer server game assets for a title.", "xbox playfab mps asset list --output table"),
-        new MpsApiCommand(new[] { "asset", "delete" }, "/MultiplayerServer/DeleteAsset", "Deletes a multiplayer server game asset for a title.", "xbox playfab mps asset delete --body-file delete-asset.json --playfab-title-id ABC123 --confirm"),
-        new MpsApiCommand(new[] { "asset", "get-upload-url" }, "/MultiplayerServer/GetAssetUploadUrl", "Gets the URL to upload assets to.", "xbox playfab mps asset get-upload-url --body-file get-asset-upload-url.json"),
-        new MpsApiCommand(new[] { "asset", "get-download-url" }, "/MultiplayerServer/GetAssetDownloadUrl", "Gets a URL that can be used to download the specified asset.", "xbox playfab mps asset get-download-url --body-file get-asset-download-url.json"),
+        new MpsApiCommand(new[] { "asset", "delete" }, "/MultiplayerServer/DeleteAsset", "Deletes a multiplayer server game asset for a title.", "xbox playfab mps asset delete --asset-name gameserver.zip --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "asset", "get-upload-url" }, "/MultiplayerServer/GetAssetUploadUrl", "Gets the URL to upload assets to.", "xbox playfab mps asset get-upload-url --asset-name gameserver.zip"),
+        new MpsApiCommand(new[] { "asset", "get-download-url" }, "/MultiplayerServer/GetAssetDownloadUrl", "Gets a URL that can be used to download the specified asset.", "xbox playfab mps asset get-download-url --asset-name gameserver.zip"),
 
         // certificate
         new MpsApiCommand(new[] { "certificate", "list" }, "/MultiplayerServer/ListCertificateSummaries", "Lists one page of multiplayer server game certificates for a title.", "xbox playfab mps certificate list --output table"),
         new MpsApiCommand(new[] { "certificate", "upload" }, "/MultiplayerServer/UploadCertificate", "Uploads a multiplayer server game certificate.", "xbox playfab mps certificate upload --body-file ./certificate.json"),
-        new MpsApiCommand(new[] { "certificate", "delete" }, "/MultiplayerServer/DeleteCertificate", "Deletes a multiplayer server game certificate.", "xbox playfab mps certificate delete --body-file delete-certificate.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "certificate", "delete" }, "/MultiplayerServer/DeleteCertificate", "Deletes a multiplayer server game certificate.", "xbox playfab mps certificate delete --name nod-arena-tls --playfab-title-id ABC123 --confirm"),
 
         // secret
         new MpsApiCommand(new[] { "secret", "list" }, "/MultiplayerServer/ListSecretSummaries", "Lists one page of multiplayer server game secrets for a title.", "xbox playfab mps secret list --output table"),
         new MpsApiCommand(new[] { "secret", "upload" }, "/MultiplayerServer/UploadSecret", "Uploads a multiplayer server game secret.", "xbox playfab mps secret upload --body-file ./secret.json"),
-        new MpsApiCommand(new[] { "secret", "delete" }, "/MultiplayerServer/DeleteSecret", "Deletes a multiplayer server game secret.", "xbox playfab mps secret delete --body-file delete-secret.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "secret", "delete" }, "/MultiplayerServer/DeleteSecret", "Deletes a multiplayer server game secret.", "xbox playfab mps secret delete --name nod-arena-api-key --playfab-title-id ABC123 --confirm"),
 
         // container-image
         new MpsApiCommand(new[] { "container-image", "list" }, "/MultiplayerServer/ListContainerImages", "Lists one page of custom container images for a title.", "xbox playfab mps container-image list --output table"),
-        new MpsApiCommand(new[] { "container-image", "list-tags" }, "/MultiplayerServer/ListContainerImageTags", "Lists one page of the tags for a custom container image.", "xbox playfab mps container-image list-tags --body-file list-image-tags.json --output table"),
-        new MpsApiCommand(new[] { "container-image", "untag" }, "/MultiplayerServer/UntagContainerImage", "Untags a container image.", "xbox playfab mps container-image untag --body-file untag-image.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "container-image", "repository", "delete" }, "/MultiplayerServer/DeleteContainerImageRepository", "Deletes a container image repository.", "xbox playfab mps container-image repository delete --body-file delete-image-repository.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "container-image", "list-tags" }, "/MultiplayerServer/ListContainerImageTags", "Lists one page of the tags for a custom container image.", "xbox playfab mps container-image list-tags --image nod-arena-server --output table"),
+        new MpsApiCommand(new[] { "container-image", "untag" }, "/MultiplayerServer/UntagContainerImage", "Untags a container image.", "xbox playfab mps container-image untag --image nod-arena-server --tag 1.0.2 --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "container-image", "repository", "delete" }, "/MultiplayerServer/DeleteContainerImageRepository", "Deletes a container image repository.", "xbox playfab mps container-image repository delete --image nod-arena-server --playfab-title-id ABC123 --confirm"),
 
         // container-registry
         new MpsApiCommand(new[] { "container-registry", "credentials", "get" }, "/MultiplayerServer/GetContainerRegistryCredentials", "Gets the credentials to the container registry.", "xbox playfab mps container-registry credentials get --output table"),
@@ -106,7 +107,7 @@ internal static class MpsCommandFactory
 
         // quota
         new MpsApiCommand(new[] { "quota", "get" }, "/MultiplayerServer/GetTitleMultiplayerServersQuotas", "Gets the quotas for a title in relation to multiplayer servers.", "xbox playfab mps quota get"),
-        new MpsApiCommand(new[] { "quota", "change", "get" }, "/MultiplayerServer/GetTitleMultiplayerServersQuotaChange", "Gets a title's server quota change request.", "xbox playfab mps quota change get --body-file get-quota-change.json --output table"),
+        new MpsApiCommand(new[] { "quota", "change", "get" }, "/MultiplayerServer/GetTitleMultiplayerServersQuotaChange", "Gets a title's server quota change request.", "xbox playfab mps quota change get --request-id 11111111-2222-3333-4444-555555555555 --output table"),
         new MpsApiCommand(new[] { "quota", "change", "list" }, "/MultiplayerServer/ListTitleMultiplayerServersQuotaChanges", "Lists all of a title's server quota change requests.", "xbox playfab mps quota change list --output table"),
         new MpsApiCommand(new[] { "quota", "change", "create" }, "/MultiplayerServer/CreateTitleMultiplayerServersQuotaChange", "Creates a request to change a title's multiplayer server quotas.", "xbox playfab mps quota change create --body-file create-quota-change.json --playfab-title-id ABC123"),
 
@@ -115,12 +116,12 @@ internal static class MpsCommandFactory
         new MpsApiCommand(new[] { "party-qos-server", "list" }, "/MultiplayerServer/ListPartyQosServers", "Lists quality of service servers for party.", "xbox playfab mps party-qos-server list --output table"),
 
         // virtual-machine
-        new MpsApiCommand(new[] { "virtual-machine", "list" }, "/MultiplayerServer/ListVirtualMachineSummaries", "Lists one page of virtual machines for a title.", "xbox playfab mps virtual-machine list --body-file list-virtual-machines.json --output table"),
+        new MpsApiCommand(new[] { "virtual-machine", "list" }, "/MultiplayerServer/ListVirtualMachineSummaries", "Lists one page of virtual machines for a title.", "xbox playfab mps virtual-machine list --build 11111111-2222-3333-4444-555555555555 --region EastUs --output table"),
 
         // remote-user / remote-login
-        new MpsApiCommand(new[] { "remote-user", "create" }, "/MultiplayerServer/CreateRemoteUser", "Creates a remote user to log on to a VM for a multiplayer server build.", "xbox playfab mps remote-user create --body-file create-remote-user.json --playfab-title-id ABC123"),
-        new MpsApiCommand(new[] { "remote-user", "delete" }, "/MultiplayerServer/DeleteRemoteUser", "Deletes a remote user to log on to a VM for a multiplayer server build.", "xbox playfab mps remote-user delete --body-file delete-remote-user.json --playfab-title-id ABC123 --confirm"),
-        new MpsApiCommand(new[] { "remote-login", "get-endpoint" }, "/MultiplayerServer/GetRemoteLoginEndpoint", "Gets a remote login endpoint to a VM that is hosting a multiplayer server build.", "xbox playfab mps remote-login get-endpoint --body-file get-remote-login-endpoint.json"),
+        new MpsApiCommand(new[] { "remote-user", "create" }, "/MultiplayerServer/CreateRemoteUser", "Creates a remote user to log on to a VM for a multiplayer server build.", "xbox playfab mps remote-user create --build 11111111-2222-3333-4444-555555555555 --region EastUs --vm-id VM123 --body-file remote-user.json --playfab-title-id ABC123"),
+        new MpsApiCommand(new[] { "remote-user", "delete" }, "/MultiplayerServer/DeleteRemoteUser", "Deletes a remote user to log on to a VM for a multiplayer server build.", "xbox playfab mps remote-user delete --build 11111111-2222-3333-4444-555555555555 --region EastUs --vm-id VM123 --body-file remote-user.json --playfab-title-id ABC123 --confirm"),
+        new MpsApiCommand(new[] { "remote-login", "get-endpoint" }, "/MultiplayerServer/GetRemoteLoginEndpoint", "Gets a remote login endpoint to a VM that is hosting a multiplayer server build.", "xbox playfab mps remote-login get-endpoint --build 11111111-2222-3333-4444-555555555555 --region EastUs --vm-id VM123"),
 
         // party
         new MpsApiCommand(new[] { "party", "request" }, "/Party/RequestPartyService", "Requests a party session.", "xbox playfab mps party request --body-file request-party.json --playfab-title-id ABC123"),
@@ -227,7 +228,7 @@ internal static class MpsCommandFactory
     /// silently detach a view from its command. Deliberately sparse: most MPS operations return a
     /// single object or a nested shape that a flat table would have to discard fields to render.
     /// </remarks>
-    private static readonly Dictionary<string, TableView> TableViews = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, TableView> TableViews = new(StringComparer.Ordinal)
     {
         ["/MultiplayerServer/ListBuildSummariesV2"] = new(
             nameof(ListBuildSummariesResponse.BuildSummaries),
@@ -372,9 +373,9 @@ internal static class MpsCommandFactory
                     14,
                     Redact: true),
             ]),
-        // The password is a reusable registry credential. It is redacted here because a table is
-        // the format that ends up in screenshots, pasted chat, and terminal scrollback; the JSON
-        // formats — including the default — still return it.
+        // The password is a reusable registry credential. It is redacted here, as in the terminal
+        // format, because a table ends up in screenshots, pasted chat, and terminal scrollback;
+        // the JSON formats still return it.
         ["/MultiplayerServer/GetContainerRegistryCredentials"] = TableView.Record(
             [
                 new TableColumn("DNS NAME", nameof(GetContainerRegistryCredentialsResponse.DnsName), 48),
@@ -469,6 +470,130 @@ internal static class MpsCommandFactory
         "inline value is kept in shell history and process listings. Put the JSON in a file and " +
         "pass --body-file <path>, or pass --body-file - to read it from stdin.";
 
+    /// <summary>
+    /// A named option that sets one top-level field of an MPS request body, so a common request
+    /// doesn't need hand-written JSON.
+    /// </summary>
+    /// <param name="Option">The option's name, such as <c>--build</c>.</param>
+    /// <param name="Field">The request field it sets, written with <c>nameof</c> on the request model.</param>
+    /// <param name="HelpName">What the value is, for Help's usage line.</param>
+    /// <param name="Description">The option's Help description.</param>
+    internal sealed record NamedField(string Option, string Field, string HelpName, string Description);
+
+    private static NamedField Build(string field) =>
+        new("--build", field, "id", $"The build's ID. Sets {field}.");
+
+    private static NamedField Alias(string field) =>
+        new("--alias", field, "id", $"The build alias's ID. Sets {field}.");
+
+    private static NamedField Region(string field) =>
+        new("--region", field, "region", $"The Azure region, such as EastUs. Sets {field}.");
+
+    private static NamedField SessionId(string field) =>
+        new("--session-id", field, "id", $"The multiplayer server session's ID. Sets {field}.");
+
+    private static NamedField VmId(string field) =>
+        new("--vm-id", field, "id", $"The virtual machine's ID. Sets {field}.");
+
+    private static NamedField Image(string field) =>
+        new("--image", field, "name", $"The container image's name. Sets {field}.");
+
+    private static NamedField AssetName(string field) =>
+        new("--asset-name", field, "name", $"The asset's name, such as gameserver.zip. Sets {field}.");
+
+    /// <summary>
+    /// The named options each MPS command takes, keyed by API path. Each sets a field of the
+    /// request body; <c>--body</c> or <c>--body-file</c> supplies the rest, and setting the same
+    /// field both ways is an error. Every value is used as given.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, NamedField[]> NamedFields =
+        new Dictionary<string, NamedField[]>(StringComparer.Ordinal)
+        {
+            ["/MultiplayerServer/GetBuild"] = [Build(nameof(GetBuildRequest.BuildId))],
+            ["/MultiplayerServer/UpdateBuildName"] = [Build(nameof(UpdateBuildNameRequest.BuildId))],
+            ["/MultiplayerServer/DeleteBuild"] = [Build(nameof(DeleteBuildRequest.BuildId))],
+            ["/MultiplayerServer/GetBuildAlias"] = [Alias(nameof(GetBuildAliasRequest.AliasId))],
+            ["/MultiplayerServer/UpdateBuildAlias"] = [Alias(nameof(UpdateBuildAliasRequest.AliasId))],
+            ["/MultiplayerServer/DeleteBuildAlias"] = [Alias(nameof(DeleteBuildAliasRequest.AliasId))],
+            ["/MultiplayerServer/UpdateBuildRegion"] = [Build(nameof(UpdateBuildRegionRequest.BuildId))],
+            ["/MultiplayerServer/UpdateBuildRegions"] = [Build(nameof(UpdateBuildRegionsRequest.BuildId))],
+            ["/MultiplayerServer/DeleteBuildRegion"] =
+            [
+                Build(nameof(DeleteBuildRegionRequest.BuildId)),
+                Region(nameof(DeleteBuildRegionRequest.Region)),
+            ],
+            ["/MultiplayerServer/GetMultiplayerServerDetails"] =
+                [SessionId(nameof(GetMultiplayerServerDetailsRequest.SessionId))],
+            ["/MultiplayerServer/ListMultiplayerServers"] =
+            [
+                Build(nameof(ListMultiplayerServersRequest.BuildId)),
+                Region(nameof(ListMultiplayerServersRequest.Region)),
+            ],
+            ["/MultiplayerServer/ListArchivedMultiplayerServers"] =
+            [
+                Build(nameof(ListMultiplayerServersRequest.BuildId)),
+                Region(nameof(ListMultiplayerServersRequest.Region)),
+            ],
+            ["/MultiplayerServer/ShutdownMultiplayerServer"] =
+                [SessionId(nameof(ShutdownMultiplayerServerRequest.SessionId))],
+            ["/MultiplayerServer/GetMultiplayerServerLogs"] =
+            [
+                new("--server-id", nameof(GetMultiplayerServerLogsRequest.ServerId), "id",
+                    $"The ID of a server that has stopped, from server list-archived. Sets {nameof(GetMultiplayerServerLogsRequest.ServerId)}."),
+            ],
+            ["/MultiplayerServer/GetMultiplayerSessionLogsBySessionId"] =
+                [SessionId(nameof(GetMultiplayerSessionLogsBySessionIdRequest.SessionId))],
+            ["/MultiplayerServer/DeleteAsset"] = [AssetName(nameof(DeleteAssetRequest.FileName))],
+            ["/MultiplayerServer/GetAssetUploadUrl"] = [AssetName(nameof(GetAssetUploadUrlRequest.FileName))],
+            ["/MultiplayerServer/GetAssetDownloadUrl"] = [AssetName(nameof(GetAssetDownloadUrlRequest.FileName))],
+            ["/MultiplayerServer/DeleteCertificate"] =
+            [
+                new("--name", nameof(DeleteCertificateRequest.Name), "name",
+                    $"The certificate's name. Sets {nameof(DeleteCertificateRequest.Name)}."),
+            ],
+            ["/MultiplayerServer/DeleteSecret"] =
+            [
+                new("--name", nameof(DeleteSecretRequest.Name), "name",
+                    $"The secret's name. Sets {nameof(DeleteSecretRequest.Name)}."),
+            ],
+            ["/MultiplayerServer/ListContainerImageTags"] = [Image(nameof(ListContainerImageTagsRequest.ImageName))],
+            ["/MultiplayerServer/UntagContainerImage"] =
+            [
+                Image(nameof(UntagContainerImageRequest.ImageName)),
+                new("--tag", nameof(UntagContainerImageRequest.Tag), "tag",
+                    $"The tag to remove. Sets {nameof(UntagContainerImageRequest.Tag)}."),
+            ],
+            ["/MultiplayerServer/DeleteContainerImageRepository"] = [Image(nameof(DeleteContainerImageRequest.ImageName))],
+            ["/MultiplayerServer/GetTitleMultiplayerServersQuotaChange"] =
+            [
+                new("--request-id", nameof(GetTitleMultiplayerServersQuotaChangeRequest.RequestId), "id",
+                    $"The quota change request's ID, from quota change list. Sets {nameof(GetTitleMultiplayerServersQuotaChangeRequest.RequestId)}."),
+            ],
+            ["/MultiplayerServer/ListVirtualMachineSummaries"] =
+            [
+                Build(nameof(ListVirtualMachineSummariesRequest.BuildId)),
+                Region(nameof(ListVirtualMachineSummariesRequest.Region)),
+            ],
+            ["/MultiplayerServer/CreateRemoteUser"] =
+            [
+                Build(nameof(CreateRemoteUserRequest.BuildId)),
+                Region(nameof(CreateRemoteUserRequest.Region)),
+                VmId(nameof(CreateRemoteUserRequest.VmId)),
+            ],
+            ["/MultiplayerServer/DeleteRemoteUser"] =
+            [
+                Build(nameof(DeleteRemoteUserRequest.BuildId)),
+                Region(nameof(DeleteRemoteUserRequest.Region)),
+                VmId(nameof(DeleteRemoteUserRequest.VmId)),
+            ],
+            ["/MultiplayerServer/GetRemoteLoginEndpoint"] =
+            [
+                Build(nameof(GetRemoteLoginEndpointRequest.BuildId)),
+                Region(nameof(GetRemoteLoginEndpointRequest.Region)),
+                VmId(nameof(GetRemoteLoginEndpointRequest.VmId)),
+            ],
+        };
+
     private static Command CreateApiCommand(string name, string description, string apiPath, string example)
     {
         var secretBody = SecretBodies.GetValueOrDefault(apiPath);
@@ -490,13 +615,38 @@ internal static class MpsCommandFactory
                 Description = "JSON request body (inline). Defaults to {} if neither --body nor --body-file is provided.",
             };
             command.Options.Insert(0, bodyOption);
+
+            var namedOptions = new List<(NamedField Field, Option<string?> Option)>();
+            foreach (var field in NamedFields.GetValueOrDefault(apiPath) ?? [])
+            {
+                var option = new Option<string?>(field.Option)
+                {
+                    Description = field.Description,
+                    HelpName = field.HelpName,
+                };
+                if (field.Option == "--region")
+                {
+                    // Suggests regions without checking them: PlayFab adds regions before the
+                    // generated enum has them, and it refuses a misspelled one itself.
+                    option.CompletionSources.Add(Enum.GetNames<AzureRegion>());
+                }
+
+                command.Options.Insert(namedOptions.Count, option);
+                namedOptions.Add((field, option));
+            }
+
             command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
                 await Program.InvokeApiAsync(
                     parseResult,
                     apiPath,
                     parseResult.GetValue(bodyOption),
                     parseResult.GetValue(bodyFileOption),
-                    cancellationToken));
+                    cancellationToken,
+                    namedOptions
+                        .Select(n => (n.Field, Value: parseResult.GetValue(n.Option)))
+                        .Where(n => n.Value is not null)
+                        .Select(n => new Program.RequestField(n.Field.Option, n.Field.Field, n.Value!))
+                        .ToList()));
         }
         else
         {
@@ -530,8 +680,10 @@ internal static class MpsCommandFactory
         // Recording the API path lets Help describe the command's safety from the operation it
         // actually invokes, rather than inferring it from the friendly CLI verb. The table view,
         // where one exists, is what makes `--output table` available for this command.
+        var terminal = MpsTerminalViews.ByApiPath[apiPath];
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [apiPath],
+            Output: terminal.Help,
             Examples: [example],
             LearnMore: secretBody is null
                 ? null
@@ -541,7 +693,8 @@ internal static class MpsCommandFactory
                     "--body-file <path> or --body-file - (stdin), never from an inline --body.",
                 ],
             Table: TableViews.GetValueOrDefault(apiPath),
-            Paging: PagedOperations.GetValueOrDefault(apiPath)));
+            Paging: PagedOperations.GetValueOrDefault(apiPath),
+            Terminal: terminal.View));
     }
 
     /// <summary>
@@ -594,12 +747,14 @@ internal static class MpsCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [.. BuildCreateEndpoints.Values],
+            Output: MpsTerminalViews.BuildCreated.Help,
             Examples:
             [
                 "xbox playfab mps build create --type managed --body-file create-build.json --playfab-title-id ABC123",
                 "xbox playfab mps build create --type custom --body-file create-container-build.json --playfab-title-id ABC123",
             ],
-            LearnMore: ["--type selects which of these the command calls."]));
+            LearnMore: ["--type selects which of these the command calls."],
+            Terminal: MpsTerminalViews.BuildCreated.View));
     }
 
     /// <summary>
@@ -615,10 +770,9 @@ internal static class MpsCommandFactory
             Required = true,
         };
 
-        var assetNameOption = new Option<string>("--asset-name")
+        var assetNameOption = new Option<string?>("--asset-name")
         {
-            Description = "The name of the asset to upload.",
-            Required = true,
+            Description = "The name of the asset to create. Defaults to the file's name.",
         };
 
         var bufferSizeOption = new Option<int>("--buffer-size")
@@ -637,7 +791,7 @@ internal static class MpsCommandFactory
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var filePath = parseResult.GetValue(filePathOption)!;
-            var assetName = parseResult.GetValue(assetNameOption)!;
+            var assetName = parseResult.GetValue(assetNameOption);
             var bufferSize = parseResult.GetValue(bufferSizeOption);
             return await UploadAssetAsync(parseResult, filePath, assetName, bufferSize, cancellationToken);
         });
@@ -651,34 +805,42 @@ internal static class MpsCommandFactory
             Safety: CommandSafety.Mutates,
             Examples:
             [
-                "xbox playfab mps asset upload --file ./gameserver.zip --asset-name gameserver.zip",
+                "xbox playfab mps asset upload --file ./gameserver.zip --playfab-title-id ABC123",
+                "xbox playfab mps asset upload --file ./build/server.zip --asset-name gameserver.zip --playfab-title-id ABC123",
             ],
             SafetyDetails:
                 "The asset is written to the title's storage over the URL GetAssetUploadUrl " +
-                "returns, not by the PlayFab call itself."));
+                "returns, not by the PlayFab call itself.",
+            Output: MpsTerminalViews.AssetUploaded.Help,
+            Terminal: MpsTerminalViews.AssetUploaded.View));
     }
 
     private static async Task<int> UploadAssetAsync(
         ParseResult parseResult,
         string filePath,
-        string assetName,
+        string? assetName,
         int bufferSize,
         CancellationToken cancellationToken)
     {
         if (bufferSize <= 0)
         {
-            Console.Error.WriteLine("Error: --buffer-size must be a positive number of bytes.");
+            ErrorWriter.WriteMessage("--buffer-size must be a positive number of bytes.", Console.Error);
             return 1;
         }
 
         if (!File.Exists(filePath))
         {
-            Console.Error.WriteLine($"Error: File not found: {filePath}");
+            ErrorWriter.WriteMessage($"File not found: {filePath}", Console.Error);
             return 1;
         }
 
-        var outputFormat = parseResult.GetValue(Program.OutputOption) ?? "json";
-        var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
+        if (assetName is null)
+        {
+            assetName = Path.GetFileName(filePath);
+            Console.Error.WriteLine($"Using asset name \"{TerminalText.SingleLine(assetName)}\", the file's name.");
+        }
+
+        var output = OutputOptions.From(parseResult);
 
         try
         {
@@ -690,7 +852,7 @@ internal static class MpsCommandFactory
             var assetUploadUrl = ExtractAssetUploadUrl(uploadUrlResponse);
             if (assetUploadUrl == null)
             {
-                Console.Error.WriteLine("Error: The GetAssetUploadUrl response did not contain an AssetUploadUrl.");
+                ErrorWriter.WriteMessage("The GetAssetUploadUrl response did not contain an AssetUploadUrl.", Console.Error);
                 return 1;
             }
 
@@ -702,12 +864,12 @@ internal static class MpsCommandFactory
                 ["AssetName"] = assetName,
                 ["Status"] = "Uploaded",
             });
-            Console.WriteLine(PlayFabApiClient.FormatJson(result, compact));
+            ResultWriter.Write(result, output, Console.Out, Console.Error, envelope: false);
             return 0;
         }
         catch (PlayFabApiException ex)
         {
-            Console.Error.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, Console.Error);
             return 1;
         }
         catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex)
@@ -723,7 +885,7 @@ internal static class MpsCommandFactory
                 TelemetryRecorder.RecordError(ex);
             }
 
-            Console.Error.WriteLine($"Asset upload failed: {TerminalText.Message(NetworkErrors.Describe(ex))}");
+            ErrorWriter.WriteMessage($"Asset upload failed: {TerminalText.Message(NetworkErrors.Describe(ex))}", Console.Error);
             return 1;
         }
     }

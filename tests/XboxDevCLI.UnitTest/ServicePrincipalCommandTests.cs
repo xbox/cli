@@ -7,6 +7,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.PlayFab.Commands;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -18,6 +19,45 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class ServicePrincipalCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task Get_ShowsWhoItIsItsVersionAndARowForEachTitle()
+    {
+        var handler = new MockHttpMessageHandler(RoutingHttpHandler.Json("""
+            {"code":200,"status":"OK","data":{"ServicePrincipal":{
+              "DisplayName":"Nod Publishers build","ClientId":"11111111-2222-3333-4444-555555555555",
+              "ObjectId":"33333333-4444-5555-6666-777777777777","TenantId":"22222222-3333-4444-5555-666666666666",
+              "Version":3,"LastUpdated":"2026-12-04T14:30:00Z","StudioPermissions":[],
+              "TitleGrants":[{"TitleId":"ABC123","Permissions":["TitleDataRead","TitleDataWrite"]},{"TitleId":"DEF456","Permissions":["TitleDataRead"]}]
+            }}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await ServicePrincipalCommandFactory.RunGetAsync(
+            client, "1234567890ABCDEF", "22222222-3333-4444-5555-666666666666", "33333333-4444-5555-6666-777777777777",
+            TerminalOptions("playfab", "service-principal", "get"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(
+            Lines(
+                "Name        Nod Publishers build",
+                "Client ID   11111111-2222-3333-4444-555555555555",
+                "Object ID   33333333-4444-5555-6666-777777777777",
+                "Tenant ID   22222222-3333-4444-5555-666666666666",
+                "Version     3        updated Dec 4, 2026 14:30 UTC",
+                "Studio      -",
+                "Titles      ABC123   TitleDataRead · TitleDataWrite",
+                "            DEF456   TitleDataRead"),
+            stdout.ToString());
+    }
+
     private const string StudioId = "1234567890ABCDEF";
     private const string TenantId = "22222222-3333-4444-5555-666666666666";
     private const string ObjectId = "33333333-4444-5555-6666-777777777777";

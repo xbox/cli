@@ -9,6 +9,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -63,15 +64,17 @@ internal static class GetDocumentsCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "A sandbox's, the title-wide, or the account's XBOX services configuration document set.",
-            Output: "Extracted documents, ETag metadata, and a JSON or table download summary.",
+            Output: "Saves the documents and ETag metadata under --dest. By default, writes the version downloaded, "
+                + "how many files, and where they and the ETag metadata are. With --output json, a JSON object with "
+                + "scope, view, version, etag, etagFile, and files, each file's path.",
             Examples:
             [
-                "xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --view draft --dest xbox-config",
-                "xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --view published --dest xbox-config --output table",
+                "xbox xbl config download --sandbox-id XDKS.1 --view draft --dest xbox-config",
+                "xbox xbl config download --sandbox-id XDKS.1 --view published --dest xbox-config --output table",
                 "xbox xbl config download --title-id 1234ABCD --scope title --view draft --dest xbox-config-title",
                 "xbox xbl config download --scope account --view draft --dest xbox-config-account",
-                "xbox xbl config download --title-id 1234ABCD --sandbox-id XDKS.1 --view draft --dest xbox-config",
             ],
+            Terminal: TerminalView.Rendered,
             Table: XboxPartnerCommandSupport.DocumentDownloadTableView));
         sellerOption.AddTo(command);
         scope.AddTo(command);
@@ -129,18 +132,18 @@ internal static class GetDocumentsCommandFactory
             }
             catch (XboxPartnerApiException ex)
             {
-                Console.Error.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, output.IsCompact));
+                XboxPartnerCommandSupport.WriteProblem(
+                    XboxPartnerCommandErrorFormatter.Format(ex, compact: true), Console.Error);
                 return 1;
             }
             catch (XboxPartnerResponseException ex)
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, Console.Error);
-                return XboxPartnerCommandSupport.WriteLocalError(ex);
+                return XboxPartnerCommandSupport.WriteLocalError(ex, ex.CorrelationId);
             }
             catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                Console.Error.WriteLine($"Request failed: {ex.Message}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"Request failed: {ex.Message}", XboxPartnerCommandSupport.CorrelationIdOf(ex));
                 return 1;
             }
         });
@@ -196,12 +199,27 @@ internal static class GetDocumentsCommandFactory
             await WriteEtagAsync(eTagPath, archive.ETag, cancellationToken)
                 .ConfigureAwait(false);
 
+            if (output.IsTerminal)
+            {
+                ResultWriter.WriteRows(
+                    XboxLiveTerminalViews.Downloaded(
+                        scope,
+                        scope == XboxLiveScope.Sandbox ? request.Sandbox : null,
+                        DisplayView(archive.View),
+                        archive.Version,
+                        paths.Length,
+                        directory,
+                        eTagPath),
+                    stdout);
+                return 0;
+            }
+
             stdout.WriteLine(tableView is not null
                 ? XboxPartnerTableFormatter.FormatRows(
                     tableView,
                     [
                         [
-                            XboxLiveConfigurationScope.Name(scope),
+                            XboxLiveConfigurationScopes.Name(scope),
                             scope == XboxLiveScope.Sandbox ? request.Sandbox ?? "" : "",
                             DisplayView(archive.View),
                             archive.Version.ToString(
@@ -214,7 +232,7 @@ internal static class GetDocumentsCommandFactory
                 : JsonSerializer.Serialize(
                     new
                     {
-                        scope = XboxLiveConfigurationScope.Name(scope),
+                        scope = XboxLiveConfigurationScopes.Name(scope),
                         view = DisplayView(archive.View),
                         version = archive.Version,
                         etag = archive.ETag,
@@ -226,19 +244,18 @@ internal static class GetDocumentsCommandFactory
         }
         catch (XboxPartnerApiException ex)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, compact));
+            XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;
         }
         catch (XboxPartnerResponseException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            XboxPartnerCommandSupport.WriteError($"Request failed: {ex.Message}", ex.CorrelationId, stderr);
             return 1;
         }
         catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {ex.Message}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
         }
     }

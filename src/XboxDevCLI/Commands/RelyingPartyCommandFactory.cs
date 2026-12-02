@@ -10,7 +10,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
-using static XboxDevCLI.Commands.XboxLiveAccountCommandSupport;
+using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
 
@@ -82,27 +82,25 @@ internal static class RelyingPartyCommandFactory
         var command = new Command("list", "List a seller account's relying parties");
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, async (client, sellerId) =>
-            {
-                string relyingParties;
-                using (RequestProgress.Start("Reading relying parties"))
-                {
-                    relyingParties = await client.ListRelyingPartiesAsync(sellerId, cancellationToken);
-                }
-
-                Write(result, relyingParties);
-                return 0;
-            }, cancellationToken));
+            ReadAsync(
+                result,
+                seller,
+                "Reading relying parties",
+                (client, sellerId) => client.ListRelyingPartiesAsync(sellerId, cancellationToken),
+                cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "A JSON array of the relying parties, by name. Each has " + RecordOutput,
+            Output: "By default, a row per relying party with its name, token lifetime, when its certificate expires, "
+                + "and its business partner. With --output json, a JSON array of the relying parties, by name. Each "
+                + "has " + RecordOutput,
             Examples:
             [
                 "xbox xbl relying-party list",
                 "xbox xbl relying-party list --seller-id 1234567 --output table",
             ],
             LearnMore: [ReadPermission, GuideLink],
+            Terminal: XboxLiveTerminalViews.RelyingParties,
             Table: ListTable));
     }
 
@@ -115,28 +113,26 @@ internal static class RelyingPartyCommandFactory
         command.Arguments.Add(name);
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, async (client, sellerId) =>
-            {
-                XboxPartnerOperationResult<XboxLiveRelyingParty> relyingParty;
-                using (RequestProgress.Start("Reading the relying party"))
-                {
-                    relyingParty = await client.GetRelyingPartyAsync(
-                        sellerId, result.GetRequiredValue(name).Trim(), cancellationToken);
-                }
-
-                Write(result, relyingParty.Body);
-                return 0;
-            }, cancellationToken));
+            ReadAsync(
+                result,
+                seller,
+                "Reading the relying party",
+                async (client, sellerId) => (await client.GetRelyingPartyAsync(
+                    sellerId, result.GetRequiredValue(name).Trim(), cancellationToken)).Body,
+                cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "The relying party as a JSON object with " + RecordOutput,
+            Output: "By default, the relying party's name, business partner, token lifetime, encryption, JKU setting, "
+                + "certificate, and a row for each claim it carries. With --output json, a JSON object with "
+                + RecordOutput,
             Examples:
             [
                 "xbox xbl relying-party get rp://api.nodpublishers.com/",
                 "xbox xbl relying-party get api.nodpublishers.com --seller-id 1234567 --output table",
             ],
             LearnMore: [ReadPermission, GuideLink],
+            Terminal: XboxLiveTerminalViews.RelyingParty,
             Table: RecordTable));
     }
 
@@ -157,14 +153,8 @@ internal static class RelyingPartyCommandFactory
             Description = "The business partner that owns it, from 'xbox xbl business-partner list'. Default: the "
                 + "account's default business partner. Can't be changed later.",
         };
-        businessPartner.Validators.Add(option =>
-        {
-            if (option.Tokens.Count > 0 && !Guid.TryParse(option.Tokens[0].Value, out _))
-            {
-                option.AddError($"Invalid --business-partner-id '{option.Tokens[0].Value}': it must be a GUID, "
-                    + "such as 11111111-2222-3333-4444-555555555555.");
-            }
-        });
+        businessPartner.Validators.Add(ValidateGuid(id =>
+            $"Invalid --business-partner-id '{id}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));
         var lifetime = CreateLifetimeOption("Default: 16, as in Partner Center.");
         var jku = CreateJkuOption("Default: true, as in Partner Center.");
         var claims = CreateClaimOption(
@@ -209,7 +199,7 @@ internal static class RelyingPartyCommandFactory
                     cancellationToken,
                     () => PlaytestCommandFactory.ConfirmAsync(
                         IsConfirmed(result, confirm),
-                        dependencies,
+                        dependencies.Prompt,
                         $"Creating relying party {shown}{ForSeller(sellerId)}, owned by "
                             + (businessPartnerId is { } partner
                                 ? $"business partner {partner:D}"
@@ -234,12 +224,13 @@ internal static class RelyingPartyCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "The created relying party, as 'xbox xbl relying-party get' writes it. Nothing is written to "
-                + "stdout when the create fails or its outcome is unknown.",
+            Output: "By default, the relying party it created, then its settings. With --output json, the relying "
+                + "party, as 'xbox xbl relying-party get' writes it. Nothing is written to stdout when the create "
+                + "fails or its outcome is unknown.",
             SafetyDetails: "Registers the name across XBOX services at once: nobody can rename, delete, or reuse it, "
                 + "and its business partner can't be changed. Its settings, with public-key encryption to the "
                 + "certificate, go to the account's draft. Requires --confirm (--yes, -y) or terminal confirmation. "
-                + "The request is sent once and never retried. Agent approval is still required.",
+                + "The request is sent once and never retried.",
             Examples:
             [
                 "xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --seller-id 1234567",
@@ -256,6 +247,7 @@ internal static class RelyingPartyCommandFactory
                     + "check with the 'xbox xbl relying-party get' command that stderr shows.",
                 GuideLink,
             ],
+            Terminal: XboxLiveTerminalViews.RelyingPartyChanged("Created"),
             Table: RecordTable));
     }
 
@@ -319,11 +311,12 @@ internal static class RelyingPartyCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "The relying party, as 'xbox xbl relying-party get' writes it. Nothing is written to stdout when "
-                + "the save fails or its outcome is unknown.",
+            Output: "By default, the relying party it saved, then its settings. With --output json, the relying "
+                + "party, as 'xbox xbl relying-party get' writes it. Nothing is written to stdout when the save fails "
+                + "or its outcome is unknown.",
             SafetyDetails: "Changes only the settings you pass, in the account's draft; --claim replaces all of its "
                 + "claims. Nothing goes live until the account's configuration is published. The request is sent once "
-                + "and never retried. Agent approval is still required.",
+                + "and never retried.",
             Examples:
             [
                 "xbox xbl relying-party save rp://api.nodpublishers.com/ --lifetime-hours 4 --seller-id 1234567",
@@ -339,11 +332,12 @@ internal static class RelyingPartyCommandFactory
                 "Exit codes: 0 saved; 1 not saved; 3 the request was sent, but its outcome is unknown. After 3, check "
                     + "with the 'xbox xbl relying-party get' command that stderr shows.",
             ],
+            Terminal: XboxLiveTerminalViews.RelyingPartyChanged("Saved"),
             Table: RecordTable));
     }
 
     private static string CheckCommand(ParseResult result, long? sellerId, string relyingParty) =>
-        XboxLiveAccountCommandSupport.CheckCommand(
+        XboxLiveCommandSupport.CheckCommand(
             result, sellerId, "xbl", "relying-party", "get", ShellQuoting.Quote(relyingParty));
 
     /// <summary>

@@ -77,6 +77,7 @@ public class CommandSurfaceTests
     [InlineData("xbl config history")]
     [InlineData("xbl config download")]
     [InlineData("xbl config save")]
+    [InlineData("xbl config restore")]
     [InlineData("xbl config publish")]
     public void CanonicalPath_ResolvesToACommand(string path)
     {
@@ -195,7 +196,7 @@ public class CommandSurfaceTests
                 []);
             var converted = root.Replace('\\', '/') + "/Catalog/GetCatalogConfig";
 
-            var result = await InvokeAsync(["--playfab-title-id", "ABC123", "playfab", "api", converted]);
+            var result = await InvokeAsync(["playfab", "api", converted, "--playfab-title-id", "ABC123"]);
 
             Assert.Equal(1, result.ExitCode);
             Assert.Contains(
@@ -395,6 +396,24 @@ public class CommandSurfaceTests
         }
 
         Assert.True(checkedExamples > 0);
+    }
+
+    /// <summary>
+    /// Creating a sandbox or game can't be undone, and readers copy Help examples, so only one
+    /// example, the one for running without a terminal, skips the confirmation prompt.
+    /// </summary>
+    [Theory]
+    [InlineData("sandbox")]
+    [InlineData("game")]
+    public void CreateHelpExamples_SkipConfirmationOnlyOnce(string group)
+    {
+        var create = Program.BuildRootCommand().Subcommands
+            .Single(command => command.Name == group).Subcommands
+            .Single(command => command.Name == "create");
+        var examples = CommandMetadataRegistry.GetMetadata(create).Examples ?? [];
+
+        Assert.True(examples.Count > 1);
+        Assert.Single(examples, example => SplitHelpExample(example).Contains("--confirm"));
     }
 
     /// <summary>

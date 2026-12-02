@@ -7,6 +7,7 @@ using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -105,7 +106,7 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Equal(0, saved.ExitCode);
         Assert.Equal("0x42", await _store.GetAsync(Identity, "title-id", GatewayBaseUrl));
 
-        var read = await InvokeAsync("context", "get");
+        var read = await InvokeAsync("context", "get", "--output", "json");
         using var output = JsonDocument.Parse(read.Stdout);
         Assert.Equal("0x42", output.RootElement.GetProperty("values").EnumerateArray()
             .Single(value => value.GetProperty("key").GetString() == "title-id").GetProperty("value").GetString());
@@ -157,6 +158,56 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Matches(@"^seller-id\s+1234567$", lines[2]);
     }
 
+    [Fact]
+    public async Task Terminal_SetUnsetAndGetShowWhatChanged()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+
+        var set = await InvokeAsync("context", "set", "seller-id", "1234567");
+        var get = await InvokeAsync("context", "get");
+        var unset = await InvokeAsync("context", "unset", "seller-id");
+        var all = await InvokeAsync("context", "unset", "--all");
+
+        Assert.Equal(
+            """
+            ✓ Saved       seller-id
+              Value       1234567
+              Profile     default
+
+            """.ReplaceLineEndings(),
+            set.Stdout);
+        Assert.StartsWith(
+            """
+            Account            dev@nodpublishers.com
+            Profile            default
+
+            """.ReplaceLineEndings(),
+            get.Stdout);
+        Assert.Matches(@"(?m)^seller-id\s+1234567\r?$", get.Stdout);
+        Assert.Equal(
+            """
+            ✓ Removed     seller-id
+              Profile     default
+
+            """.ReplaceLineEndings(),
+            unset.Stdout);
+        Assert.StartsWith("✓ Removed     All saved values", all.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Terminal_ProfileDeleteNamesTheProfile()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        await InvokeAsync("context", "set", "seller-id", "1234567", "--profile", "test");
+
+        var result = await InvokeAsync("context", "profile", "delete", "test");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            "✓ Deleted     test                        Profile and its saved values" + Environment.NewLine,
+            result.Stdout);
+    }
+
     /// <summary>
     /// Key names are matched like <c>context unset</c> matches them, and the output names the key
     /// as it is saved. The value is trimmed like any other input.
@@ -179,10 +230,10 @@ public sealed class ContextCommandTests : IDisposable
     /// is ever saved and a mistake costs no lookup.
     /// </summary>
     [Theory]
-    [InlineData("--title-id must be a hexadecimal title ID from 00000001 through 7FFFFFFF", "title-id", "NOTHEX")]
-    [InlineData("--title-id must be a hexadecimal title ID from 00000001 through 7FFFFFFF", "title-id", "0")]
-    [InlineData("--title-id must be a hexadecimal title ID from 00000001 through 7FFFFFFF", "title-id", "80000000")]
-    [InlineData("--title-id must be a hexadecimal title ID from 00000001 through 7FFFFFFF", "title-id", "0xFFFFFFFF")]
+    [InlineData("--title-id must be a hexadecimal XBOX title ID from 00000001 through 7FFFFFFF", "title-id", "NOTHEX")]
+    [InlineData("--title-id must be a hexadecimal XBOX title ID from 00000001 through 7FFFFFFF", "title-id", "0")]
+    [InlineData("--title-id must be a hexadecimal XBOX title ID from 00000001 through 7FFFFFFF", "title-id", "80000000")]
+    [InlineData("--title-id must be a hexadecimal XBOX title ID from 00000001 through 7FFFFFFF", "title-id", "0xFFFFFFFF")]
     [InlineData("seller-id must not be blank.", "seller-id", "   ")]
     [InlineData("seller-id must not be blank.", "seller-id", "")]
     [InlineData("Cannot parse argument 'abc' for option '--seller-id'", "seller-id", "abc")]
@@ -198,7 +249,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.StartsWith(expected, result.Stderr, StringComparison.Ordinal);
+        Assert.StartsWith(expected, TestAccountCommandTests.Row(result.Stderr, "Error"), StringComparison.Ordinal);
         Assert.Equal(0, _signedIn.AccountRequests);
         Assert.False(File.Exists(StorePath));
     }
@@ -234,7 +285,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal("Not signed in. Run 'xbox auth login' first." + Environment.NewLine, result.Stderr);
+        AssertError("Not signed in. Run 'xbox auth login' first.", result.Stderr);
         Assert.False(File.Exists(StorePath));
         Assert.Equal(0, signedOut.TokenRequests);
     }
@@ -289,7 +340,7 @@ public sealed class ContextCommandTests : IDisposable
     [Fact]
     public async Task Get_ReportsEveryKeyWithNullsWhenNothingIsSet()
     {
-        var result = await InvokeAsync("context", "get");
+        var result = await InvokeAsync("context", "get", "--output", "json");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Stderr);
@@ -327,17 +378,21 @@ public sealed class ContextCommandTests : IDisposable
 
     /// <summary>
     /// <c>get</c> shows what is saved, which is what a command uses when it isn't given a flag. A
-    /// flag applies only to the command it's given to, so one given to <c>get</c> changes nothing
-    /// it shows.
+    /// flag applies only to the command it's given to, so <c>get</c> doesn't take one, rather than
+    /// seeming to show it.
     /// </summary>
     [Fact]
     public async Task Get_ShowsSavedValuesNotTheTitleFlag()
     {
         await SaveAsync(Identity, GatewayBaseUrl, "7654321", PlayFabEndpoint, "SAVED1");
 
-        var result = await InvokeAsync(
+        var flagged = await InvokeAsync(
             "context", "get", "--playfab-title-id", "FLAG1", "--output", "json-compact");
+        var result = await InvokeAsync("context", "get", "--output", "json-compact");
 
+        Assert.Equal(1, flagged.ExitCode);
+        Assert.True(string.IsNullOrWhiteSpace(flagged.Stdout));
+        Assert.Contains("Unrecognized command or argument '--playfab-title-id'.", flagged.Stderr, StringComparison.Ordinal);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
             """{"account":{"username":"dev@nodpublishers.com","tenantId":"tenant"},"profile":"default","values":[{"key":"playfab-title-id","value":"SAVED1"},{"key":"sandbox-id","value":null},{"key":"seller-id","value":"7654321"},{"key":"title-id","value":null}]}""",
@@ -347,14 +402,14 @@ public sealed class ContextCommandTests : IDisposable
 
     /// <summary>
     /// <c>get</c> is how a script or agent checks its target, so being signed out is a state to
-    /// report, not a failure: every value is null, even with a flag given, and stderr says why.
+    /// report, not a failure: every value is null, and stderr says why.
     /// </summary>
     [Fact]
     public async Task Get_SignedOutReportsNoValuesAndHowToSeeThem()
     {
         var result = await InvokeAsync(
             new FakeAuthenticationService(token: null),
-            "context", "get", "--playfab-title-id", "FLAG1", "--output", "json-compact");
+            "context", "get", "--output", "json-compact");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
@@ -400,7 +455,7 @@ public sealed class ContextCommandTests : IDisposable
     {
         await SaveAsync(Identity, GatewayBaseUrl, "1234567", PlayFabEndpoint, "SAVED1");
 
-        var result = await InvokeAsync("context", "get", "--playfab-title-id", title);
+        var result = await InvokeAsync("playfab", "title-data", "get", "--playfab-title-id", title);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.DoesNotContain("\"values\"", result.Stdout, StringComparison.Ordinal);
@@ -446,7 +501,7 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         using var doc = JsonDocument.Parse(result.Stdout);
         Assert.Equal(
-            """{"keys":[{"name":"playfab-title-id","usedBy":"playfab"},{"name":"sandbox-id","usedBy":"xbl"},{"name":"seller-id","usedBy":"audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl"},{"name":"title-id","usedBy":"xbl"}]}""",
+            """{"keys":[{"name":"playfab-title-id","usedBy":"playfab"},{"name":"sandbox-id","usedBy":"test-account, xbl"},{"name":"seller-id","usedBy":"audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl"},{"name":"title-id","usedBy":"package, playtest, store-listing, xbl"}]}""",
             result.Stdout.TrimEnd());
         Assert.Empty(result.Stderr);
         Assert.Equal(0, _storeRequests);
@@ -462,9 +517,9 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Equal(6, lines.Length);
         Assert.Matches(@"^KEY\s+USED BY$", lines[0]);
         Assert.Matches(@"^playfab-title-id\s+playfab$", lines[2]);
-        Assert.Matches(@"^sandbox-id\s+xbl$", lines[3]);
+        Assert.Matches(@"^sandbox-id\s+test-account, xbl$", lines[3]);
         Assert.Matches(@"^seller-id\s+audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl$", lines[4]);
-        Assert.Matches(@"^title-id\s+xbl$", lines[5]);
+        Assert.Matches(@"^title-id\s+package, playtest, store-listing, xbl$", lines[5]);
     }
 
     [Fact]
@@ -692,7 +747,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(expected + Environment.NewLine, result.Stderr);
+        AssertError(expected, result.Stderr);
         Assert.Equal(0, _signedIn.AccountRequests);
         Assert.Equal("1234567", await _store.GetAsync(Identity, "seller-id", GatewayBaseUrl));
     }
@@ -709,7 +764,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal("Not signed in. Run 'xbox auth login' first." + Environment.NewLine, result.Stderr);
+        AssertError("Not signed in. Run 'xbox auth login' first.", result.Stderr);
         Assert.Equal(before, await File.ReadAllTextAsync(StorePath));
     }
 
@@ -724,10 +779,10 @@ public sealed class ContextCommandTests : IDisposable
         await SaveAsync(Identity, GatewayBaseUrl, "1234567", PlayFabEndpoint, "ABC12");
 
         var set = await InvokeAsync(
-            "--profile", "Test", "context", "set", "playfab-title-id", "TEST1", "--output", "json-compact");
+            "context", "set", "playfab-title-id", "TEST1", "--output", "json-compact", "--profile", "Test");
         var get = await InvokeAsync("context", "get", "--profile", "test", "--output", "json-compact");
         var unset = await InvokeAsync(
-            "--profile", "test", "context", "unset", "playfab-title-id", "--output", "json-compact");
+            "context", "unset", "playfab-title-id", "--output", "json-compact", "--profile", "test");
 
         Assert.Equal(
             """{"profile":"test","values":[{"key":"playfab-title-id","value":"TEST1"}]}""",
@@ -764,11 +819,11 @@ public sealed class ContextCommandTests : IDisposable
         await SaveAsync(Identity, GatewayBaseUrl, "1234567");
         var before = await File.ReadAllTextAsync(StorePath);
 
-        var result = await InvokeAsync(["--profile", "missing", .. command]);
+        var result = await InvokeAsync([.. command, "--profile", "missing"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(ContextProfiles.NotFoundMessage("missing") + Environment.NewLine, result.Stderr);
+        AssertError(ContextProfiles.NotFoundMessage("missing"), result.Stderr);
         Assert.Equal(before, await File.ReadAllTextAsync(StorePath));
     }
 
@@ -784,7 +839,7 @@ public sealed class ContextCommandTests : IDisposable
 
         var set = await InvokeAsync("context", "set", "playfab-title-id", "TEST1", "--output", "json-compact");
         var get = await InvokeAsync("context", "get", "--output", "json-compact");
-        var flag = await InvokeAsync("--profile", "default", "context", "get", "--output", "json-compact");
+        var flag = await InvokeAsync("context", "get", "--output", "json-compact", "--profile", "default");
 
         Assert.Equal(
             """{"profile":"test","values":[{"key":"playfab-title-id","value":"TEST1"}]}""",
@@ -822,7 +877,7 @@ public sealed class ContextCommandTests : IDisposable
         {
             Assert.Equal(1, result.ExitCode);
             Assert.Empty(result.Stdout);
-            Assert.Equal((expected ?? ContextProfiles.NotFoundMessage(profile)) + Environment.NewLine, result.Stderr);
+            AssertError((expected ?? ContextProfiles.NotFoundMessage(profile)), result.Stderr);
         });
         Assert.Equal(before, await File.ReadAllTextAsync(StorePath));
     }
@@ -843,9 +898,9 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(
+        AssertError(
             "XBOX_PROFILE must be letters, digits, and hyphens, starting with a letter or digit, "
-            + "and at most 64 characters." + Environment.NewLine,
+            + "and at most 64 characters.",
             result.Stderr);
         Assert.False(File.Exists(StorePath));
     }
@@ -862,7 +917,7 @@ public sealed class ContextCommandTests : IDisposable
         await SaveAsync(Identity, GatewayBaseUrl, "3333333", profile: "prod");
 
         var result = await InvokeAsync(
-            "--profile", "test", "context", "unset", "--all", "--output", "json-compact");
+            "context", "unset", "--all", "--output", "json-compact", "--profile", "test");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
@@ -913,7 +968,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal("Not signed in. Run 'xbox auth login' first." + Environment.NewLine, result.Stderr);
+        AssertError("Not signed in. Run 'xbox auth login' first.", result.Stderr);
         Assert.True(await _store.HasProfileAsync(Identity, "test"));
     }
 
@@ -954,9 +1009,8 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(
-            "The default profile can't be deleted. Run 'xbox context unset --all' to clear it."
-            + Environment.NewLine,
+        AssertError(
+            "The default profile can't be deleted. Run 'xbox context unset --all' to clear it.",
             result.Stderr);
         Assert.Equal(0, _signedIn.AccountRequests);
         Assert.Equal("1234567", await _store.GetAsync(Identity, "seller-id", GatewayBaseUrl));
@@ -974,9 +1028,9 @@ public sealed class ContextCommandTests : IDisposable
         var result = await InvokeAsync("context", "profile", "delete", "default");
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Equal(
-            "The default profile can't be deleted. Run 'xbox --profile default context unset --all' "
-            + "to clear it." + Environment.NewLine,
+        AssertError(
+            "The default profile can't be deleted. Run 'xbox context unset --all --profile default' "
+            + "to clear it.",
             result.Stderr);
     }
 
@@ -990,7 +1044,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(expected + Environment.NewLine, result.Stderr);
+        AssertError(expected, result.Stderr);
         Assert.Equal(0, _signedIn.AccountRequests);
     }
 
@@ -1004,7 +1058,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(ContextProfiles.NotFoundMessage("missing") + Environment.NewLine, result.Stderr);
+        AssertError(ContextProfiles.NotFoundMessage("missing"), result.Stderr);
         Assert.Equal(before, await File.ReadAllTextAsync(StorePath));
     }
 
@@ -1112,6 +1166,13 @@ public sealed class ContextCommandTests : IDisposable
             Console.SetOut(originalOut);
             Console.SetError(originalError);
         }
+    }
+
+    /// <summary>Checks that <paramref name="stderr"/> is only the row naming the failure <paramref name="message"/>.</summary>
+    private static void AssertError(string message, string stderr)
+    {
+        Assert.Single(stderr.TrimEnd().Split(Environment.NewLine));
+        Assert.Equal(message, TestAccountCommandTests.Row(stderr, "Error"));
     }
 
     private sealed record CapturedInvocation(int ExitCode, string Stdout, string Stderr);

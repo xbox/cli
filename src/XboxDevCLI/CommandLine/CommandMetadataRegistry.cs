@@ -29,7 +29,7 @@ internal static class CommandMetadataRegistry
     // URL is no less a mutation than one that calls an Update* operation, and a reader comparing
     // two help pages should not have to work out whether a difference in phrasing means anything.
     private const string MutatingDescription =
-        "Mutates production title state. Review the request before running it.";
+        "Mutates production title state.";
 
     private const string DestructiveDescription =
         "Destructive and irreversible. Requires --confirm (--yes, -y), " +
@@ -125,7 +125,7 @@ internal static class CommandMetadataRegistry
                 CommandSafety.LocalState => "Changes local CLI state only.",
                 CommandSafety.Mutates => MutatingDescription,
                 CommandSafety.DependsOnApiPath => DependsOnApiPathDescription,
-                CommandSafety.RemoteMutation => "Mutates production state. Review the request before running it.",
+                CommandSafety.RemoteMutation => "Mutates production state.",
                 CommandSafety.MachineState =>
                     "Changes this PC, such as its XBOX sandbox or XBOX apps. Does not modify remote state.",
                 _ => throw new ArgumentOutOfRangeException(nameof(explicitSafety)),

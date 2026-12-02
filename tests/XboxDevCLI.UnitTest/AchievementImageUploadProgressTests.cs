@@ -45,10 +45,10 @@ public sealed class AchievementImageUploadProgressTests
 
             progress.SetPhase("Registering image");
             time.Advance(TimeSpan.FromSeconds(2));
-            Assert.Contains("Registering image... 2s", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Contains("Registering image… 2s", stderr.ToString(), StringComparison.Ordinal);
         }
 
-        Assert.EndsWith("\r" + new string(' ', "Registering image... 2s".Length) + "\r",
+        Assert.EndsWith("\r" + new string(' ', "⠋ Registering image… 2s".Length) + "\r",
             stderr.ToString(), StringComparison.Ordinal);
     }
 

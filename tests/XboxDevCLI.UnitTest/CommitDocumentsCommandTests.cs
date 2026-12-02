@@ -148,8 +148,8 @@ public class CommitDocumentsCommandTests
 
             Assert.Equal(0, exitCode);
             Assert.Equal(
-                $"Saved to the XDKS.1 draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --seller-id 12345' to publish it.{Environment.NewLine}",
-                stderr.ToString());
+                $"Saved to the XDKS.1 draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --seller-id 12345' to publish it.",
+                StepRowText.Flat(stderr.ToString()));
             Assert.Equal(
                 "http://localhost:8080/xboxpartner/v1/xboxlive/documents/commit",
                 handler.LastRequest?.RequestUri?.AbsoluteUri);
@@ -513,9 +513,8 @@ public class CommitDocumentsCommandTests
 
             Assert.Equal(1, exitCode);
             Assert.Empty(stdout.ToString());
-            using JsonDocument error = JsonDocument.Parse(stderr.ToString());
-            Assert.True(Guid.TryParse(error.RootElement.GetProperty("correlationId").GetString(), out _));
-            string detail = error.RootElement.GetProperty("detail").GetString()!;
+            Assert.True(Guid.TryParse(TestAccountCommandTests.Row(stderr.ToString(), "Correlation ID"), out _));
+            string detail = TestAccountCommandTests.Row(stderr.ToString(), "Detail");
             Assert.Contains("'accesspolicies.xml'", detail, StringComparison.Ordinal);
             Assert.Contains("'achievements2017.xml'", detail, StringComparison.Ordinal);
             Assert.Contains("--validate-only", detail, StringComparison.Ordinal);
@@ -564,9 +563,8 @@ public class CommitDocumentsCommandTests
                 CancellationToken.None);
 
             Assert.Equal(1, exitCode);
-            using JsonDocument error = JsonDocument.Parse(stderr.ToString());
-            Assert.True(Guid.TryParse(error.RootElement.GetProperty("correlationId").GetString(), out _));
-            string detail = error.RootElement.GetProperty("detail").GetString()!;
+            Assert.True(Guid.TryParse(TestAccountCommandTests.Row(stderr.ToString(), "Correlation ID"), out _));
+            string detail = TestAccountCommandTests.Row(stderr.ToString(), "Detail");
             Assert.Contains(
                 "The selected document name 'accesspolicies.xml' was rejected.",
                 detail,
@@ -768,8 +766,8 @@ public class CommitDocumentsCommandTests
     }
 
     [Theory]
-    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","DocumentName":"achievements2017.xml","Error":"NamespaceDocTypeMismatch","Message":"The root namespace doesn't match the document type."},{"Severity":"Warning","Message":"Check the title."}],"CanCommit":false,"Committed":false}""", "XBOX services can't save these documents:")]
-    [InlineData(false, """{"validationInfo":[{"severity":"Error","documentName":"achievements2017.xml","error":"NamespaceDocTypeMismatch","message":"The root namespace doesn't match the document type."},{"severity":"Warning","message":"Check the title."}],"canCommit":false,"committed":false}""", "XBOX services didn't save these documents:")]
+    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","DocumentName":"achievements2017.xml","Error":"NamespaceDocTypeMismatch","Message":"The root namespace doesn't match the document type."},{"Severity":"Warning","Message":"Check the title."}],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services can't save these documents")]
+    [InlineData(false, """{"validationInfo":[{"severity":"Error","documentName":"achievements2017.xml","error":"NamespaceDocTypeMismatch","message":"The root namespace doesn't match the document type."},{"severity":"Warning","message":"Check the title."}],"canCommit":false,"committed":false}""", "✗ Validation | Rejected | XBOX services didn't save these documents")]
     public async Task RunAsync_WritesValidationMessagesToStderrAndFails_WhenXconRefusesTheDocuments(
         bool validateOnly,
         string responseBody,
@@ -810,7 +808,7 @@ public class CommitDocumentsCommandTests
                     "Error: achievements2017.xml: The root namespace doesn't match the document type. (NamespaceDocTypeMismatch)",
                     "Warning: Check the title.",
                 ],
-                stderr.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+                StepRowText.FlatLines(stderr.ToString()));
         }
         finally
         {
@@ -860,12 +858,12 @@ public class CommitDocumentsCommandTests
     }
 
     [Theory]
-    [InlineData(true, """{"ValidationInfo":[],"CanCommit":false,"Committed":false}""", "XBOX services can't save these documents.")]
-    [InlineData(false, """{"ValidationInfo":[],"CanCommit":true,"Committed":false}""", "XBOX services didn't save these documents.")]
-    [InlineData(false, """{"ValidationInfo":[{"Severity":"Error","Error":"FilesNotChangedCommit","Message":"Unchanged."}],"CanCommit":false,"Committed":false}""", "XBOX services didn't save these documents:")]
-    [InlineData(false, """{"ValidationInfo":[{"Severity":"Warning","Error":"FilesNotChangedCommit","Message":"No files changed."},{"Severity":"Error","Error":"SchemaError"}],"CanCommit":false,"Committed":false}""", "XBOX services didn't save these documents:")]
-    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","Error":"SchemaError"}],"CanCommit":false,"Committed":false}""", "XBOX services can't save these documents:\nError: SchemaError")]
-    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","Message":" "}],"CanCommit":false,"Committed":false}""", "XBOX services can't save these documents.")]
+    [InlineData(true, """{"ValidationInfo":[],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services can't save these documents")]
+    [InlineData(false, """{"ValidationInfo":[],"CanCommit":true,"Committed":false}""", "✗ Validation | Rejected | XBOX services didn't save these documents")]
+    [InlineData(false, """{"ValidationInfo":[{"Severity":"Error","Error":"FilesNotChangedCommit","Message":"Unchanged."}],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services didn't save these documents")]
+    [InlineData(false, """{"ValidationInfo":[{"Severity":"Warning","Error":"FilesNotChangedCommit","Message":"No files changed."},{"Severity":"Error","Error":"SchemaError"}],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services didn't save these documents")]
+    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","Error":"SchemaError"}],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services can't save these documents\nError: SchemaError")]
+    [InlineData(true, """{"ValidationInfo":[{"Severity":"Error","Message":" "}],"CanCommit":false,"Committed":false}""", "✗ Validation | Rejected | XBOX services can't save these documents")]
     public async Task RunAsync_FailsWithASummary_WhenXconRefusesTheDocumentsWithoutAnError(
         bool validateOnly,
         string responseBody,
@@ -897,7 +895,7 @@ public class CommitDocumentsCommandTests
                 CancellationToken.None);
 
             Assert.Equal(1, exitCode);
-            Assert.StartsWith(expectedSummary, stderr.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            Assert.StartsWith(expectedSummary, StepRowText.Flat(stderr.ToString()), StringComparison.Ordinal);
         }
         finally
         {
@@ -936,10 +934,10 @@ public class CommitDocumentsCommandTests
             Assert.Equal(1, exitCode);
             Assert.Equal(
                 [
-                    "XBOX services can't save these documents:",
+                    "✗ Validation  Rejected                    XBOX services can't save these documents",
                     "Error: nsal [2J.xml: Line one  Warning: forged line (Bad Key)",
                 ],
-                stderr.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+                stderr.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()));
         }
         finally
         {
@@ -1002,11 +1000,11 @@ public class CommitDocumentsCommandTests
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.Empty(stdout);
         Assert.Matches(
-            "^x-ms-correlation-id: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" + Environment.NewLine +
-            "It is unknown whether the documents were saved\\. Don't resubmit them\\." + Environment.NewLine +
-            "Check with: xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 12345 " +
-            "--sandbox-id XDKS\\.1 --view draft --dest <directory>" + Environment.NewLine + "$",
-            stderr);
+            "^· Correlation ID \\| [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\n" +
+            "! Save \\| Outcome unknown \\| It is unknown whether the documents were saved\n" +
+            "Don't resubmit them\\. Check with: xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 12345 " +
+            "--sandbox-id XDKS\\.1 --view draft --dest <directory>$",
+            StepRowText.Flat(stderr));
     }
 
     [Fact]
@@ -1064,8 +1062,8 @@ public class CommitDocumentsCommandTests
             Assert.Equal(0, exitCode);
             Assert.Equal(
                 CommitDocumentsCommandFactory.DescribeSaved(
-                    CliIdentity.CommandName, 12345, Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), "XDKS.1") + Environment.NewLine,
-                stderr.ToString());
+                    "", 12345, Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), "XDKS.1"),
+                StepRowText.Flat(stderr.ToString()));
             using JsonDocument output = JsonDocument.Parse(stdout.ToString());
             Assert.True(output.RootElement.GetProperty("result").GetProperty("Committed").GetBoolean());
             Assert.Equal(eTagPath, output.RootElement.GetProperty("etagFile").GetString());

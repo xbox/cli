@@ -29,7 +29,7 @@ need **Admin** permission on the title; see
 Read the current policy and its version:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab api-policy get
+xbox playfab api-policy get --playfab-title-id ABC123
 ```
 
 Put the statements to add in a file. This `policy.json` denies the Server API's
@@ -63,7 +63,7 @@ page describes each field, and shows the default policy that allows every API.
 Then add the statements, passing the version that `get` returned:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab api-policy set --policy-version 3 --statements-file policy.json
+xbox playfab api-policy set --policy-version 3 --statements-file policy.json --playfab-title-id ABC123
 ```
 
 ## Replace the policy
@@ -71,7 +71,7 @@ xbox --playfab-title-id ABC123 playfab api-policy set --policy-version 3 --state
 > [!CAUTION]
 > `--overwrite` replaces the whole policy with the statements you pass, and discards every
 > statement you leave out. The CLI can't restore the previous policy, so save the output
-> of `get` first.
+> of `get --output json` first.
 
 `--overwrite` needs `--confirm`, and the title named with `--playfab-title-id` on the same
 command. It refuses a title from `XBOX_PLAYFAB_TITLE_ID` or saved context, even with
@@ -82,5 +82,5 @@ $ xbox playfab api-policy set --policy-version 3 --statements-file policy.json -
 Using --playfab-title-id ABC123 from saved context.
 '/Admin/UpdatePolicy' with --overwrite acts on playfab-title-id ABC123, which comes from saved context.
 The target of a destructive operation must be named on the command line. To proceed, run:
-  xbox --playfab-title-id ABC123 playfab api-policy set --policy-version 3 --statements-file policy.json --overwrite --confirm
+  xbox playfab api-policy set --policy-version 3 --statements-file policy.json --overwrite --confirm --playfab-title-id ABC123
 ```

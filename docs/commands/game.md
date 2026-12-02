@@ -37,12 +37,12 @@ use another seller.
 | `--base-url <url>` | all | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
 | `--store-id <id>` | `get` | Microsoft Store ID of the game, such as `9N0000000000`. Can be combined with `title-id` to narrow the result. |
 | `--keyword <text>` | `get` | Find games whose name contains this text, ignoring case. Can't be combined with `title-id` or `--store-id`. |
-| `-d`, `--details` | `list`, `get` | Show one block of text per game. Can't be combined with `--output`. |
+| `-d`, `--details` | `list`, `get` | Show every field of each game. Can't be combined with `--output`. |
 | `--name <name>` | `create` | Required. The game's name. |
 | `--supported-device <device>` | `create` | Required. `xbox` or `desktop`; repeat the option for both. |
 | `--sandbox-id <id>` | `create` | The game's development sandbox. It must be an existing Shared sandbox; [`sandbox get`](sandbox.md) shows a sandbox's type. |
 | `--confirm`, `--yes`, `-y` | `create` | Create the game without the confirmation prompt. |
-| `--output <format>` | all | `json` (default) or `json-compact`; `table` on `list` and `get` only. |
+| `--output <format>` | all | `terminal` (default), `json`, or `json-compact`; `table` on `list` and `get` only. |
 
 `game get` needs at least one of `title-id`, `--store-id`, or `--keyword`. The positional value is
 always an XBOX title ID; when it looks like a Store ID, the error suggests the same command with
@@ -64,14 +64,18 @@ xbox game get --keyword "nod arena" --output table
 
 `game list` returns the seller's whole catalog, and `game get` with `--keyword` searches all of
 it. A large catalog can take a few minutes to read, and the command shows its
-[progress](../commands.md#progress) on stderr. There's no paging option; page the output with
-`less` or `more`. If a request fails, the command prints no partial results, and writes the
-correlation ID to stderr. Each request times out after two minutes; to change it, set
-`XboxPartner:TimeoutSeconds` (see [Configuration](../configuration.md)).
+[progress](../commands.md#progress) on stderr. There's no paging option. If a request fails,
+the command prints no partial results, and writes the correlation ID to stderr. Each request
+times out after two minutes; to change it, set `XboxPartner:TimeoutSeconds` (see
+[Configuration](../configuration.md)).
 
 ## Output
 
-JSON output is one `games` array. Each game has these fields:
+By default, `list` and `get` show each game's name, XBOX title ID, and Store ID, a row each, and
+how many games there are. `create` and `job get` show the job's state, with its job ID, product
+ID, and any errors.
+
+`--output json` writes one `games` array. Each game has these fields:
 
 | Field | Description |
 | --- | --- |
@@ -97,9 +101,9 @@ refuse `--output table`.
 
 ### Details view
 
-`--details` prints one block per title ID, with every game under it and all of its identifiers,
-including the SCID and development sandbox, without truncating. Missing values show as `-`. With
-`--details` or `--output table`, the result count and duration go to stderr.
+`--details` shows every identifier of each game, including the SCID and development sandbox,
+without truncating, ordered by XBOX title ID and then name. Missing values show as `-`. With
+`--output table`, the result count and duration go to stderr.
 
 ## Creating a game
 
@@ -142,11 +146,11 @@ report problems in its `errors` field.
 | `0` | The job succeeded or is still running. `create` also exits `0` when its wait ends, so `0` doesn't guarantee the game exists. |
 | `1` | The command failed. For `create`, stderr says whether a game might have been created. |
 | `2` | The job ended without creating the game. See its `errors` field. |
-| `130` | You pressed Ctrl+C while the command was reading, or while `create` waited for an answer to its request. For `create`, stderr says the outcome is unknown. |
+| `130` | You pressed Ctrl+C at the confirmation prompt or while the command was reading. Nothing was sent or changed, and nothing more is written. Ctrl+C while `create` waited for an answer to its request also exits `130`; stderr then says it's unknown whether the game was created, and prints a command to check. |
 
 Don't decide whether to run `create` again from its exit code. If stderr says no game was
-created, fix the error and run it again; otherwise check with the `game job get` or `game list`
-command it printed.
+created, fix the error and run it again. Otherwise, if it printed a `game job get` or `game list`
+command, check with that command.
 
 ## End-to-end example
 

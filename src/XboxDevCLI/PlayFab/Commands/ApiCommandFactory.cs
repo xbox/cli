@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using XboxDevCLI.CommandLine;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.PlayFab.Commands;
 
@@ -90,8 +91,10 @@ internal static class ApiCommandFactory
                 + "studio the request names, with no title needed. The CLI calls with your Entra ID "
                 + "credentials in place of a title secret key or title entity token, so operations "
                 + "that accept only player or game-server entity tokens aren't authorized.",
-            Output: "The PlayFab response envelope ({code, status, data}) as JSON; --data-only prints only data. "
-                + "Errors go to stderr with exit code 1. --output table isn't available.",
+            Output: "The response's data, indented, to read. --output json writes the PlayFab response envelope "
+                + "({code, status, data}) as JSON, and --data-only with it writes only data. Errors go to stderr "
+                + "with exit code 1. --output table isn't available.",
+            Terminal: TerminalView.Json,
             // Read-only operations with no dedicated command, and no inline JSON, which Windows
             // PowerShell 5.1 and cmd don't pass through intact.
             Examples: [

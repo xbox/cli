@@ -30,7 +30,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         var handler = new XboxPartnerHttpMessageHandler(Update(retryAfterSeconds: 30));
 
         Invocation result = await InvokeAsync(
-            UpdateArgs("--confirm", "--no-wait", "--tag", " nightly ", "--tag", "regression"), handler);
+            [.. UpdateArgs("--confirm", "--no-wait", "--tag", " nightly ", "--tag", "regression"), "--output", "json"], handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         CapturedHttpRequest request = Assert.Single(handler.Requests);
@@ -46,7 +46,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal("updating", output.RootElement.GetProperty("state").GetString());
         Assert.Equal("upd-1", output.RootElement.GetProperty("jobId").GetString());
-        Assert.Contains("update accepted: batch 42, job upd-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Update +Batch 42 +Job upd-1", result.Stderr);
         Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -121,13 +121,13 @@ public class TestAccountUpdateCommandTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler(Update(state: "unchanged", jobId: null, status: HttpStatusCode.OK));
 
-        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--tag", "nightly"), handler);
+        Invocation result = await InvokeAsync([.. UpdateArgs("--confirm", "--tag", "nightly"), "--output", "json"], handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Single(handler.Requests);
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal("unchanged", output.RootElement.GetProperty("state").GetString());
-        Assert.Contains("already has these values. Nothing was changed.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Already has these values. Nothing was changed.", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -139,15 +139,15 @@ public class TestAccountUpdateCommandTests : IDisposable
             Batch(jobId: null, keywords: ["nightly", "CreatedWithXboxDevCLI"]),
             Batch(jobId: null, keywords: ["NIGHTLY", "CreatedWithXboxDevCLI"]));
 
-        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--tag", "nightly"), handler);
+        Invocation result = await InvokeAsync([.. UpdateArgs("--confirm", "--tag", "nightly"), "--output", "json"], handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Equal(4, handler.Requests.Count);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Patch);
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal(TestAccountCommandFactory.UpdatedState, output.RootElement.GetProperty("state").GetString());
-        Assert.Contains("Waiting up to 5 minutes for batch 42 to be updated", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Batch 42 updated.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Wait +Up to 5 minutes +Batch 42 to be updated", result.Stderr);
+        Assert.Matches("✓ Updated +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public class TestAccountUpdateCommandTests : IDisposable
             Batch(jobId: "upd-1"),
             Batch(jobId: "upd-1"));
 
-        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--tag", "nightly", "--timeout", "30s"), handler);
+        Invocation result = await InvokeAsync([.. UpdateArgs("--confirm", "--tag", "nightly", "--timeout", "30s"), "--output", "json"], handler);
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
@@ -209,7 +209,7 @@ public class TestAccountUpdateCommandTests : IDisposable
             UpdateArgs("--confirm", "--add-sandbox-id", "abcd.1", "--access-expiration", "2030-01-15"), handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
-        Assert.Contains("Batch 42 updated.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Updated +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -426,6 +426,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Single(handler.Requests);
         Assert.Empty(result.Stdout);
         Assert.Contains(hint, result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertFailed(result.Stderr, "Update");
     }
 
     [Theory]
@@ -443,6 +444,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Contains("unknown whether batch 42 is being changed", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Sending it again is safe", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("XboxPartner", result.Stderr, StringComparison.OrdinalIgnoreCase);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Update");
     }
 
     [Fact]
@@ -566,7 +568,28 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Equal([HttpMethod.Get, HttpMethod.Patch], handler.Requests.Select(request => request.Method));
         Assert.Contains("This changes test account batch 42 (ABCD-tester, 5 accounts)", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Add tags: nightly (now old)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Update this batch? [y/N]:", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Update this batch?", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Update_CtrlCAtThePromptExitsQuietlyWith130AndChangesNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(
+            interactive: true,
+            confirmation: () =>
+            {
+                cancellation.Cancel();
+                return "y";
+            });
+        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null, keywords: ["old"]), Update());
+
+        Invocation result = await InvokeAsync(UpdateArgs("--no-wait", "--tag", "nightly"), handler, cancellation.Token);
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
+        Assert.Empty(result.Stdout);
+        Assert.EndsWith("? Confirm     Update this batch?          [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -582,7 +605,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Single(handler.Requests);
         Assert.Contains("Remove every tag", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("A job is running on this batch (create-1)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Test account batch update canceled.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✗ Confirm +Canceled +Nothing was changed", result.Stderr);
     }
 
     [Fact]

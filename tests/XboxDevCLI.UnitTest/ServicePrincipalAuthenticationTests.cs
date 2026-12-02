@@ -199,9 +199,9 @@ public class ServicePrincipalAuthenticationTests
         var (exitCode, stdout, _) = await RunAsync(StatusCommandFactory.Create(_ => service), "status");
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("Authentication mode: clientsecret", stdout, StringComparison.Ordinal);
-        Assert.Contains("Principal type: app", stdout, StringComparison.Ordinal);
-        Assert.Contains("Roles: (none)", stdout, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^Mode\s+clientsecret\r?$", stdout);
+        Assert.Matches(@"(?m)^Principal\s+app\r?$", stdout);
+        Assert.Matches(@"(?m)^Roles\s+-\r?$", stdout);
     }
 
     [Fact]
@@ -212,16 +212,17 @@ public class ServicePrincipalAuthenticationTests
         var (jsonExit, jsonOut, jsonErr) = await RunAsync(StatusCommandFactory.Create(_ => service), "status --output json-compact");
         var (textExit, textOut, textErr) = await RunAsync(StatusCommandFactory.Create(_ => service), "status");
 
+        Assert.Equal(1, textExit);
+        Assert.Empty(textOut);
+        Assert.Contains("Failed to acquire a token in 'clientsecret' mode", textErr, StringComparison.Ordinal);
+        Assert.Contains("AADSTS700016", textErr, StringComparison.Ordinal);
+
         Assert.Equal(1, jsonExit);
         Assert.Empty(jsonOut);
         using var json = JsonDocument.Parse(jsonErr);
         Assert.False(json.RootElement.GetProperty("signedIn").GetBoolean());
         Assert.Equal("clientsecret", json.RootElement.GetProperty("authenticationMode").GetString());
         Assert.Contains("AADSTS700016", json.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
-
-        Assert.Equal(1, textExit);
-        Assert.Empty(textOut);
-        Assert.Contains("Failed to acquire a token in 'clientsecret' mode", textErr, StringComparison.Ordinal);
     }
 
     [Fact]

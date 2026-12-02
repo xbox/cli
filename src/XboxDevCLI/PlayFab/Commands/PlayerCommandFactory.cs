@@ -2,10 +2,12 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Text.Json;
 using XboxDevCLI.Output;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -97,10 +99,61 @@ internal static class PlayerCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetUserAccountInfoPath],
+            Output: "The player's display name, PlayFab ID, title player account ID, when they were created " +
+                "and last signed in, whether they're banned, and which platform accounts are linked. " +
+                "--output json writes the whole account, including each linked account's IDs.",
             Examples:
             [
                 "xbox playfab player account get --playfab-id PLAYER123",
-            ]));
+            ],
+            Terminal: AccountView));
+    }
+
+    private const string TitleInfo = nameof(UserAccountInfo.TitleInfo);
+
+    /// <summary>A player's account: who they are on the title, and which platforms they've linked.</summary>
+    internal static TerminalView AccountView { get; } = TerminalView.RecordAt(
+        nameof(LookupUserAccountInfoResult.UserInfo),
+        new TerminalField("Display name", $"{TitleInfo}.{nameof(UserTitleInfo.DisplayName)}", Subject: true),
+        new TerminalField("PlayFab ID", nameof(UserAccountInfo.PlayFabId)),
+        new TerminalField("Title player ID", $"{TitleInfo}.{nameof(UserTitleInfo.TitlePlayerAccount)}.{nameof(EntityKey.Id)}"),
+        new TerminalField("Created", nameof(UserAccountInfo.Created), TerminalValues.Time),
+        new TerminalField("Last login", $"{TitleInfo}.{nameof(UserTitleInfo.LastLogin)}", TerminalValues.Time),
+        new TerminalField("Banned", $"{TitleInfo}.{nameof(UserTitleInfo.isBanned)}"),
+        new TerminalField("Linked", string.Empty, LinkedAccounts));
+
+    // The platforms an account can link, by the field that holds each one's IDs.
+    private static readonly (string Field, string Platform)[] LinkedPlatforms =
+    [
+        (nameof(UserAccountInfo.XboxInfo), "XBOX"),
+        (nameof(UserAccountInfo.PsnInfo), "PSN"),
+        (nameof(UserAccountInfo.SteamInfo), "Steam"),
+        (nameof(UserAccountInfo.NintendoSwitchAccountInfo), "Nintendo Switch"),
+        (nameof(UserAccountInfo.NintendoSwitchDeviceIdInfo), "Nintendo Switch device"),
+        (nameof(UserAccountInfo.BattleNetAccountInfo), "Battle.net"),
+        (nameof(UserAccountInfo.GoogleInfo), "Google"),
+        (nameof(UserAccountInfo.GooglePlayGamesInfo), "Google Play Games"),
+        (nameof(UserAccountInfo.AppleAccountInfo), "Apple"),
+        (nameof(UserAccountInfo.GameCenterInfo), "Game Center"),
+        (nameof(UserAccountInfo.IosDeviceInfo), "iOS device"),
+        (nameof(UserAccountInfo.AndroidDeviceInfo), "Android device"),
+        (nameof(UserAccountInfo.FacebookInfo), "Facebook"),
+        (nameof(UserAccountInfo.FacebookInstantGamesIdInfo), "Facebook Instant Games"),
+        (nameof(UserAccountInfo.TwitchInfo), "Twitch"),
+        (nameof(UserAccountInfo.KongregateInfo), "Kongregate"),
+        (nameof(UserAccountInfo.OpenIdInfo), "OpenID Connect"),
+        (nameof(UserAccountInfo.CustomIdInfo), "Custom ID"),
+        (nameof(UserAccountInfo.ServerCustomIdInfo), "Server custom ID"),
+    ];
+
+    private static Line LinkedAccounts(JsonElement account)
+    {
+        var linked = LinkedPlatforms
+            .Where(platform => TerminalValues.Read(account, platform.Field) is { ValueKind: JsonValueKind.Object or JsonValueKind.Array } value
+                && (value.ValueKind == JsonValueKind.Object || value.GetArrayLength() > 0))
+            .Select(platform => (Line?)Line.Plain(platform.Platform))
+            .ToList();
+        return linked.Count == 0 ? TerminalValues.Missing : Line.Join(linked);
     }
 
     /// <summary>
@@ -119,7 +172,7 @@ internal static class PlayerCommandFactory
         // PlayFab as a real lookup key.
         if (string.IsNullOrWhiteSpace(playFabId))
         {
-            stderr.WriteLine("Provide the player's PlayFab ID with --playfab-id.");
+            ErrorWriter.WriteMessage("Provide the player's PlayFab ID with --playfab-id.", stderr);
             return 1;
         }
 

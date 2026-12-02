@@ -1515,11 +1515,9 @@ public class XboxPartnerApiClientTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout.ToString());
-        using var document = JsonDocument.Parse(stderr.ToString());
-        JsonElement message = Assert.Single(document.RootElement.GetProperty("validation").EnumerateArray());
-        Assert.Equal("achievements2017.xml", message.GetProperty("documentName").GetString());
-        Assert.False(message.TryGetProperty("error", out _));
-        Assert.StartsWith("XblLimited products", message.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(
+            "Error: achievements2017.xml: XblLimited products do not support achievements or stats2013/stats2015 configuration.",
+            TestAccountCommandTests.Row(stderr.ToString(), "Check"));
     }
 
     [Fact]
@@ -1550,7 +1548,7 @@ public class XboxPartnerApiClientTests
             StringComparison.Ordinal);
         Assert.DoesNotContain("global title storage", result.Stdout, StringComparison.Ordinal);
         Assert.Contains(
-            "Warning: XDKS.1 has unpublished changes. This publish uses its latest working " +
+            "! XDKS.1 has unpublished changes. This publish uses its latest working " +
             "version, 53; what's live in XDKS.1 is working version 52. To publish that instead, " +
             "add --configset 52.",
             result.Stderr,
@@ -1628,22 +1626,22 @@ public class XboxPartnerApiClientTests
     [InlineData(
         """{"Status":"Running","sourceHasUnpublishedChanges":true,"sourceLiveVersion":52,"SourceVersion":"53"}""",
         false,
-        "Warning: XDKS.1 has unpublished changes. This publish uses its latest working version, 53; " +
+        "! XDKS.1 has unpublished changes. This publish uses its latest working version, 53; " +
         "what's live in XDKS.1 is working version 52. To publish that instead, add --configset 52.")]
     [InlineData(
         """{"Status":"Success","sourceHasUnpublishedChanges":true,"sourceLiveVersion":52,"SourceVersion":53}""",
         true,
-        "Warning: XDKS.1 has unpublished changes. This validation uses its latest working version, 53; " +
+        "! XDKS.1 has unpublished changes. This validation uses its latest working version, 53; " +
         "what's live in XDKS.1 is working version 52. To validate that instead, add --configset 52.")]
     [InlineData(
         """{"Status":"Running","sourceHasUnpublishedChanges":true,"SourceVersion":"53"}""",
         false,
-        "Warning: XDKS.1 has unpublished changes. This publish uses its latest working version, 53, " +
+        "! XDKS.1 has unpublished changes. This publish uses its latest working version, 53, " +
         "which isn't what's live in XDKS.1.")]
     [InlineData(
         """{"Status":"Running","sourceHasUnpublishedChanges":true,"SourceVersion":null}""",
         false,
-        "Warning: XDKS.1 has unpublished changes. This publish uses its latest working version, " +
+        "! XDKS.1 has unpublished changes. This publish uses its latest working version, " +
         "which isn't what's live in XDKS.1.")]
     public async Task PublishStart_WarnsWhenTheSourcesLatestWorkingVersionIsNotLive(
         string responseBody,
@@ -1738,7 +1736,7 @@ public class XboxPartnerApiClientTests
             : string.Empty;
         if (validateOnly && sandbox == "RETAIL")
         {
-            expected += "The service didn't report which achievements this publish adds to RETAIL."
+            expected += "              The service didn't report which achievements this publish adds to RETAIL."
                 + Environment.NewLine;
         }
 
@@ -1792,13 +1790,13 @@ public class XboxPartnerApiClientTests
     }
 
     private static string ExpectedGlobalStorageWarning(string sourceSandbox, string sandbox) =>
-        $"Warning: publishing from {sourceSandbox} to {sandbox} replaces {sandbox}'s global " +
+        $"! Publishing from {sourceSandbox} to {sandbox} replaces {sandbox}'s global " +
         $"title storage files with {sourceSandbox}'s. Files with the same path are " +
         $"overwritten, files only {sourceSandbox} holds are added, and files only {sandbox} " +
         "holds are deleted. Deleted files can't be recovered.";
 
     [Theory]
-    [InlineData(HttpStatusCode.GatewayTimeout, """{"title":"Gateway Timeout","code":"downstream_timeout"}""", "\"downstream_timeout\"")]
+    [InlineData(HttpStatusCode.GatewayTimeout, """{"title":"Gateway Timeout","code":"downstream_timeout"}""", "downstream_timeout")]
     [InlineData(HttpStatusCode.OK, "[]", "Request failed: The configuration list response must contain the configurations array.")]
     public async Task ConfigurationsList_FailureOnALaterPagePreservesCorrelationAndWritesNothingToStdout(
         HttpStatusCode statusCode,
@@ -1825,18 +1823,11 @@ public class XboxPartnerApiClientTests
         Assert.Empty(output.ToString());
         string correlationId = Assert.Single(handler.Requests[1].Headers["x-ms-correlation-id"]);
         Assert.Equal(correlationId, Assert.Single(handler.Requests[0].Headers["x-ms-correlation-id"]));
+        Assert.Equal(correlationId, TestAccountCommandTests.Row(errors.ToString(), "Correlation ID"));
+        Assert.Contains(expected, errors.ToString(), StringComparison.Ordinal);
         if (statusCode == HttpStatusCode.GatewayTimeout)
         {
-            using JsonDocument error = JsonDocument.Parse(errors.ToString());
-            Assert.Equal(correlationId, error.RootElement.GetProperty("correlationId").GetString());
-            Assert.Equal((int)statusCode, error.RootElement.GetProperty("status").GetInt32());
-        }
-        else
-        {
-            Assert.StartsWith(
-                $"x-ms-correlation-id: {correlationId}{Environment.NewLine}",
-                errors.ToString(),
-                StringComparison.Ordinal);
+            Assert.Equal($"HTTP {(int)statusCode}", TestAccountCommandTests.Row(errors.ToString(), "Status"));
         }
         Assert.Contains(expected, errors.ToString(), StringComparison.Ordinal);
     }
@@ -1855,7 +1846,7 @@ public class XboxPartnerApiClientTests
             xboxLive.Subcommands.Select(command => command.Name));
         var config = xboxLive.Subcommands.Single(command => command.Name == "config");
         Assert.Equal(
-            ["list", "status", "diff", "history", "download", "save", "publish"],
+            ["list", "status", "diff", "history", "download", "save", "restore", "publish"],
             config.Subcommands.Select(command => command.Name));
         Assert.All(config.Subcommands, command => Assert.True(Program.SupportsTableOutput(command)));
         var schema = xboxLive.Subcommands.Single(command => command.Name == "schema");

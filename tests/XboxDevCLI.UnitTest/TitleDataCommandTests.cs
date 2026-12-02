@@ -8,6 +8,7 @@ using Moq;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Services;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -15,6 +16,79 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class TitleDataCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task Get_EveryKey_ShowsARowForEachKey()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{"Data":{"MOTD":"Welcome back","Limits":"{\"max\":5}"}}}"""));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await TitleDataCommandFactory.RunGetAsync(
+            client, internalTier: false, positionalKey: null, keyOptions: [], explicitStructuredOutput: false,
+            TerminalOptions("playfab", "title-data", "get"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(Lines("MOTD     Welcome back", "Limits   {\"max\":5}"), stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Set_ShowsTheKeysItSaved()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{}}"""));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await TitleDataCommandFactory.RunSetAsync(
+            client, internalTier: true, key: null, value: null, dataJson: """{"MOTD":"Hi","Limits":"5"}""",
+            TerminalOptions("playfab", "title-data", "set", "--internal", "--data", "{}"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(Lines("✓ Saved       MOTD · Limits               Internal title data"), stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Set_WhenAKeyIsRejected_NamesTheKeysSavedAndTheOneThatFailed()
+    {
+        var calls = 0;
+        var handler = new RoutingHandler(_ => ++calls == 1
+            ? Ok("""{"code":200,"status":"OK","data":{}}""")
+            : new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"code":400,"status":"BadRequest","error":"InvalidParams","errorCode":1000,"errorMessage":"Invalid key"}"""),
+            });
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await TitleDataCommandFactory.RunSetAsync(
+            client, internalTier: false, key: null, value: null, dataJson: """{"MOTD":"Hi","Bad Key":"5"}""",
+            TerminalOptions("playfab", "title-data", "set", "--data", "{}"), stdout, stderr, CancellationToken.None);
+
+        Assert.Equal(1, exit);
+        Assert.Empty(stdout.ToString());
+        Assert.Equal(
+            Lines(
+                "✓ Saved       MOTD",
+                "✗ Not saved   Bad Key",
+                "✗ InvalidParams  Invalid key                 HTTP 400 · code 1000"),
+            stderr.ToString());
+    }
+
+    private sealed class RoutingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
     private static HttpResponseMessage Ok(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json) };
 
@@ -46,7 +120,7 @@ public class TitleDataCommandTests
 
         // --key with no explicit structured-output request prints just the value.
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, null, "motd", null, explicitStructuredOutput: false, OutputOptions.Json, stdout, stderr, cancellationToken: CancellationToken.None);
+            client, false, null, ["motd"], explicitStructuredOutput: false, OutputOptions.Json, stdout, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Equal("hello players", stdout.ToString().Trim());
@@ -67,6 +141,15 @@ public class TitleDataCommandTests
     }
 
     [Fact]
+    public void KeyOption_EachRepeatNeedsAValue()
+    {
+        var parseResult = Program.BuildRootCommand().Parse(
+            ["playfab", "title-data", "get", "--key", "a", "--key"], Program.NoResponseFileConfig);
+
+        Assert.Equal("Each --key requires a non-empty value.", Assert.Single(parseResult.Errors).Message);
+    }
+
+    [Fact]
     public async Task RunGetAsync_SingleKey_ExplicitOutput_PrintsEnvelope()
     {
         using var client = PlayFabTestClient.Create(new RoutingHttpHandler(_ =>
@@ -75,7 +158,7 @@ public class TitleDataCommandTests
 
         // An explicit -o json request wins over the bare-value default: the full envelope is printed.
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, "motd", null, null, explicitStructuredOutput: true, OutputOptions.Json, stdout, new StringWriter(), cancellationToken: CancellationToken.None);
+            client, false, "motd", [], explicitStructuredOutput: true, OutputOptions.Json, stdout, new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("\"code\"", stdout.ToString());
@@ -91,7 +174,7 @@ public class TitleDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, "motd", null, null, explicitStructuredOutput: true,
+            client, false, "motd", [], explicitStructuredOutput: true,
             OutputOptions.Json, stdout, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
@@ -106,41 +189,10 @@ public class TitleDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, "a", "b", null, explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
+            client, false, "a", ["b"], explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Contains("positional key or --key", stderr.ToString());
-    }
-
-    [Fact]
-    public async Task RunGetAsync_PositionalKeyAndKeys_Rejected()
-    {
-        using var client = PlayFabTestClient.Create(new RoutingHttpHandler(_ => Ok("""{"code":200,"status":"OK","data":{}}""")));
-        var stderr = new StringWriter();
-
-        var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, "a", null, "b,c", explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Contains("single key or --keys", stderr.ToString());
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task RunGetAsync_PositionalKeyAndBlankKeys_Rejected(string blankKeys)
-    {
-        var handler = new RoutingHttpHandler(_ => Ok("""{"code":200,"status":"OK","data":{}}"""));
-        using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
-
-        var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, "a", null, blankKeys, explicitStructuredOutput: false,
-            OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Contains("single key or --keys", stderr.ToString());
-        Assert.Empty(handler.Requests);
     }
 
     [Theory]
@@ -154,29 +206,10 @@ public class TitleDataCommandTests
 
         // A present-but-blank positional key must be rejected, not silently treated as an all-keys read.
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, blankKey, null, null, explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
+            client, false, blankKey, [], explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Contains("Key must not be blank", stderr.ToString());
-        Assert.Empty(handler.Requests);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(" , ")]
-    public async Task RunGetAsync_BlankKeys_Rejected(string blankKeys)
-    {
-        var handler = new RoutingHttpHandler(_ => Ok("""{"code":200,"status":"OK","data":{}}"""));
-        using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
-
-        var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, null, null, blankKeys, explicitStructuredOutput: false,
-            OutputOptions.Json, new StringWriter(), stderr, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(1, exit);
-        Assert.Equal("--keys must contain at least one key." + Environment.NewLine, stderr.ToString());
         Assert.Empty(handler.Requests);
     }
 
@@ -184,16 +217,19 @@ public class TitleDataCommandTests
     public async Task RunGetAsync_MultiKey_SendsKeys()
     {
         var handler = new RoutingHttpHandler(_ =>
-            Ok("""{"code":200,"status":"OK","data":{"Data":{"a":"1","b":"2"}}}"""));
+            Ok("""{"code":200,"status":"OK","data":{"Data":{"a":"1","b,c":"2"}}}"""));
         using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
 
+        // Two or more keys return the JSON response; a key can hold a comma.
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, null, null, "a, b", explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, false, null, ["a", "b,c"], explicitStructuredOutput: false, OutputOptions.Json, stdout, new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         using var body = JsonDocument.Parse(handler.Requests.Single().Text);
         var keys = body.RootElement.GetProperty("Keys").EnumerateArray().Select(e => e.GetString()).ToList();
-        Assert.Equal(new List<string?> { "a", "b" }, keys);
+        Assert.Equal(new List<string?> { "a", "b,c" }, keys);
+        Assert.Contains("\"Data\"", stdout.ToString());
     }
 
     [Fact]
@@ -204,7 +240,7 @@ public class TitleDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, null, null, null, explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, false, null, [], explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         using var body = JsonDocument.Parse(handler.Requests.Single().Text);
@@ -219,7 +255,7 @@ public class TitleDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, true, "secret", null, null, explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
+            client, true, "secret", [], explicitStructuredOutput: false, OutputOptions.Json, new StringWriter(), new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("/Admin/GetTitleInternalData", handler.Requests.Single().Path);
@@ -231,15 +267,15 @@ public class TitleDataCommandTests
         const string responseJson = """{"code":200,"status":"OK","data":{"Data":{"a":"1"}}}""";
         using var prettyClient = PlayFabTestClient.Create(new RoutingHttpHandler(_ => Ok(responseJson)));
         var pretty = new StringWriter();
-        await TitleDataCommandFactory.RunGetAsync(prettyClient, false, null, null, null, false, OutputOptions.Json, pretty, new StringWriter(), CancellationToken.None);
+        await TitleDataCommandFactory.RunGetAsync(prettyClient, false, null, [], false, OutputOptions.Json, pretty, new StringWriter(), CancellationToken.None);
 
         using var compactClient = PlayFabTestClient.Create(new RoutingHttpHandler(_ => Ok(responseJson)));
         var compact = new StringWriter();
-        await TitleDataCommandFactory.RunGetAsync(compactClient, false, null, null, null, false, OutputOptions.JsonCompact, compact, new StringWriter(), CancellationToken.None);
+        await TitleDataCommandFactory.RunGetAsync(compactClient, false, null, [], false, OutputOptions.JsonCompact, compact, new StringWriter(), CancellationToken.None);
 
         using var dataOnlyClient = PlayFabTestClient.Create(new RoutingHttpHandler(_ => Ok(responseJson)));
         var dataOnly = new StringWriter();
-        await TitleDataCommandFactory.RunGetAsync(dataOnlyClient, false, null, null, null, true, new OutputOptions("json-compact", true), dataOnly, new StringWriter(), CancellationToken.None);
+        await TitleDataCommandFactory.RunGetAsync(dataOnlyClient, false, null, [], true, new OutputOptions("json-compact", true), dataOnly, new StringWriter(), CancellationToken.None);
 
         Assert.Contains("\n", pretty.ToString().TrimEnd());
         Assert.DoesNotContain("\n", compact.ToString().TrimEnd());
@@ -256,7 +292,7 @@ public class TitleDataCommandTests
         var stderr = new StringWriter();
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
-            client, false, null, null, null, false, OutputOptions.Json, new StringWriter(), stderr,
+            client, false, null, [], false, OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None);
 
         Assert.Equal(1, exit);
@@ -387,6 +423,7 @@ public class TitleDataCommandTests
             ++calls == 1 ? Ok("""{"code":200,"status":"OK","data":{}}""") : Error(HttpStatusCode.BadRequest, "bad b"));
         using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
+        using var errors = ErrorWriter.UseFormat("json-compact");
 
         var exit = await TitleDataCommandFactory.RunSetAsync(
             client, false, null, null, """{"a":"1","b":"2","c":"3"}""", OutputOptions.JsonCompact, new StringWriter(), stderr,
@@ -421,6 +458,7 @@ public class TitleDataCommandTests
         });
         using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
+        using var errors = ErrorWriter.UseFormat("json-compact");
 
         var exit = await TitleDataCommandFactory.RunSetAsync(
             client, false, null, null, """{"a":"1","b":"2","c":"3"}""", OutputOptions.JsonCompact, new StringWriter(), stderr,
@@ -438,8 +476,8 @@ public class TitleDataCommandTests
     }
 
     /// <summary>
-    /// A server error on a later key keeps the summary and reports that key as unknown, not
-    /// failed: a 5xx such as a gateway timeout can come after PlayFab wrote it.
+    /// A server error on a later key reports that key as unknown, not failed: a 5xx such as a
+    /// gateway timeout can come after PlayFab wrote it.
     /// </summary>
     [Fact]
     public async Task RunSetAsync_ServerErrorOnALaterKey_ReportsItAsUnknown()
@@ -456,15 +494,12 @@ public class TitleDataCommandTests
 
         Assert.Equal(1, exit);
         Assert.Equal(2, handler.Requests.Count);
-        using var summary = JsonDocument.Parse(stderr.ToString());
-        Assert.Equal("a", summary.RootElement.GetProperty("applied").EnumerateArray().Single().GetString());
-        Assert.False(summary.RootElement.TryGetProperty("failed", out _));
-        var unknown = summary.RootElement.GetProperty("unknown");
-        Assert.Equal("b", unknown.GetProperty("key").GetString());
-        Assert.Equal("timeout", unknown.GetProperty("error").GetProperty("errorMessage").GetString());
-        Assert.StartsWith(
-            "/Admin/SetTitleData may have reached PlayFab, but the request failed with HTTP 504",
-            unknown.GetProperty("outcomeUnknown").GetString());
+        Assert.Matches(@"(?m)^. Saved\s+a\r?$", stderr.ToString());
+        Assert.Matches(@"(?m)^. Unknown\s+b\s+might have changed\r?$", stderr.ToString());
+        Assert.Matches(@"(?m)^. BadRequest\s+timeout\s+HTTP 504 · code 1\r?$", stderr.ToString());
+        Assert.Matches(
+            @"(?m)^. Outcome\s+/Admin/SetTitleData may have reached PlayFab, but the request failed with HTTP 504",
+            stderr.ToString());
     }
 
     /// <summary>
@@ -497,7 +532,7 @@ public class TitleDataCommandTests
     }
 
     /// <summary>
-    /// A sign-in failure on a later key keeps the summary, and that key is reported as not sent.
+    /// A sign-in failure on a later key names the earlier keys, and reports that key as not sent.
     /// </summary>
     [Fact]
     public async Task RunSetAsync_SignInFailsOnALaterKey_ReportsItAsNotSent()
@@ -517,12 +552,9 @@ public class TitleDataCommandTests
 
         Assert.Equal(1, exit);
         Assert.Single(handler.Requests);
-        using var summary = JsonDocument.Parse(stderr.ToString());
-        Assert.Equal("a", summary.RootElement.GetProperty("applied").EnumerateArray().Single().GetString());
-        Assert.False(summary.RootElement.TryGetProperty("unknown", out _));
-        var notSent = summary.RootElement.GetProperty("notSent");
-        Assert.Equal("b", notSent.GetProperty("key").GetString());
-        Assert.Equal("sign-in expired", notSent.GetProperty("error").GetString());
+        Assert.Matches(@"(?m)^. Saved\s+a\r?$", stderr.ToString());
+        Assert.Matches(@"(?m)^. Not sent\s+b\r?$", stderr.ToString());
+        Assert.Matches(@"(?m)^. Error\s+sign-in expired\r?$", stderr.ToString());
     }
 
     [Theory]
@@ -591,7 +623,7 @@ public class TitleDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await TitleDataCommandFactory.RunDeleteAsync(
-            client, false, "a,b", OutputOptions.Json, new StringWriter(), new StringWriter(),
+            client, false, ["a", "b"], OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
         Assert.Equal(0, exit);
@@ -601,23 +633,18 @@ public class TitleDataCommandTests
         AssertDeleteBody(handler.Requests[1].Text, "b");
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(" , ")]
-    public async Task RunDeleteAsync_EmptyKeys_ReturnsOne(string blankKeys)
+    [Fact]
+    public async Task RunDeleteAsync_RepeatedKey_DeletesItOnce()
     {
         var handler = new RoutingHttpHandler(_ => Ok("""{"code":200,"status":"OK","data":{}}"""));
         using var client = PlayFabTestClient.Create(handler);
-        var stderr = new StringWriter();
 
         var exit = await TitleDataCommandFactory.RunDeleteAsync(
-            client, false, blankKeys, OutputOptions.Json, new StringWriter(), stderr,
+            client, false, ["a", "a"], OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None);
 
-        Assert.Equal(1, exit);
-        Assert.Contains("at least one key", stderr.ToString());
-        Assert.Empty(handler.Requests);
+        Assert.Equal(0, exit);
+        AssertDeleteBody(Assert.Single(handler.Requests).Text, "a");
     }
 
     private static void AssertSetBody(string bodyJson, string expectedKey, string expectedValue)

@@ -39,7 +39,7 @@ An account gets its default business partner with its first relying party, from
 | `--type <type>` | `create` | No | Its type: one the account's business partners already have. From least to most privileged, the order Partner Center offers them in, the types are `Partner`, `LegacyPartner`, `LegacyAnonymized`, `Legacy`, and `Internal`. Defaults to the least privileged type the account's business partners have. |
 | `--confirm` (`--yes`, `-y`) | `create` | No | Create without asking. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 ## Examples
 
@@ -69,7 +69,9 @@ xbox xbl config publish --scope account --seller-id 1234567
 
 ## Output
 
-`get`, `create`, and `save` write the business partner:
+By default, `list` shows a row for each business partner, and `get`, `create`, and `save` show its
+name, ID, type, and whether it's the default; `create` and `save` first say what they did. With
+`--output json`, `get`, `create`, and `save` write the business partner:
 
 ```json
 {
@@ -104,16 +106,17 @@ Saved to the account draft. Not published yet. Run 'xbox xbl config publish --sc
 | `0` | The command succeeded. |
 | `1` | The command failed. For `create` and `save`, nothing changed: the request wasn't sent, or the service refused it. |
 | `3` | `create` or `save` was sent, but its outcome is unknown. After `create`, check with the `business-partner list` command that stderr shows before you run it again: another `create` adds a second business partner. After `save`, running it again is safe. |
+| `130` | You pressed Ctrl+C at the `create` confirmation prompt. Nothing was created. |
 
 ## Errors
 
-A refused request exits `1` and writes a JSON error to stderr, as [Errors](../xbl.md#errors)
+A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)
 describes. These are the ones you're most likely to see:
 
 | `code` | Cause |
 | --- | --- |
 | `business_partner_not_found` | The account has no business partner with that ID. `list` shows them. |
-| `business_partner_change_not_allowed` | `--type` isn't a type the account's business partners already have. `detail` names them. |
+| `business_partner_change_not_allowed` | `--type` isn't a type the account's business partners already have. The error's detail names them. |
 | `no_business_partners` | `create` before the account has a business partner. Create its first relying party with [`relying-party create`](relying-party.md), which adds the default one. |
 | `xbox_permission_denied` | You don't have the Partner Center permission the command needs: **Relying parties** Read or **Business partners** Read for `list` and `get`, and **Relying parties** Write or **Business partners** Write for `create` and `save`. |
 

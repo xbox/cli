@@ -92,8 +92,8 @@ public sealed class CommandInvocationTests : IDisposable
     [InlineData("--help")]
     [InlineData("--version")]
     [InlineData("auth status --help")]
-    [InlineData("--client-id ignored-value info")]
-    [InlineData("--profile test context key list")]
+    [InlineData("info")]
+    [InlineData("context key list")]
     public async Task HelpVersionAndOfflineCommands_IgnoreInvalidSignInSettings(string command)
     {
         // A service-principal mode with none of the settings it needs.
@@ -131,7 +131,7 @@ public sealed class CommandInvocationTests : IDisposable
 
             Assert.Equal(
                 expectedWarnings,
-                stderr.Split(Environment.NewLine).Count(line => line.StartsWith("Warning:", StringComparison.Ordinal)));
+                stderr.Split(Environment.NewLine).Count(line => line.StartsWith("! ", StringComparison.Ordinal)));
         }
         finally
         {
@@ -180,7 +180,7 @@ public sealed class CommandInvocationTests : IDisposable
             Program.Prepare(parseResult);
         });
 
-        var warnings = stderr.Split(Environment.NewLine).Where(line => line.StartsWith("Warning:", StringComparison.Ordinal)).ToList();
+        var warnings = stderr.Split(Environment.NewLine).Where(line => line.StartsWith("! ", StringComparison.Ordinal)).ToList();
         Assert.Equal(playFab ? 1 : 0, warnings.Count(line => line.Contains("PlayFab API endpoint", StringComparison.Ordinal)));
         Assert.Equal(xboxPartner ? 1 : 0, warnings.Count(line => line.Contains("service endpoint", StringComparison.Ordinal)));
         Assert.Equal((playFab ? 1 : 0) + (xboxPartner ? 1 : 0), warnings.Count);
@@ -230,7 +230,7 @@ public sealed class CommandInvocationTests : IDisposable
     [Theory]
     [InlineData("auth status --client-id", "--client-id")]
     [InlineData("auth status --scopes a --scopes b", "--scopes")]
-    [InlineData("auth status --playfab-title-id", "--playfab-title-id")]
+    [InlineData("playfab title-data get --playfab-title-id", "--playfab-title-id")]
     [InlineData("auth status --disable-telemetry true --disable-telemetry false", "--disable-telemetry")]
     [InlineData("auth status --verbose true --verbose false", "--verbose")]
     public async Task RejectedOption_IsReportedAsAParseError(string command, string option)
@@ -302,7 +302,7 @@ public sealed class CommandInvocationTests : IDisposable
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.Equal($"First line[2J{Environment.NewLine}Second line{Environment.NewLine}", stderr);
+        Assert.Equal($"✗ Error       First line[2J{Environment.NewLine}              Second line{Environment.NewLine}", stderr);
     }
 
     [Fact]
@@ -314,7 +314,7 @@ public sealed class CommandInvocationTests : IDisposable
         var (exitCode, _, stderr) = await InvokeAsync(Root(probe), "probe");
 
         Assert.Equal(1, exitCode);
-        Assert.Equal($"Probe failed: disk full{Environment.NewLine}", stderr);
+        Assert.Equal($"✗ Error       Probe failed: disk full{Environment.NewLine}", stderr);
     }
 
     /// <summary>Cancellation and bugs aren't expected failures, so the boundary lets them through.</summary>

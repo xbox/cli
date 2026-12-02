@@ -29,7 +29,7 @@ Prefix commands with `dotnet run --project src/XboxDevCLI --`:
 
 ```bash
 dotnet run --project src/XboxDevCLI -- auth login
-dotnet run --project src/XboxDevCLI -- --playfab-title-id ABC123 playfab api /Admin/GetTitleData
+dotnet run --project src/XboxDevCLI -- playfab api /Admin/GetTitleData --playfab-title-id ABC123
 ```
 
 ## Run tests

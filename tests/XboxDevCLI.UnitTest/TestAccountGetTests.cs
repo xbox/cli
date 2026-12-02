@@ -61,7 +61,7 @@ public class TestAccountGetTests
     {
         var handler = Respond(ListJson("2027-01-01T00:00:00Z"), DetailJson(42, "2027-01-01T00:00:00Z"));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email, "--seller-id", "1234567"], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--seller-id", "1234567", "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Stderr);
@@ -80,7 +80,7 @@ public class TestAccountGetTests
     {
         var handler = Respond(ListJson("2026-01-01T00:00:00Z"), DetailJson(42, "2026-01-01T00:00:00Z"));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email.ToLowerInvariant()], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email.ToLowerInvariant(), "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         using JsonDocument json = JsonDocument.Parse(result.Stdout);
@@ -112,7 +112,7 @@ public class TestAccountGetTests
             ListJson("2026-01-01T00:00:00Z"),
             DetailJson(42, "2026-01-01T00:00:00Z", isDeleted: true));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         using JsonDocument json = JsonDocument.Parse(result.Stdout);
@@ -145,7 +145,7 @@ public class TestAccountGetTests
             """;
         var handler = Respond(list, DetailJson(9, "2027-01-01T00:00:00Z", "other@xboxtest.com"));
 
-        Invocation result = await InvokeAsync(["test-account", "get", "2814600000000001", "--seller-id", "1234567"], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", "2814600000000001", "--seller-id", "1234567", "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("?sellerId=1234567&xuid=2814600000000001&pageSize=100", handler.Requests[0].RequestUri?.Query);
@@ -293,7 +293,7 @@ public class TestAccountGetTests
             ListJson("2026-01-01T00:00:00Z"),
             DetailJson(42, "2026-01-01T00:00:00Z"));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(3, handler.Requests.Count);
@@ -309,7 +309,7 @@ public class TestAccountGetTests
         const string now = "2026-06-01T00:00:00Z";
         var handler = Respond(ListJson(now), DetailJson(42, now));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         using JsonDocument json = JsonDocument.Parse(result.Stdout);
@@ -345,8 +345,8 @@ public class TestAccountGetTests
         Assert.Empty(result.Stdout);
         Assert.Equal(
             [
-                $"x-ms-correlation-id: {Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"])}",
-                "Request failed: The test account batch list response was not valid JSON.",
+                "✗ Error           Request failed: The test account batch list response was not valid JSON.",
+                $"  Correlation ID  {Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"])}",
             ],
             result.Stderr.TrimEnd().Split(Environment.NewLine));
     }
@@ -418,7 +418,7 @@ public class TestAccountGetTests
             """;
         var handler = Respond(list, DetailJson(43, null, isDeleted: true), DetailJson(42, "2026-01-01T00:00:00Z"));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         using JsonDocument json = JsonDocument.Parse(result.Stdout);
@@ -437,7 +437,7 @@ public class TestAccountGetTests
             """;
         var handler = Respond(list, DetailJson(43, null, "other@xboxtest.com"), DetailJson(42, null));
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         using JsonDocument json = JsonDocument.Parse(result.Stdout);
@@ -524,7 +524,7 @@ public class TestAccountGetTests
             """;
         var handler = Respond(list, detail);
 
-        Invocation result = await InvokeAsync(["test-account", "get", Email], handler);
+        Invocation result = await InvokeAsync(["test-account", "get", Email, "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
@@ -626,7 +626,7 @@ public class TestAccountGetTests
             """{"batches":[{"id":5,"emailTemplate":"b","accessExpirationDate":"2026-03-01T00:00:00Z"}],"continuationToken":"t1"}""",
             """{"batches":[{"id":4,"emailTemplate":"c","accessExpirationDate":"2026-01-01T00:00:00Z"}]}""");
 
-        Invocation result = await InvokeAsync(["test-account", "batch", "list", "--expired", "--limit", "2"], handler);
+        Invocation result = await InvokeAsync(["test-account", "batch", "list", "--expired", "--limit", "2", "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);

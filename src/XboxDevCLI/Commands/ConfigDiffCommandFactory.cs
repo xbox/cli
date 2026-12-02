@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -100,18 +101,19 @@ internal static class ConfigDiffCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "One XBOX title's sandbox or title configuration, or the seller account's configuration.",
             Output:
-                "One JSON object by default: the old and new sides, and each compared document by " +
-                "feature, with its state (added, removed, changed, or same) and both hashes, and the documents " +
-                "left out under notCompared. --lines " +
-                "adds each differing document's unified line diff. Table output shows one row per " +
-                "difference, writes the two sides to stderr, and with --lines writes the line diffs " +
-                "after the table. Exit code 0 whenever the comparison runs.",
+                "By default, the old and new sides, and each document that differs, with its state and what " +
+                "changed; --lines adds each one's unified line diff after them. Table output shows one row per " +
+                "difference, writes the two sides to stderr, and with --lines writes the line diffs after the " +
+                "table. With --output json, one JSON object: the old and new sides, and each compared document " +
+                "by feature, with its state (added, removed, changed, or same) and both hashes, and the documents " +
+                "left out under notCompared; --lines adds each differing document's line diff. Exit code 0 " +
+                "whenever the comparison runs.",
             Examples:
             [
-                "xbox xbl config diff --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1",
-                "xbox xbl config diff 52 --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --output table",
-                "xbox xbl config diff 52 55 --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --feature achievements2017 --lines",
-                "xbox xbl config diff --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file \"nod-arena/*.xml\"",
+                "xbox xbl config diff --sandbox-id XDKS.1",
+                "xbox xbl config diff 52 --sandbox-id XDKS.1 --output table",
+                "xbox xbl config diff 52 55 --sandbox-id XDKS.1 --feature achievements2017 --lines",
+                "xbox xbl config diff --sandbox-id XDKS.1 --file \"nod-arena/*.xml\"",
             ],
             LearnMore:
             [
@@ -119,6 +121,7 @@ internal static class ConfigDiffCommandFactory
                 "config status shows the draft and published version numbers. Both sides are versions of one sandbox: for another sandbox's versions, run config status and config diff with its --sandbox-id.",
                 "Descriptions of each change, such as '1 achievements added', come with a sandbox's draft compared with its own published version.",
             ],
+            Terminal: XboxLiveTerminalViews.ConfigurationDiff,
             Table: DiffTableView));
         command.Arguments.Add(oldArgument);
         command.Arguments.Add(newArgument);
@@ -140,39 +143,20 @@ internal static class ConfigDiffCommandFactory
         {
             var output = OutputOptions.From(parseResult);
             var verbose = parseResult.GetValue(Program.VerboseOption);
-            XboxLiveConfigurationScope.Selection selected = await scope.SelectAsync(parseResult, sellerOption.GetSellerId(parseResult));
+            XboxLiveConfigurationScope.Selection selected =
+                (await scope.SelectAsync(parseResult, sellerOption.GetSellerId(parseResult))).WithTitleWideSandboxAsTitle("diff");
 
             ulong? oldVersion = ParseVersion(parseResult.GetValue(oldArgument));
             ulong? newVersion = ParseVersion(parseResult.GetValue(newArgument));
-            XboxLiveScope selectedScope = selected.Scope;
-            string? sandbox = selected.Sandbox;
-            if (selectedScope == XboxLiveScope.Sandbox)
-            {
-                if (XboxLiveConfigurationScope.IsTitleWide(sandbox))
-                {
-                    // As in config status: the title draft is kept in ALL and goes live through HIDDEN.
-                    selectedScope = XboxLiveScope.Title;
-                    sandbox = null;
-                }
-                else if (XboxLiveConfigurationScopes.IsTitleSandbox(sandbox!))
-                {
-                    string title = selected.Scid is { } givenScid ? $"--scid {givenScid:D}" : $"--title-id {selected.TitleId}";
-                    Console.Error.WriteLine(
-                        $"{sandbox} holds the title's configuration, not one sandbox's. Run " +
-                        $"'{CliIdentity.CommandName} xbl config diff --scope title {title}'.");
-                    return 1;
-                }
-            }
-
             string[] patterns = parseResult.GetValue(filesOption) ?? [];
             IReadOnlyList<string> paths = patterns.Length == 0 ? [] : CommitDocumentsCommandFactory.ResolveFiles(patterns);
             IReadOnlyList<XboxDocumentUpload> files = paths.Count == 0
                 ? []
                 : await CommitDocumentsCommandFactory.ReadDocumentsAsync(paths, cancellationToken).ConfigureAwait(false);
             var request = new ConfigDiffRequest(
-                selectedScope,
+                selected.Scope,
                 selected.Scid,
-                sandbox,
+                selected.Sandbox,
                 oldVersion,
                 newVersion,
                 paths,
@@ -233,29 +217,37 @@ internal static class ConfigDiffCommandFactory
         }
         catch (XboxLiveComparisonException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine(ex.Message);
+            XboxPartnerCommandSupport.WriteError(ex.Message, ex.CorrelationId, stderr);
             return 1;
         }
         catch (Exception ex) when (ConfigStatusCommandFactory.IsReadFailure(ex, cancellationToken))
         {
-            return ConfigStatusCommandFactory.WriteFailure(ex, stderr, output.IsCompact, cancellationToken);
+            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken);
+            return 1;
         }
 
         foreach (string note in result.Notes)
         {
-            stderr.WriteLine(TerminalText.SingleLine(note));
+            ErrorWriter.WriteWarning(TerminalText.SingleLine(note), stderr);
         }
 
-        if (output.TableView is { } tableView)
+        if (output.IsTerminal || output.TableView is not null)
         {
-            (string table, IReadOnlyList<string> notes) = FormatTable(result.Diff, tableView);
-            foreach (string note in notes)
+            if (output.TableView is { } tableView)
             {
-                stderr.WriteLine(note);
+                (string table, IReadOnlyList<string> notes) = FormatTable(result.Diff, tableView);
+                foreach (string note in notes)
+                {
+                    stderr.WriteLine(note);
+                }
+
+                stdout.WriteLine(table);
+            }
+            else
+            {
+                ResultWriter.Write(JsonSerializer.Serialize(result.Diff, OutputJson), output, stdout, stderr, envelope: false);
             }
 
-            stdout.WriteLine(table);
             foreach (XboxLiveDocumentDiff document in result.Diff.Features.SelectMany(feature => feature.Documents))
             {
                 if (document.Lines is { } lines)
@@ -300,7 +292,7 @@ internal static class ConfigDiffCommandFactory
         XboxLiveConfigurationSnapshot @new = request.NewVersion is { } newVersion
             ? await comparer.GetVersionAsync(newVersion, request.Sandbox, cancellationToken).ConfigureAwait(false)
             : hasFiles
-                ? comparer.FromFiles(request.Paths, request.Files)
+                ? XboxLiveConfigurationComparison.FromFiles(request.Scope, request.Paths, request.Files)
                 : await comparer.GetDraftAsync(request.Sandbox, cancellationToken).ConfigureAwait(false);
         return await comparer.CompareAsync(old, @new, request.Options, cancellationToken).ConfigureAwait(false);
     }
@@ -380,17 +372,8 @@ internal static class ConfigDiffCommandFactory
         };
     }
 
-    private static string Describe(ConfigDiffRequest request)
-    {
-        string target = request.Scope switch
-        {
-            XboxLiveScope.Sandbox when request.Sandbox is not null => request.Sandbox,
-            XboxLiveScope.Sandbox => "sandbox",
-            XboxLiveScope.Title => "title",
-            _ => "account",
-        };
-        return $"Comparing the {target} configuration";
-    }
+    private static string Describe(ConfigDiffRequest request) =>
+        $"Comparing the {ConfigStatusCommandFactory.Describe(request.Scope, request.Sandbox)} configuration";
 
     private static Argument<string?> VersionArgument(string name, string description)
     {

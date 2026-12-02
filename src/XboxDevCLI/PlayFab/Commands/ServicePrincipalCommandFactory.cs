@@ -9,6 +9,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.PlayFab.Generated.Studio;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -112,7 +113,15 @@ internal static class ServicePrincipalCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListPath],
             Scope: "Reads the service principals registered in one studio.",
-            Output: "A page of service principals plus a continuation token for the next page.",
+            Output: "A row for each service principal in the page, with its display name, client ID, and object ID. "
+                + "--output json writes the response as JSON, with each one's tenant ID and the continuation token "
+                + "for the next page.",
+            Terminal: TerminalView.Collection(
+                nameof(ListServicePrincipalsResult.ServicePrincipals),
+                "service principal",
+                TerminalColumn.Of("DISPLAY NAME", nameof(ServicePrincipalSummary.DisplayName), 30),
+                TerminalColumn.Of("CLIENT ID", nameof(ServicePrincipalSummary.ClientId), 36),
+                TerminalColumn.Of("OBJECT ID", nameof(ServicePrincipalSummary.ObjectId), 36)),
             Table: new TableView(
                 nameof(ListServicePrincipalsResult.ServicePrincipals),
                 [
@@ -139,7 +148,7 @@ internal static class ServicePrincipalCommandFactory
     {
         if (limit is < 1 or > MaxPageSize)
         {
-            stderr.WriteLine($"Error: --limit must be between 1 and {MaxPageSize}.");
+            ErrorWriter.WriteMessage($"--limit must be between 1 and {MaxPageSize}.", stderr);
             return 1;
         }
 
@@ -183,7 +192,10 @@ internal static class ServicePrincipalCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetPath],
             Scope: "Reads one service principal's studio and title grants.",
-            Output: "The service principal's registration, studio permissions, title grants, and grant version.",
+            Output: "The service principal's display name and IDs, its grant version, its studio permissions, and a row "
+                + "for each title it's granted with that title's permissions. --output json writes the response as "
+                + "JSON, which 'service-principal set' accepts as its grants file.",
+            Terminal: TerminalView.Rows(context => AccessRows(context.Payload, name: true)),
             Examples: [
                 "xbox playfab service-principal get --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777",
             ]));
@@ -259,7 +271,14 @@ internal static class ServicePrincipalCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [SetPath],
             Scope: "Replaces one service principal's studio and title grants.",
-            Output: "The service principal's access after the replacement, including the new grant version.",
+            Output: "The service principal's access after the replacement, as 'service-principal get' shows it, "
+                + "including the new grant version. --output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(
+                context => StatusRow.Done(
+                    "Replaced",
+                    Line.Styled("Grants", StyleNames.GridValueSubject),
+                    context.ParseResult?.GetValue(displayNameOption)?.Trim()),
+                context => AccessRows(context.Payload, name: false)),
             SafetyDetails:
                 "The grants file is the complete grant set, not a change to it: any studio permission " +
                 "or title grant it omits is removed. Start from the current grants: save the output of " +
@@ -288,14 +307,14 @@ internal static class ServicePrincipalCommandFactory
     {
         if (expectedVersion is { } requested && (!double.IsFinite(requested) || requested < 0))
         {
-            stderr.WriteLine("Error: --expected-version must be 0 or a Version returned by 'playfab service-principal get'.");
+            ErrorWriter.WriteMessage("--expected-version must be 0 or a Version returned by 'playfab service-principal get'.", stderr);
             return 1;
         }
 
         var path = grantsFile.Trim();
         if (!File.Exists(path))
         {
-            stderr.WriteLine($"Error: File not found: {path}");
+            ErrorWriter.WriteMessage($"File not found: {path}", stderr);
             return 1;
         }
 
@@ -306,13 +325,13 @@ internal static class ServicePrincipalCommandFactory
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            stderr.WriteLine($"Error: Could not read {path}: {ex.Message}");
+            ErrorWriter.WriteMessage($"Could not read {path}: {ex.Message}", stderr);
             return 1;
         }
 
         if (!TryParseGrants(json, out var grants, out var error))
         {
-            stderr.WriteLine(error);
+            ErrorWriter.WriteMessage(error!, stderr);
             return 1;
         }
 
@@ -329,7 +348,7 @@ internal static class ServicePrincipalCommandFactory
 
         if (CheckGrantsFileAgainstRequest(grants, request) is { } mismatch)
         {
-            stderr.WriteLine(mismatch);
+            ErrorWriter.WriteMessage(mismatch, stderr);
             return 1;
         }
 
@@ -369,14 +388,14 @@ internal static class ServicePrincipalCommandFactory
         var file = fileVersion.ToString(CultureInfo.InvariantCulture);
         if (request.ExpectedVersion is not { } expected)
         {
-            return $"Error: The grants file has Version {file}, but --expected-version isn't set. " +
+            return $"The grants file has Version {file}, but --expected-version isn't set. " +
                    $"Pass --expected-version {file} to replace the grants only if they're still at that version, " +
                    "or remove Version from the file to replace them whatever they are now.";
         }
 
         if (expected != fileVersion)
         {
-            return $"Error: The grants file has Version {file}, but --expected-version is " +
+            return $"The grants file has Version {file}, but --expected-version is " +
                    $"{expected.ToString(CultureInfo.InvariantCulture)}. Set --expected-version to match, or remove " +
                    "Version from the file. If the grants have changed since you saved the file, run " +
                    "'playfab service-principal get' again and redo your edits on its output.";
@@ -388,7 +407,7 @@ internal static class ServicePrincipalCommandFactory
             fromFile is not null && !string.Equals(fromFile.Trim(), fromOption, comparison);
 
         static string MismatchError(string field, string fromFile, string option, string fromOption) =>
-            $"Error: The grants file's {field} '{TerminalText.SingleLine(fromFile.Trim())}' doesn't match " +
+            $"The grants file's {field} '{TerminalText.SingleLine(fromFile.Trim())}' doesn't match " +
             $"{option} '{TerminalText.SingleLine(fromOption)}'. " +
             $"Correct the option, or remove {field} from the file.";
     }
@@ -568,6 +587,12 @@ internal static class ServicePrincipalCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [DeletePath],
             Scope: "Removes one service principal's access to one studio.",
+            Output: "The service principal whose access was revoked. --output json writes the response, which is "
+                + "empty, as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Revoked",
+                Line.Styled(context.ParseResult?.GetValue(objectIdOption)?.Trim() ?? "Access", StyleNames.GridValueSubject),
+                context.ParseResult?.GetValue(studioIdOption) is { } studioId ? $"studio {studioId.Trim()}" : null)),
             SafetyDetails:
                 "The service principal's next PlayFab request in this studio fails. Restoring access " +
                 "needs 'playfab service-principal set' with the complete grant set.",
@@ -598,6 +623,60 @@ internal static class ServicePrincipalCommandFactory
 
     #endregion
 
+    #region Terminal views
+
+    /// <summary>
+    /// A service principal's access: who it is when <paramref name="name"/> is set, then its grant
+    /// version, studio permissions, and a row per title it's granted.
+    /// </summary>
+    internal static IEnumerable<StatusRow> AccessRows(JsonElement payload, bool name)
+    {
+        if (TerminalValues.Read(payload, nameof(GetServicePrincipalAccessResult.ServicePrincipal)) is not { ValueKind: JsonValueKind.Object } access)
+        {
+            yield return StatusRow.Field("Access", Line.Styled("Nothing found.", StyleNames.GridDetail));
+            yield break;
+        }
+
+        if (name)
+        {
+            yield return StatusRow.Field("Name", Text(access, nameof(ServicePrincipalAccess.DisplayName)).In(StyleNames.GridValueSubject));
+            yield return StatusRow.Field("Client ID", Text(access, nameof(ServicePrincipalAccess.ClientId)));
+            yield return StatusRow.Field("Object ID", Text(access, nameof(ServicePrincipalAccess.ObjectId)));
+            yield return StatusRow.Field("Tenant ID", Text(access, nameof(ServicePrincipalAccess.TenantId)));
+        }
+
+        yield return StatusRow.Field(
+            "Version",
+            Text(access, nameof(ServicePrincipalAccess.Version)),
+            TerminalValues.Read(access, nameof(ServicePrincipalAccess.LastUpdated)) is { ValueKind: JsonValueKind.String } updated
+                ? Line.Plain("updated ").Then(TerminalValues.Time(updated))
+                : null);
+        yield return StatusRow.Field("Studio", Text(access, nameof(ServicePrincipalAccess.StudioPermissions)));
+
+        var grants = TerminalValues.Read(access, nameof(ServicePrincipalAccess.TitleGrants)) is { ValueKind: JsonValueKind.Array } list
+            ? list.EnumerateArray().ToList()
+            : [];
+        if (grants.Count == 0)
+        {
+            yield return StatusRow.Field("Titles", TerminalValues.Missing);
+        }
+
+        foreach (var (grant, index) in grants.Select((grant, index) => (grant, index)))
+        {
+            yield return StatusRow.Field(
+                index == 0 ? "Titles" : string.Empty,
+                Text(grant, nameof(ServicePrincipalTitleGrant.TitleId)),
+                Text(grant, nameof(ServicePrincipalTitleGrant.Permissions)));
+        }
+    }
+
+    private static Line Text(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
+
+    #endregion
+
     #region Authentication
 
     /// <summary>
@@ -613,7 +692,7 @@ internal static class ServicePrincipalCommandFactory
         var invocation = Program.GetInvocation(parseResult);
         if (invocation.IsAutomationSelected)
         {
-            Console.Error.WriteLine(GetAutomationRefusal(invocation.AuthenticationModeName));
+            ErrorWriter.WriteMessage(GetAutomationRefusal(invocation.AuthenticationModeName), Console.Error);
             return Task.FromResult(1);
         }
 
@@ -621,7 +700,7 @@ internal static class ServicePrincipalCommandFactory
     }
 
     internal static string GetAutomationRefusal(string mode) =>
-        $"Error: 'playfab service-principal' doesn't apply when {AutomationAuthenticationSettings.ModeVariable} is '{mode}'. " +
+        $"'playfab service-principal' doesn't apply when {AutomationAuthenticationSettings.ModeVariable} is '{mode}'. " +
         "Only a signed-in user can manage service-principal grants. Unset " +
         $"{AutomationAuthenticationSettings.ModeVariable} and the other {AutomationAuthenticationSettings.Prefix}* " +
         "settings, run 'xbox auth login', and try again.";

@@ -273,6 +273,53 @@ internal static class PlaytestFields
         }
     }
 
+    /// <summary>
+    /// The checks of a readiness response that passed, as a reader names them, such as
+    /// <c>Embargo date OK</c>: each check's own message, or a name for a check the CLI knows.
+    /// </summary>
+    internal static IReadOnlyList<string> ReadPassedChecks(string? body)
+    {
+        var passed = new List<string>();
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return passed;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("checks", out var checks)
+                || checks.ValueKind != JsonValueKind.Array)
+            {
+                return passed;
+            }
+
+            foreach (var check in checks.EnumerateArray())
+            {
+                if (check.ValueKind == JsonValueKind.Object
+                    && ReadOptional(check, "status") == "passed"
+                    && (ReadOptional(check, "message")?.TrimEnd('.') ?? DescribeCheck(ReadOptional(check, "name"))) is { Length: > 0 } text
+                    && !passed.Contains(text))
+                {
+                    passed.Add(text);
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return passed;
+    }
+
+    private static string? DescribeCheck(string? name) => name switch
+    {
+        "embargoCoverage" => "Embargo date OK",
+        "xboxServicesConfigured" => "XBOX services OK",
+        _ => null,
+    };
+
     /// <summary>Reads a delete response's <c>status</c>, or null when the body has none.</summary>
     internal static string? ReadDeleteStatus(string responseJson) => ReadResponseString(responseJson, "status");
 

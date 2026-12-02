@@ -11,8 +11,9 @@ namespace XboxDevCLI.Tests;
 /// <summary>
 /// Every <c>xbox</c> command line in the docs names commands and options the CLI has, so a
 /// rename that misses a page fails here instead of in a reader's terminal. It reads the docs
-/// at the repository root and under <c>docs/</c>, in code spans and in code blocks, and checks
-/// only the names: placeholders like <c>&lt;id&gt;</c> stand for any value.
+/// at the repository root, under <c>docs/</c>, and in the agent skill the CLI prints, in code
+/// spans and in code blocks, and checks only the names: placeholders like <c>&lt;id&gt;</c> stand
+/// for any value.
 /// </summary>
 public sealed partial class DocumentedCommandsTests
 {
@@ -53,14 +54,14 @@ public sealed partial class DocumentedCommandsTests
     [Theory]
     [InlineData("xbox context get", null)]
     [InlineData("xbox context set seller-id <id>", null)]
-    [InlineData("xbox --playfab-title-id <TITLE_ID> playfab api /Admin/GetTitleData", null)]
+    [InlineData("xbox playfab api /Admin/GetTitleData --playfab-title-id <TITLE_ID>", null)]
     [InlineData("xbox game list --output table --verbose", null)]
     [InlineData("xbox playfab <service> --help", null)]
     [InlineData("xbox xbl config download --scope account --view draft --dest out --document a.xml b.xml", null)]
     [InlineData("xbox playfab mps build get --body-file -", null)]
     [InlineData("xbox playfab api -- /Admin/GetTitleData", null)]
     [InlineData("xbox playfab api -- --not-an-option", null)]
-    [InlineData("xbox --playfab-title-id <TITLE_ID> playfab contxt", "has unknown `contxt`.")]
+    [InlineData("xbox playfab contxt --playfab-title-id <TITLE_ID>", "has unknown `contxt --playfab-title-id`.")]
     [InlineData("xbox context set seller-id <id> --format table", "has unknown `--format table`.")]
     [InlineData("xbox playfab api /Admin/GetTitleData --body-file=<file> --format table", "has unknown `--format table`.")]
     [InlineData("xbox playfab api /Admin/GetTitleData < body.json", null)]
@@ -141,7 +142,9 @@ public sealed partial class DocumentedCommandsTests
             docs = Path.Combine(repository, "docs");
         }
 
-        var files = Directory.GetFiles(repository, "*.md").Concat(Directory.GetFiles(docs, "*.md", SearchOption.AllDirectories));
+        var files = Directory.GetFiles(repository, "*.md")
+            .Concat(Directory.GetFiles(docs, "*.md", SearchOption.AllDirectories))
+            .Append(Path.Combine(repository, "src", "XboxDevCLI", "Resources", "SKILL.md"));
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
             var relative = Path.GetRelativePath(repository, file).Replace('\\', '/');

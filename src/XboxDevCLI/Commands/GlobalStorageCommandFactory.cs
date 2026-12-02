@@ -3,10 +3,11 @@
 
 using System.CommandLine;
 using System.Globalization;
-using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
+using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
 
@@ -38,14 +39,15 @@ internal static class GlobalStorageCommandFactory
         new TableColumn("QUOTA BYTES", Camel(nameof(XboxLiveGlobalStorageUsage.QuotaBytes)), 12),
     ]);
 
-    // `list` prints a bare array; the collection name only names it in errors.
+    // `list` prints a bare array; the collection name only names it in errors. Nothing reads the files into a model,
+    // so the columns name the service's fields.
     private static readonly TableView FilesTable = new(
         "files",
         [
-            new TableColumn("PATH", Camel(nameof(XboxLiveGlobalStorageFile.Path)), 60),
-            new TableColumn("TYPE", Camel(nameof(XboxLiveGlobalStorageFile.Type)), 6),
-            new TableColumn("SIZE", Camel(nameof(XboxLiveGlobalStorageFile.Size)), 10),
-            new TableColumn("UPLOADED", Camel(nameof(XboxLiveGlobalStorageFile.ClientFileTime)), 25),
+            new TableColumn("PATH", "path", 60),
+            new TableColumn("TYPE", "type", 6),
+            new TableColumn("SIZE", "size", 10),
+            new TableColumn("UPLOADED", "clientFileTime", 25),
         ]);
 
     public static Command Create(
@@ -80,30 +82,21 @@ internal static class GlobalStorageCommandFactory
                         storage.SellerId, storage.Scid, storage.Sandbox, cancellationToken);
                 }
 
-                var output = OutputOptions.From(result);
-                if (output.TableView is { } view)
-                {
-                    using JsonDocument document = JsonDocument.Parse(usage.RawResponse);
-                    Console.WriteLine(TableFormatter.Format(document.RootElement, view));
-                }
-                else
-                {
-                    Console.WriteLine(PlayFabApiClient.FormatJson(usage.RawResponse, output.IsCompact));
-                }
-
+                Write(result, usage.RawResponse);
                 return 0;
             }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "A JSON object with usedBytes, the bytes the sandbox's files use, and quotaBytes, its quota: "
-                + "once the files use that many bytes, uploads fail. The upload that crosses the quota succeeds, so "
-                + "usedBytes can be higher.",
+            Output: "By default, the bytes the sandbox's files use, and its quota. With --output json, a JSON object "
+                + "with usedBytes and quotaBytes. Once the files use the quota, uploads fail. The upload that crosses "
+                + "the quota succeeds, so the bytes used can be higher.",
             Examples:
             [
                 "xbox xbl global-storage get --title-id 1234ABCD --sandbox-id XDKS.1",
-                "xbox xbl global-storage get --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --output table",
+                "xbox xbl global-storage get --sandbox-id XDKS.1 --output table",
             ],
+            Terminal: XboxLiveTerminalViews.StorageUsage,
             Table: UsageTable));
     }
 
@@ -129,29 +122,22 @@ internal static class GlobalStorageCommandFactory
                         progress.PageRead);
                 }
 
-                var output = OutputOptions.From(result);
-                if (output.TableView is { } view)
-                {
-                    using JsonDocument document = JsonDocument.Parse(files);
-                    Console.WriteLine(TableFormatter.FormatCollection(document.RootElement, view));
-                }
-                else
-                {
-                    Console.WriteLine(PlayFabApiClient.FormatJson(files, output.IsCompact));
-                }
-
+                Write(result, files);
                 return 0;
             }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "A JSON array of files, or [] when there are none. Each has its path; type, binary, json, or config; "
-                + "size in bytes; etag; and clientFileTime, when it was uploaded, if known. " + ListProgress.HelpOutput,
+            Output: "By default, a row per file with its path, type, size, and when it was uploaded. With --output "
+                + "json, a JSON array of files, or [] when there are none. Each has its path; type, binary, json, or "
+                + "config; size in bytes; etag; and clientFileTime, when it was uploaded, if known. "
+                + ListProgress.HelpOutput,
             Examples:
             [
                 "xbox xbl global-storage list --title-id 1234ABCD --sandbox-id XDKS.1",
-                "xbox xbl global-storage list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --path news/ --output table",
+                "xbox xbl global-storage list --sandbox-id XDKS.1 --path news/ --output table",
             ],
+            Terminal: XboxLiveTerminalViews.StorageFiles,
             Table: FilesTable));
     }
 
@@ -180,7 +166,7 @@ internal static class GlobalStorageCommandFactory
                 {
                     await using Stream stdout = openStandardOutput();
                     long written = await DownloadAsync(client, storage, filePath, result.GetValue(type)!, stdout, cancellationToken);
-                    Console.Error.WriteLine($"Downloaded '{filePath}' ({written} bytes).");
+                    StepLog.Start().Write(StatusRow.Done("Downloaded", filePath, XboxLiveTerminalViews.Bytes(written)));
                     return 0;
                 }
 
@@ -198,7 +184,8 @@ internal static class GlobalStorageCommandFactory
                     }
 
                     File.Move(staged, file, overwrite: true);
-                    Console.Error.WriteLine($"Downloaded '{filePath}' to '{file}' ({written} bytes).");
+                    StepLog.Start().Write(StatusRow.Done(
+                        "Downloaded", filePath, Line.Join([$"to {file}", XboxLiveTerminalViews.Bytes(written)])));
                     return 0;
                 }
                 finally
@@ -209,14 +196,15 @@ internal static class GlobalStorageCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "Writes nothing to stdout, except the file with --dest -. On stderr, writes a line such as "
-                + "\"Downloaded 'news/today.json' to '<path>' (512 bytes).\"" + FileOperationOutput,
+            Output: "Writes nothing to stdout, except the file with --dest -. On stderr, writes a row with the file's "
+                + "path, where it was saved, and its size." + FileOperationOutput,
             SafetyDetails: "Writes the file to the local destination, replacing an existing file there.",
             Examples:
             [
                 "xbox xbl global-storage download --title-id 1234ABCD --sandbox-id XDKS.1 --path news/today.json --file-type json",
                 "xbox xbl global-storage download --title-id 1234ABCD --sandbox-id XDKS.1 --path news/today.json --file-type json --dest -",
-            ]));
+            ],
+            Terminal: TerminalView.Rendered));
     }
 
     private static async Task<long> DownloadAsync(
@@ -291,15 +279,16 @@ internal static class GlobalStorageCommandFactory
                         (storage, correlationId, onSending) => client.UploadGlobalStorageFileAsync(
                             storage.SellerId, storage.Scid, storage.Sandbox, filePath, fileType,
                             result.GetValue(overwrite), content, correlationId, cancellationToken, onSending),
-                        $"Uploaded {DescribeSource(source)} to '{filePath}' ({fileType}, {content.Length} bytes).",
+                        StatusRow.Done(
+                            "Uploaded", filePath, Line.Join([fileType, XboxLiveTerminalViews.Bytes(content.Length)])),
                         cancellationToken,
-                        sending: $"Uploading {DescribeSource(source)} to '{filePath}'.");
+                        sending: StatusRow.Info("Upload", SourceName(source), $"to {filePath}"));
                 }
                 catch (XboxPartnerApiException exception) when (
                     TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") == FileExistsCode)
                 {
-                    Console.Error.WriteLine(XboxPartnerCommandErrorFormatter.Format(
-                        exception, OutputOptions.From(result).IsCompact, "Pass --overwrite to replace it."));
+                    XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(
+                        exception, compact: true, "Pass --overwrite to replace it."), Console.Error);
                     return 1;
                 }
             }, cancellationToken);
@@ -307,12 +296,11 @@ internal static class GlobalStorageCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "Writes nothing to stdout. On stderr, writes a line such as \"Uploading '<path>' to "
-                + "'news/today.json'.\" before it sends the file, and \"Uploaded '<path>' to 'news/today.json' (json, "
-                + "512 bytes).\" when it succeeds." + FileOperationOutput,
+            Output: "Writes nothing to stdout. On stderr, writes a row naming the file before it sends it, and a row "
+                + "with its path, type, and size when it succeeds." + FileOperationOutput,
             SafetyDetails: "Players in the sandbox get the file at once; nothing is published. RETAIL is read-only: "
                 + "change a development sandbox's files, then publish that sandbox to RETAIL. The request is sent once "
-                + "and never retried. Agent approval is still required.",
+                + "and never retried.",
             Examples:
             [
                 "xbox xbl global-storage upload --title-id 1234ABCD --sandbox-id XDKS.1 --file today.json --path news/today.json --file-type json",
@@ -326,7 +314,8 @@ internal static class GlobalStorageCommandFactory
                     + "Active on its Title Storage page. To turn it on, add that element with 'xbox xbl config save', "
                     + "then publish the sandbox.",
                 ChangeExitCodes("upload", "uploaded", "upload it again"),
-            ]));
+            ],
+            Terminal: TerminalView.Rendered));
     }
 
     private static Command CreateDelete(XboxPartnerJobDependencies dependencies)
@@ -334,10 +323,7 @@ internal static class GlobalStorageCommandFactory
         var target = new Target();
         var path = CreatePathOption("The file's path, such as news/today.json.");
         var type = CreateFileTypeOption();
-        var confirm = new Option<bool>("--confirm", "--yes", "-y")
-        {
-            Description = "Confirm deleting the file without prompting.",
-        };
+        var confirm = CreateConfirmOption("Confirm deleting the file without prompting.");
         var command = new Command("delete", "Delete a global storage file");
         target.AddTo(command);
         command.Options.Add(path);
@@ -347,9 +333,7 @@ internal static class GlobalStorageCommandFactory
         {
             string filePath = result.GetValue(path)!;
             string fileType = result.GetValue(type)!;
-            bool confirmed = result.GetResult(confirm) is { Implicit: false }
-                ? result.GetValue(confirm)
-                : result.GetValue(Program.ConfirmOption);
+            bool confirmed = IsConfirmed(result, confirm);
             return RunAsync(
                 result,
                 target,
@@ -358,11 +342,11 @@ internal static class GlobalStorageCommandFactory
                     (storage, correlationId, onSending) => client.DeleteGlobalStorageFileAsync(
                         storage.SellerId, storage.Scid, storage.Sandbox, filePath, fileType, correlationId,
                         cancellationToken, onSending),
-                    $"Deleted '{filePath}' ({fileType}).",
+                    StatusRow.Done("Deleted", filePath, fileType),
                     cancellationToken,
                     storage => PlaytestCommandFactory.ConfirmAsync(
                         confirmed,
-                        dependencies,
+                        dependencies.Prompt,
                         $"This deletes '{filePath}' ({fileType}) from the global storage of {storage.Sandbox}, "
                             + $"for SCID {storage.Scid:D}"
                             + (storage.SellerId is { } seller
@@ -377,17 +361,17 @@ internal static class GlobalStorageCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "Writes nothing to stdout. On stderr, writes a line such as \"Deleted 'news/today.json' (json).\""
+            Output: "Writes nothing to stdout. On stderr, writes a row with the deleted file's path and type."
                 + FileOperationOutput,
             SafetyDetails: "Asks first at a terminal, and fails without --confirm otherwise. Players in the sandbox stop "
                 + "getting the file at once, and it can't be recovered. Deletes nothing unless the path holds a file of "
-                + "that type. RETAIL is read-only. The request is sent once and never retried. Agent approval is still "
-                + "required.",
+                + "that type. RETAIL is read-only. The request is sent once and never retried.",
             Examples:
             [
                 "xbox xbl global-storage delete --title-id 1234ABCD --sandbox-id XDKS.1 --path news/today.json --file-type json",
             ],
-            LearnMore: [ChangeExitCodes("delete", "deleted", "try again")]));
+            LearnMore: [ChangeExitCodes("delete", "deleted", "try again")],
+            Terminal: TerminalView.Rendered));
     }
 
     private static string ChangeExitCodes(string verb, string done, string retry) =>
@@ -433,36 +417,17 @@ internal static class GlobalStorageCommandFactory
                 + "(4,194,304 bytes).");
     }
 
-    private static string DescribeSource(string source) => source == "-" ? "stdin" : $"'{Path.GetFullPath(source)}'";
+    private static string DescribeSource(string source) => source == "-" ? "stdin" : $"'{SourceName(source)}'";
 
-    /// <summary>
-    /// Selects the sandbox and runs <paramref name="action"/>. The service's failures, and a request timeout,
-    /// are written to stderr; everything else, including the caller's cancellation, reaches the shared boundary.
-    /// </summary>
-    private static async Task<int> RunAsync(
+    private static string SourceName(string source) => source == "-" ? "stdin" : Path.GetFullPath(source);
+
+    /// <summary>Selects the sandbox and runs <paramref name="action"/>.</summary>
+    private static Task<int> RunAsync(
         ParseResult result,
         Target target,
         Func<XboxPartnerClient, Selection, Task<int>> action,
-        CancellationToken cancellationToken)
-    {
-        var configuration = Program.GetConfiguration(result);
-        _ = XboxPartnerCommandSupport.ResolveBaseUrl(configuration);
-        Selection selection = await target.SelectAsync(result);
-        using var client = Program.XboxPartnerClientFactory is null
-            ? new XboxPartnerClient(configuration, authenticationService: Program.GetAuthentication(result))
-            : Program.XboxPartnerClientFactory(configuration);
-        try
-        {
-            return await action(client, selection);
-        }
-        catch (Exception exception) when (exception is XboxPartnerApiException or XboxPartnerResponseException
-            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            XboxPartnerCommandSupport.WriteUncertainCause(
-                exception, OutputOptions.From(result).IsCompact, Console.Error, cancellationToken);
-            return 1;
-        }
-    }
+        CancellationToken cancellationToken) =>
+        XboxLiveCommandSupport.RunAsync(result, () => target.SelectAsync(result), action, cancellationToken);
 
     /// <summary>
     /// Looks up the SCID, asks <paramref name="confirm"/> when there is one, writes <paramref name="sending"/> to stderr
@@ -476,25 +441,34 @@ internal static class GlobalStorageCommandFactory
         string path,
         string done,
         Func<Resolved, string, Action, Task> send,
-        string succeeded,
+        StatusRow succeeded,
         CancellationToken cancellationToken,
         Func<Resolved, Task<bool>>? confirm = null,
-        string? sending = null)
+        StatusRow? sending = null)
     {
         string correlationId = Guid.NewGuid().ToString();
-        Resolved? storage = null;
-        var sent = false;
+        Resolved storage;
         try
         {
             storage = await ResolveAsync(result, client, selection, change: true, cancellationToken);
-            if (confirm is not null && !await confirm(storage))
-            {
-                return 1;
-            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return CanceledBeforeSending(path, done);
+        }
 
+        // Outside the try: Ctrl+C at the prompt is a quiet 130, like every other prompt.
+        if (confirm is not null && !await confirm(storage))
+        {
+            return 1;
+        }
+
+        var sent = false;
+        try
+        {
             if (sending is not null)
             {
-                Console.Error.WriteLine(sending);
+                StepLog.Start().Write(sending);
             }
 
             using (RequestProgress.Start(done == "deleted" ? $"Deleting {path}" : $"Uploading {path}"))
@@ -509,44 +483,36 @@ internal static class GlobalStorageCommandFactory
         catch (Exception exception) when (sent && XboxPartnerCommandSupport.IsUncertainSubmission(exception))
         {
             XboxPartnerCommandSupport.WriteUncertainCause(
-                exception, OutputOptions.From(result).IsCompact, Console.Error, cancellationToken, correlationId);
-            Console.Error.WriteLine($"It is unknown whether '{path}' was {done}. Check before you try again: "
-                + CheckCommand(result, storage!, path));
+                exception, Console.Error, cancellationToken, correlationId);
+            var log = StepLog.Start();
+            log.Write(StatusRow.Warning("Request", "Outcome unknown", $"It is unknown whether '{path}' was {done}"));
+            log.Note($"Check before you try again: {CheckCommand(result, storage, path)}");
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
 
-        Console.Error.WriteLine(succeeded);
+        StepLog.Start().Write(succeeded);
         return 0;
     }
 
     /// <summary>Ctrl+C before a change is sent: nothing changed, which is exit 1, not a quiet 130.</summary>
     private static int CanceledBeforeSending(string path, string done)
     {
-        Console.Error.WriteLine($"Canceled before the request was sent, so '{path}' wasn't {done}.");
+        StepLog.Start().Note($"Canceled before the request was sent, so '{path}' wasn't {done}.");
         return 1;
     }
 
     /// <summary>The read-only <c>list</c> command that shows the file's folder, with the caller's sign-in options.</summary>
     private static string CheckCommand(ParseResult result, Resolved storage, string path)
     {
-        var arguments = RecoveryCommandArguments.Create(result);
-        arguments.AddRange(
-        [
-            "xbl", "global-storage", "list", "--scid", storage.Scid.ToString("D"),
-            "--sandbox-id", ShellQuoting.Quote(storage.Sandbox),
-        ]);
         int folder = path.LastIndexOf('/');
-        if (folder > 0)
-        {
-            arguments.AddRange(["--path", ShellQuoting.Quote(path[..(folder + 1)])]);
-        }
-
-        if (storage.SellerId is { } seller)
-        {
-            arguments.AddRange(["--seller-id", seller.ToString(CultureInfo.InvariantCulture)]);
-        }
-
-        return string.Join(' ', arguments);
+        string[] folderPath = folder > 0 ? ["--path", ShellQuoting.Quote(path[..(folder + 1)])] : [];
+        return XboxLiveCommandSupport.CheckCommand(
+            result,
+            storage.SellerId,
+            [
+                "xbl", "global-storage", "list", "--scid", storage.Scid.ToString("D"),
+                "--sandbox-id", ShellQuoting.Quote(storage.Sandbox), .. folderPath,
+            ]);
     }
 
     /// <summary>
@@ -589,8 +555,6 @@ internal static class GlobalStorageCommandFactory
 
         return new Resolved(resolved!.SellerId ?? selection.SellerId, resolved.Scid, selection.Sandbox);
     }
-
-    private static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 
     /// <summary>The seller, title, and sandbox the options name, before a title ID is looked up.</summary>
     private sealed record Selection(long? SellerId, Guid? Scid, string? TitleId, string Sandbox);

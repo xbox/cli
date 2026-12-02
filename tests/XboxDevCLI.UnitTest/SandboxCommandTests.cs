@@ -6,7 +6,9 @@ using System.Text.Json;
 using Microsoft.Identity.Client;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -213,7 +215,7 @@ public class SandboxCommandTests
         Assert.Empty(result.Stdout);
         Assert.Equal(2, handler.Requests.Count);
         Assert.Contains("sandbox list response repeated a continuation token", result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Fact]
@@ -229,7 +231,7 @@ public class SandboxCommandTests
         Assert.Empty(result.Stdout);
         Assert.Equal(XboxPartnerClient.MaxSandboxListPages, handler.Requests.Count);
         Assert.Contains($"did not end after {XboxPartnerClient.MaxSandboxListPages} pages", result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Fact]
@@ -283,7 +285,7 @@ public class SandboxCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains(message, result.Stderr);
-        Assert.Contains("x-ms-correlation-id: response-correlation", result.Stderr);
+        Assert.Contains("Correlation ID  response-correlation", result.Stderr);
     }
 
     [Fact]
@@ -534,9 +536,9 @@ public class SandboxCommandTests
             Assert.Equal("/xboxpartner/v1/sandboxes/jobs/a1b2c3d4-0000-4000-8000-000000000001", poll.RequestUri!.AbsolutePath);
         });
         Assert.Equal("/xboxpartner/v1/sandboxes/ABCDEF.1", handler.Requests[3].RequestUri!.AbsolutePath);
-        Assert.Contains("Submitting sandbox creation job...", result.Stderr);
-        Assert.Contains("Sandbox creation job submitted: a1b2c3d4-0000-4000-8000-000000000001 (Correlation ID: response-correlation)", result.Stderr);
-        Assert.Contains("Sandbox creation job a1b2c3d4-0000-4000-8000-000000000001 completed.", result.Stderr);
+        Assert.Matches(
+            "✓ Submit +Job a1b2c3d4-0000-4000-8000-000000000001 +Correlation ID response-correlation", result.Stderr);
+        Assert.Matches("✓ Status +Completed +Job a1b2c3d4-0000-4000-8000-000000000001", result.Stderr);
         Assert.DoesNotContain("[y/N]", result.Stderr);
     }
 
@@ -556,12 +558,30 @@ public class SandboxCommandTests
         Assert.Contains(
             "The Shared sandbox 'ABCDEF.1' under seller seller-1 cannot be deleted after it is created.",
             result.Stderr);
-        Assert.Equal(interactive, result.Stderr.Contains("Create this sandbox? [y/N]: ", StringComparison.Ordinal));
+        Assert.Matches("Confirm +Create this sandbox?", result.Stderr);
+        Assert.Equal(interactive, result.Stderr.Contains("[y/N]", StringComparison.Ordinal));
         if (!accepted)
         {
             Assert.Empty(result.Stdout);
-            Assert.Contains(interactive ? "Sandbox creation canceled." : "Re-run with --confirm", result.Stderr);
+            Assert.Contains(interactive ? "✗ Confirm     Canceled" : "Run again with --confirm", result.Stderr);
         }
+    }
+
+    [Fact]
+    public async Task Create_CtrlCAtTheConfirmationExitsQuietlyWith130AndSendsNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = Handler(Succeeded, Sandbox);
+        var reader = new CtrlCReader(cancellation);
+
+        var result = await InvokeAsync(
+            handler, CreateArguments, interactive: true, cancellationToken: cancellation.Token, reader: reader);
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(result.Stdout);
+        Assert.EndsWith("? Confirm     Create this sandbox?        [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -614,6 +634,7 @@ public class SandboxCommandTests
         Assert.Contains(message, result.Stderr);
         Assert.Contains("Gateway detail.", result.Stderr);
         Assert.DoesNotContain("Do not resubmit", result.Stderr);
+        StepRowText.AssertFailed(result.Stderr, "Submit");
     }
 
     [Theory]
@@ -634,17 +655,18 @@ public class SandboxCommandTests
         Assert.Contains(
             "Check whether it exists with: xbox sandbox get ABCDEF.1 --seller-id seller-1 --base-url https://gateway.example",
             result.Stderr);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Submit");
     }
 
     [Fact]
     public async Task Create_RecoveryCommandKeepsTheProfile()
     {
         var handler = new XboxPartnerHttpMessageHandler(Response("{}", HttpStatusCode.ServiceUnavailable));
-        var result = await InvokeAsync(handler, ["--profile", "default", .. CreateArguments, "--confirm"]);
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm", "--profile", "default"]);
 
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
         Assert.Contains(
-            "Check whether it exists with: xbox --profile default sandbox get ABCDEF.1 --seller-id seller-1 --base-url https://gateway.example",
+            "Check whether it exists with: xbox sandbox get ABCDEF.1 --seller-id seller-1 --base-url https://gateway.example --profile default",
             result.Stderr);
     }
 
@@ -720,7 +742,7 @@ public class SandboxCommandTests
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
-        Assert.Contains("Sandbox creation job submitted: job[2JFAKE (Correlation ID: corr]0;title)", result.Stderr);
+        Assert.Matches(@"✓ Submit +Job job\[2JFAKE +Correlation ID corr]0;title", result.Stderr);
         Assert.Contains("sandbox creation job response was invalid", result.Stderr);
         Assert.Contains("Do not resubmit.", result.Stderr);
         Assert.DoesNotContain('\u001b', result.Stderr);
@@ -764,7 +786,8 @@ public class SandboxCommandTests
             Console.SetError(oldError);
         }
 
-        Assert.Equal("Local[31m\nFAKE failure" + Environment.NewLine, stderr.ToString());
+        Assert.Equal("Local[31m", TestAccountCommandTests.Row(stderr.ToString(), "Error"));
+        Assert.Equal("FAKE failure", Assert.Single(stderr.ToString().TrimEnd().Split(Environment.NewLine).Skip(1)).Trim());
     }
 
     [Fact]
@@ -776,7 +799,7 @@ public class SandboxCommandTests
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
 
         Assert.Equal(SandboxCommandFactory.WaitEndedExitCode, result.ExitCode);
-        Assert.Contains("x-ms-correlation-id: poll", result.Stderr);
+        Assert.Contains("Correlation ID  poll", result.Stderr);
         Assert.DoesNotContain('\u001b', result.Stderr);
         Assert.DoesNotContain('\u0007', result.Stderr);
     }
@@ -813,7 +836,7 @@ public class SandboxCommandTests
         var result = await InvokeAsync(handler, args);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Error detail: Bad[2JFAKE line", result.Stderr);
+        Assert.Matches(@"Detail +Bad\[2JFAKE line", result.Stderr);
         Assert.DoesNotContain('\u001b', result.Stderr);
         Assert.DoesNotContain('\u0007', result.Stderr);
         Assert.DoesNotContain(
@@ -851,6 +874,20 @@ public class SandboxCommandTests
     /// read the failure as safe to resubmit, and must send the request exactly once.
     /// </summary>
     [Fact]
+    public async Task Get_ShowsTheSandboxByDefault()
+    {
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(new XboxPartnerHttpMessageHandler(Response(Sandbox)), ["sandbox", "get", "ABCDEF.1"]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(Lines("Sandbox ID   ABCDEF.1", "Type         Shared", "Seller ID    seller-1"), result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
     public async Task Create_TransportFailureAfterSendingIsUnknown()
     {
         var handler = new RoutingHttpHandler(_ => throw new HttpRequestException("The connection was reset."));
@@ -861,7 +898,7 @@ public class SandboxCommandTests
         Assert.Empty(result.Stdout);
         Assert.Contains("it is unknown whether sandbox ABCDEF.1 was created. Do not resubmit.", result.Stderr);
         Assert.Contains(
-            $"x-ms-correlation-id: {handler.Requests[0].Header("x-ms-correlation-id")}", result.Stderr, StringComparison.Ordinal);
+            $"Correlation ID  {handler.Requests[0].Header("x-ms-correlation-id")}", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -875,7 +912,7 @@ public class SandboxCommandTests
         Assert.Equal(SandboxCommandFactory.WaitEndedExitCode, result.ExitCode);
         string? poll = handler.Requests[^1].Header("x-ms-correlation-id");
         Assert.True(Guid.TryParse(poll, out _));
-        Assert.Contains($"x-ms-correlation-id: {poll}{Environment.NewLine}Request timed out.", result.Stderr);
+        Assert.Contains($"Request timed out.{Environment.NewLine}  Correlation ID  {poll}", result.Stderr);
     }
 
     [Fact]
@@ -892,7 +929,7 @@ public class SandboxCommandTests
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
         Assert.Contains("it is unknown whether sandbox ABCDEF.1 was created. Do not resubmit.", result.Stderr);
         Assert.Contains(
-            $"x-ms-correlation-id: {Assert.Single(handler.Requests).Header("x-ms-correlation-id")}{Environment.NewLine}Request canceled.",
+            $"Request canceled.{Environment.NewLine}  Correlation ID  {Assert.Single(handler.Requests).Header("x-ms-correlation-id")}",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -1029,7 +1066,7 @@ public class SandboxCommandTests
         Assert.Contains("Check whether it exists with: xbox sandbox get ABCDEF.1", result.Stderr);
         Assert.Single(result.Stderr.Split(Environment.NewLine),
             line => line.Contains("HTTP 500", StringComparison.Ordinal));
-        Assert.Contains("Error detail: Down.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("Detail +Down.", result.Stderr);
     }
 
     [Fact]
@@ -1125,7 +1162,7 @@ public class SandboxCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(Program.TableUnavailableMessage, TestEnvironment.WithoutEndpointWarnings(result.Stderr).Trim());
+        Assert.Equal($"✗ Error       {Program.TableUnavailableMessage}", TestEnvironment.WithoutEndpointWarnings(result.Stderr).Trim());
     }
 
     [Fact]
@@ -1528,7 +1565,8 @@ public class SandboxCommandTests
         bool throughMain = false,
         string? stateDirectory = null,
         Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TextReader? reader = null)
     {
         auth ??= CreateAuth();
         using var httpClient = new HttpClient(handler);
@@ -1541,7 +1579,7 @@ public class SandboxCommandTests
                 return Task.CompletedTask;
             }),
             () => clock,
-            () => interactive);
+            TerminalPrompt.Default with { IsTerminal = () => interactive });
         var root = Program.BuildRootCommand(sandboxCommandFactory: () => SandboxCommandFactory.Create(
             configuration => new XboxPartnerClient(configuration, httpClient, auth),
             dependencies));
@@ -1560,7 +1598,7 @@ public class SandboxCommandTests
         var oldIn = Console.In;
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        using var stdin = new StringReader(input);
+        using var stdin = reader ?? new StringReader(input);
         try
         {
             Console.SetOut(stdout);

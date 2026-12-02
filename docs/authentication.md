@@ -179,7 +179,7 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - run: xbox --playfab-title-id ABC123 playfab api /Admin/GetTitleData
+      - run: xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123
         env:
           XBOX_AUTHENTICATION__MODE: githuboidc
           XBOX_AUTHENTICATION__TENANTID: ${{ vars.ENTRA_TENANT_ID }}

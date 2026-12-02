@@ -23,14 +23,17 @@ public class PlaytestTests(ITestOutputHelper output)
     private static E2ESettings Settings => E2ESettings.Current;
 
     [LiveFact]
-    public async Task List_IncludesThePlaytest()
-    {
-        CliResult result = await Cli.RunForSellerAsync("playtest", "list", "--store-id", Settings.StoreId);
+    public async Task List_IncludesThePlaytest() =>
+        CheckIncludesThePlaytest(await Cli.RunForSellerAsync("playtest", "list", "--store-id", Settings.StoreId));
 
+    [LiveFact]
+    public async Task List_ByTitleId_IncludesThePlaytest() =>
+        CheckIncludesThePlaytest(await Cli.RunForSellerAsync("playtest", "list", "--title-id", Settings.TitleId));
+
+    private static void CheckIncludesThePlaytest(CliResult result) =>
         result.Check(
             result.Json().Items("playtests").Any(playtest => playtest.IsGuid("playtestId", Settings.PlaytestId)),
             $"Expected playtest {Settings.PlaytestId}.");
-    }
 
     [LiveFact]
     public async Task Get_ReturnsThePlaytestAndItsEtag()

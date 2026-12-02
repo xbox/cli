@@ -17,26 +17,27 @@ or be removed. See [Experimental commands](../cli-command-lifecycle.md).
 | Command | Description |
 | --- | --- |
 | `playtest list` | List the playtests of a game. |
-| `playtest get <playtest-id>` | Get one playtest: its details, packages, images, audiences, and `etag`. |
-| `playtest diff <playtest-id>` | Compare a playtest with its last published version, or with another playtest. |
+| `playtest get <playtest>` | Get one playtest: its details, packages, images, audiences, and `etag`. |
+| `playtest diff <playtest>` | Compare a playtest with its last published version, or with another playtest. |
 | `playtest create` | Create a private draft playtest (Experimental). |
-| `playtest update <playtest-id>` | Change a playtest. A published playtest returns to draft (Experimental). |
-| `playtest publish <playtest-id>` | Publish a playtest, which offers it to its audiences from its start date, and wait until it's scheduled or live (Experimental). |
-| `playtest delete <playtest-id>` | Delete a playtest, and wait until it's deleted (Experimental). |
+| `playtest update <playtest>` | Change a playtest. A published playtest returns to draft (Experimental). |
+| `playtest publish <playtest>` | Publish a playtest, which offers it to its audiences from its start date, and wait until it's scheduled or live (Experimental). |
+| `playtest delete <playtest>` | Delete a playtest, and wait until it's deleted (Experimental). |
 
 ## Arguments and options
 
 | Argument or option | Applies to | Required | Description |
 | --- | --- | --- | --- |
-| `<playtest-id>` | `get`, `diff`, `update`, `publish`, `delete` | Yes | A `playtestId` from `list`, such as `11111111-2222-3333-4444-555555555555`. |
-| `--store-id <id>` | all | One of the two | The game's Store ID, such as `9N0000000000`. |
-| `--xbox-title-id <id>` | all | One of the two | The game's XBOX title ID, not its PlayFab title ID, such as `1234ABCD`. If it matches no game or several, the error lists the Store IDs to pass instead. |
-| `--compare-to <playtest-id>` | `diff` | No | Another playtest to compare with, instead of the last published version. |
+| `<playtest>` | `get`, `diff`, `update`, `publish`, `delete` | Yes | The playtest's ID from `list`, such as `11111111-2222-3333-4444-555555555555`, or its name. See [Selecting a playtest by name](#selecting-a-playtest-by-name). |
+| `--store-id <id>` | all | One of the two, or a saved title | The game's Store ID, such as `9N0000000000`. |
+| `--title-id <id>` | all | One of the two, or a saved title | The game's XBOX title ID, not its PlayFab title ID, such as `1234ABCD`. Without `--store-id`, it defaults to your saved title; see [Context](context.md). If it matches several games, the error lists them by name and Store ID, so you can pass one with `--store-id`. |
+| `--compare-to <playtest>` | `diff` | No | Another playtest's ID or name, to compare with instead of the last published version. |
 | `--name <name>` | `create`, `update` | `create` | The playtest's name, shown to players. Can't be blank. |
 | `--description <text>` | `create`, `update` | No | Short description. On `update`, `""` clears it. |
 | `--long-description <text>` | `create`, `update` | No | Long description. On `update`, `""` clears it. |
 | `--start <date>` | `create`, `update` | `create` | When the playtest starts. See [Dates](#dates). |
-| `--end <date>` | `create`, `update` | `create` | When the playtest ends. Must be after `--start`. |
+| `--end <date>` | `create`, `update` | `create`, unless `--duration` is passed | When the playtest ends. Must be after `--start`. See [Dates](#dates). |
+| `--duration <duration>` | `create`, `update` | No | How long the playtest lasts, such as `14d` or `2w`, instead of `--end`. See [Dates](#dates). |
 | `--audience-id <id>` | `create`, `update` | No | An audience that can join, from [`audience list`](audience.md). Repeat for more. See [Choosing audiences](#choosing-audiences). |
 | `--pc-package-id <id>` | `create`, `update` | No | The PC package players get. See [Packages](#packages). |
 | `--console-package-id <id>` | `create`, `update` | No | The console package players get. See [Packages](#packages). |
@@ -47,7 +48,7 @@ or be removed. See [Experimental commands](../cli-command-lifecycle.md).
 | `--confirm` (`--yes`, `-y`) | `create`, `update`, `publish`, `delete` | No | Skip the confirmation prompt. Without it and without a terminal, the command refuses to make the change. |
 | `--seller-id <id>` | all | If not saved | Partner Center seller ID. See [Context](context.md). |
 | `--base-url <url>` | all | No | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. `create`, `update`, `publish`, and `delete` refuse `table`. |
+| `--output <format>` | all | No | `terminal` (default), `json`, `json-compact`, or `table`. `create`, `update`, `publish`, and `delete` refuse `table`. |
 
 ## Examples
 
@@ -55,7 +56,7 @@ List playtests, get one, and compare two:
 
 ```bash
 xbox playtest list --store-id 9N0000000000
-xbox playtest list --xbox-title-id 1234ABCD --output table
+xbox playtest list --title-id 1234ABCD --output table
 xbox playtest get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
 xbox playtest diff 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --compare-to 22222222-3333-4444-5555-666666666666 --output table
 ```
@@ -72,10 +73,10 @@ Change a playtest's end date:
 xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --end 2026-11-30
 ```
 
-Publish a playtest:
+Publish a playtest by its name:
 
 ```bash
-xbox playtest publish 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
+xbox playtest publish "Nod Arena alpha" --store-id 9N0000000000
 ```
 
 Delete a playtest:
@@ -84,9 +85,29 @@ Delete a playtest:
 xbox playtest delete 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
 ```
 
+## Selecting a playtest by name
+
+A name selects the game's playtest with that whole name, ignoring case and spaces around it.
+Deleted playtests aren't matched.
+
+```bash
+xbox playtest get "Nod Arena alpha" --store-id 9N0000000000
+```
+
+The command shows the ID of the playtest it found. `update`, `publish`, and `delete` show it
+before they ask you to confirm.
+
+When more than one of the game's playtests has the name, the command lists each one with its ID,
+status, and dates, changes nothing, and exits `1`. Pass the ID of the playtest you want. When no
+playtest has the name, the command exits `1` and shows the `playtest list` command to check.
+
 ## Reading playtests
 
-`playtest list` writes a `playtests` array. Its table has `PLAYTEST ID`, `NAME`, `STATUS`, `TYPE`,
+By default, `playtest list` shows each playtest's name, status, window, and ID, a row each.
+`playtest get` shows the playtest's name, status, window, audiences, packages, ID, and etag, and
+`playtest diff` shows each field that differs, with its current and compared values.
+
+With `--output json`, `playtest list` writes a `playtests` array. Its table has `PLAYTEST ID`, `NAME`, `STATUS`, `TYPE`,
 `START`, and `END` columns. An excerpt:
 
 ```json
@@ -107,8 +128,16 @@ differ, in `FIELD`, `CURRENT`, and `COMPARED` columns. Images aren't compared.
 xbox playtest create --store-id 9N0000000000 --name "Nod Arena alpha" --start 2026-11-01 --end 2026-11-15
 ```
 
-`playtest create` makes a private draft playtest and writes it as `playtest get` does. Running it
-again creates another playtest; remove one you don't want with
+`playtest create` makes a private draft playtest and shows its name and status, then its window,
+audiences, packages, and ID; `--output json` writes it as `playtest get` does. On stderr, it then
+shows the command that publishes it, and with `--output json`, it names the playtest first:
+
+```console
+✓ Created     Nod Arena alpha
+· Next        xbox playtest publish 22222222-3333-4444-5555-666666666666 --store-id 9N0000000000 --seller-id 1234567
+```
+
+Running `playtest create` again creates another playtest; remove one you don't want with
 [`playtest delete`](#deleting-a-playtest).
 
 Each create sends an idempotency key, a new GUID unless you pass `--idempotency-key`. A create that
@@ -210,9 +239,11 @@ command lists each check on stderr and exits `1`. Fix the errors and publish aga
 blocked for missing age ratings needs the age-rating questionnaire completed in Partner Center.
 
 Once the publish is queued, the command waits until the playtest is `Scheduled`, `Live`, or
-`PublishFailed`, and writes it as `playtest get` does. Ctrl+C stops waiting, but the publish
-continues. With `--no-wait`, the command writes `publishJobId` and any `warnings` as soon as the
-publish is queued; follow it with `playtest get`.
+`PublishFailed`, and shows the state it ended in, with its window, audiences, and packages;
+`--output json` writes the playtest as `playtest get` does. When stderr isn't a terminal, such as
+in CI, or with `--verbose`, stderr also names the publish job before the wait. Ctrl+C stops waiting,
+but the publish continues. With `--no-wait`, the command returns as soon as the publish is queued, and
+`--output json` writes `publishJobId` and any `warnings`; follow it with `playtest get`.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -229,8 +260,9 @@ xbox playtest delete 11111111-2222-3333-4444-555555555555 --store-id 9N000000000
 ```
 
 `playtest delete` deletes the version of the playtest it reads first. It waits until the playtest
-is `Deleted` or gone, then writes the service's response, with `status`. Ctrl+C stops waiting, but
-the delete continues. With `--no-wait`, it writes the response as soon as the delete is queued.
+is `Deleted` or gone, then says so; `--output json` writes the service's response, with `status`.
+Ctrl+C stops waiting, but the delete continues. With `--no-wait`, it returns as soon as the delete
+is queued.
 After a `412`, the delete might already be queued, so wait a minute and check with `playtest get`
 before you delete again.
 
@@ -246,6 +278,18 @@ before you delete again.
 `--start` and `--end` accept ISO 8601 dates and times, such as `2026-11-01T09:00:00-07:00` or
 `2026-11-01T16:00:00Z`. A date without a time means midnight UTC, and a time without an offset is
 UTC. When an update passes only one date, the service checks it against the playtest's other date.
+
+Instead of an end date, you can pass `--duration`, and the playtest ends that long after `--start`.
+A duration is a whole number of hours (`h`), days (`d`), or weeks (`w`), such as `36h`, `14d`, or
+`2w`. You can't pass both `--end` and `--duration`. On `update`, a duration needs `--start` too,
+because it counts from the `--start` you pass, not the playtest's current start:
+
+```bash
+xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --start 2026-12-01 --duration 14d
+```
+
+The confirmation prompt, and any retry command the CLI prints, show the end date the duration
+resolves to.
 
 ## Errors
 

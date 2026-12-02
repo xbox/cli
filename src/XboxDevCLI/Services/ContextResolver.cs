@@ -129,7 +129,7 @@ internal static class ContextResolver
         var profile = ContextProfiles.From(parseResult);
         return $"No {key} is set{(profile == ContextProfiles.Default ? "" : $" in profile {profile}")}. "
             + $"Pass {option.Name}, set {GetVariable(option)}, or run "
-            + $"'{ContextProfiles.ContextCommand(profile)} set {key} <value>'.";
+            + $"'{ContextProfiles.ContextCommand(profile, $"set {key} <value>")}'.";
     }
 
     /// <summary>
@@ -197,7 +197,7 @@ internal static class ContextResolver
         // Preparation validates what the command declares it needs, and refuses options that don't
         // apply to the selected sign-in mode, before anything is looked up.
         Program.Prepare(parseResult);
-        var explicitProfile = ContextProfiles.Normalize(parseResult.GetValue(ContextProfiles.Option));
+        var explicitProfile = ContextProfiles.Normalize(parseResult.GetSharedValue(ContextProfiles.Option));
 
         if (options.Count == 0)
         {
@@ -239,27 +239,38 @@ internal static class ContextResolver
     }
 
     /// <summary>
-    /// The marked options the command takes: its own, and those it inherits, except that an
-    /// inherited PlayFab value, the title, applies only to a command that calls PlayFab for a
-    /// title. So a command that doesn't, such as <c>auth status</c> or a studio command such as
-    /// <c>playfab service-principal list</c>, never looks it up.
+    /// The marked options the command takes, its own and those it inherits, except that a PlayFab
+    /// value, the title, applies only when the command calls PlayFab for a title. So
+    /// <c>playfab api</c> with a studio path never looks it up.
     /// </summary>
-    private static IEnumerable<Option> GetOptions(ParseResult parseResult)
+    private static IEnumerable<Option> GetOptions(ParseResult parseResult) =>
+        GetMarkedOptions(
+                parseResult.CommandResult.Command,
+                CommandMetadataRegistry.CallsPlayFabTitle(parseResult.CommandResult.Command, GetApiPath(parseResult)))
+            .Where(option => MarkedOptions.TryGetValue(option, out var context)
+                && (context.Applies?.Invoke(parseResult) ?? true));
+
+    /// <summary>
+    /// Returns whether <paramref name="command"/> takes a context value, judged as
+    /// <see cref="ResolveAsync"/> judges it. <paramref name="apiPath"/> is the PlayFab path for a
+    /// command that takes it at run time, or <c>null</c> when it isn't known yet.
+    /// </summary>
+    internal static bool TakesContextValue(Command command, string? apiPath = null) =>
+        GetMarkedOptions(command, CommandMetadataRegistry.CallsPlayFabTitle(command, apiPath)).Any();
+
+    private static IEnumerable<Option> GetMarkedOptions(Command command, bool callsPlayFab)
     {
-        var command = parseResult.CommandResult.Command;
-        var callsPlayFab = CommandMetadataRegistry.CallsPlayFabTitle(command, GetApiPath(parseResult));
         var inherited = new List<Option>();
         for (var parent = command.Parents.OfType<Command>().FirstOrDefault();
              parent is not null;
              parent = parent.Parents.OfType<Command>().FirstOrDefault())
         {
-            inherited.AddRange(parent.Options.Where(option =>
-                option.Recursive && (callsPlayFab || GetEndpoint(option) != ContextEndpoint.PlayFab)));
+            inherited.AddRange(parent.Options.Where(option => option.Recursive));
         }
 
         return command.Options.Concat(inherited)
-            .Where(option => MarkedOptions.TryGetValue(option, out var context)
-                && (context.Applies?.Invoke(parseResult) ?? true))
+            .Where(option => GetEndpoint(option) is { } endpoint
+                && (callsPlayFab || endpoint != ContextEndpoint.PlayFab))
             .Distinct();
     }
 
@@ -389,6 +400,10 @@ internal static class ContextResolver
         return string.IsNullOrWhiteSpace(baseUrl) ? null : baseUrl.Trim();
     }
 
+    // The first row of a command's step log, as in "· Context   --seller-id 1234567   saved context".
+    private static void WriteContextRow(string target, string origin) =>
+        Terminal.StepLog.Start().Write(Terminal.StatusRow.Info("Context", target, origin));
+
     /// <summary>
     /// Names each value the command didn't get from its command line on stderr: always for a
     /// command that changes something, including this PC, and with <c>--verbose</c> for the rest.
@@ -402,18 +417,18 @@ internal static class ContextResolver
         var verbose = parseResult.GetValue(Program.VerboseOption);
         foreach (var value in values)
         {
-            var line = $"Using {value.Option.Name} {TerminalText.SingleLine(value.Value)} from {value.Origin}";
+            var target = $"{value.Option.Name} {TerminalText.SingleLine(value.Value)}";
             if (value.Profile is null && explicitProfile is not null)
             {
-                Console.Error.WriteLine($"{line}, not profile {explicitProfile}.");
+                WriteContextRow(target, $"{value.Origin}, not profile {explicitProfile}");
             }
             else if (changes)
             {
-                Console.Error.WriteLine($"{line}.");
+                WriteContextRow(target, value.Origin);
             }
             else
             {
-                Program.WriteVerbose(verbose, () => $"{line}.");
+                Program.WriteVerbose(verbose, () => $"Using {target} from {value.Origin}.");
             }
         }
     }
@@ -456,22 +471,33 @@ internal static class ContextResolver
     }
 
     /// <summary>
-    /// Whether the invocation selected <paramref name="mode"/>, a flag of its command; always, when
-    /// there's no mode.
+    /// Whether the invocation selected <paramref name="mode"/>: a flag of its command, or an option
+    /// and the value it was given, such as <c>--entity title</c>; always, when there's no mode.
     /// </summary>
-    private static bool IsInMode(ParseResult parseResult, string? mode) =>
-        mode is null
-        || (parseResult.CommandResult.Command.Options.OfType<Option<bool>>().FirstOrDefault(option => option.Name == mode)
-                is { } flag
-            && parseResult.GetValue(flag));
+    private static bool IsInMode(ParseResult parseResult, string? mode)
+    {
+        if (mode is null)
+        {
+            return true;
+        }
+
+        var parts = mode.Split(' ', 2);
+        return parseResult.CommandResult.Command.Options.FirstOrDefault(option => option.Name == parts[0]) switch
+        {
+            Option<bool> flag when parts.Length == 1 => parseResult.GetValue(flag),
+            Option<string> option when parts.Length == 2 =>
+                string.Equals(parseResult.GetValue(option)?.Trim(), parts[1], StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+    }
 
     /// <summary>What stands in for an omitted inline value: <c>&lt;body&gt;</c> for <c>--body</c>.</summary>
     private static string Placeholder(string option) => $"<{option.TrimStart('-')}>";
 
     /// <summary>
     /// The invocation as a command line, quoted for the shell it's likely to be pasted into, with
-    /// the global <paramref name="option"/> right after the command name: anywhere later, it could
-    /// follow a <c>--</c> and be read as an argument. An inline request body, such as a
+    /// <paramref name="option"/> at the end, or before a <c>--</c>, after which it would be read as
+    /// an argument. An inline request body, such as a
     /// <c>--body</c> or <c>--statements</c> value, isn't repeated, since it goes to stderr and a
     /// request body can hold secrets: a placeholder such as <c>&lt;body&gt;</c> stands in for it,
     /// and <c>Omitted</c> names each option left out.
@@ -485,10 +511,18 @@ internal static class ContextResolver
             .Where(candidate => InlineBodyOptions.Contains(candidate.Name))
             .ToList();
         var tokens = parseResult.Tokens;
-        var arguments = new List<string> { option, ShellQuoting.Quote(value) };
+        var arguments = new List<string>();
         var omitted = new List<string>();
+        var target = new[] { option, ShellQuoting.Quote(value) };
+        var added = false;
         for (var index = 0; index < tokens.Count; index++)
         {
+            if (tokens[index].Type == TokenType.DoubleDash && !added)
+            {
+                arguments.AddRange(target);
+                added = true;
+            }
+
             arguments.Add(ShellQuoting.Quote(tokens[index].Value));
             if (tokens[index].Type == TokenType.Option
                 && bodies.FirstOrDefault(body => tokens[index].Value == body.Name || body.Aliases.Contains(tokens[index].Value))
@@ -504,6 +538,11 @@ internal static class ContextResolver
 
                 index++;
             }
+        }
+
+        if (!added)
+        {
+            arguments.AddRange(target);
         }
 
         return ($"{CliIdentity.CommandName} {string.Join(' ', arguments)}", omitted);

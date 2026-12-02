@@ -7,6 +7,7 @@ using Moq;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -25,7 +26,7 @@ public class LogoutCommandTests
         var (exitCode, stdout, stderr) = await RunLogoutAsync(mockAuth.Object);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal($"Signed out dev@example.com.{Environment.NewLine}", stdout);
+        Assert.Equal($"✓ Signed out  dev@example.com{Environment.NewLine}", stdout);
         Assert.Empty(stderr);
     }
 
@@ -40,8 +41,24 @@ public class LogoutCommandTests
         var (exitCode, stdout, stderr) = await RunLogoutAsync(mockAuth.Object);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal($"No account is currently signed in.{Environment.NewLine}", stdout);
+        Assert.Equal($"· Signed out  No account was signed in{Environment.NewLine}", stdout);
         Assert.Empty(stderr);
+    }
+
+    [Fact]
+    public async Task LogoutCommand_WithSeveralAccounts_NamesThemAndCountsThem()
+    {
+        var mockAuth = CreateMockAuthService();
+        mockAuth
+            .Setup(auth => auth.LogoutAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LogoutResult(2, ["dev@nodpublishers.com", "test@nodpublishers.com"]));
+
+        var (exitCode, stdout, _) = await RunLogoutAsync(mockAuth.Object);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            $"✓ Signed out  dev@nodpublishers.com · test@nodpublishers.com  2 accounts{Environment.NewLine}",
+            stdout);
     }
 
     [Fact]
@@ -56,7 +73,7 @@ public class LogoutCommandTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.Equal($"Logout failed: simulated failure{Environment.NewLine}", stderr);
+        Assert.Equal($"✗ Error       Logout failed: simulated failure{Environment.NewLine}", stderr);
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunLogoutAsync(AuthenticationService authService)
@@ -67,6 +84,7 @@ public class LogoutCommandTests
         using var errorWriter = new StringWriter();
         Console.SetOut(outWriter);
         Console.SetError(errorWriter);
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
 
         try
         {

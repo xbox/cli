@@ -66,7 +66,8 @@ internal static class CommandLineExperience
         helpCommand.Arguments.Add(pathArgument);
         helpCommand.WithMetadata(new CommandMetadata(
             Category: HelpCategory.Support,
-            Examples: ["xbox help", "xbox help playfab mps build list"]));
+            Examples: ["xbox help", "xbox help playfab mps build list"],
+            Terminal: Terminal.TerminalView.Rendered));
 
         helpCommand.Action = new HelpRenderingAction(parseResult =>
         {

@@ -5,8 +5,10 @@ using System.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.CommandLine;
 using System.Text;
+using System.Text.Json;
 using XboxDevCLI.PlayFab.Generated.CloudScript;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -226,6 +228,15 @@ internal static class CloudScriptFunctionCommandFactory
                 ListQueuedFunctionsPath,
                 ListEventHubFunctionsPath,
             ],
+            Output: "A row for each function, with its name, trigger, and the queue, event hub, or URL it's "
+                + "reached at. A URL is shown without its query, which can hold the function key. "
+                + "--output json writes the response as JSON, with each function's full address.",
+            Terminal: TerminalView.Collection(
+                nameof(ListFunctionsResult.Functions),
+                "function",
+                TerminalColumn.Of("NAME", nameof(FunctionModel.FunctionName), 32),
+                new TerminalColumn("TRIGGER", Trigger, 10),
+                new TerminalColumn("ADDRESS", Address, 60)),
             Examples:
             [
                 "xbox playfab cloudscript function list --output table",
@@ -321,8 +332,9 @@ internal static class CloudScriptFunctionCommandFactory
             // which is a production mutation to the wrong endpoint.
             if (!string.Equals(type, "http", StringComparison.Ordinal))
             {
-                Console.Error.WriteLine(
-                    $"Unsupported --type '{type}'. Supported trigger types: {string.Join(", ", RegisterFunctionTypes)}.");
+                ErrorWriter.WriteMessage(
+                    $"Unsupported --type '{type}'. Supported trigger types: {string.Join(", ", RegisterFunctionTypes)}.",
+                    Console.Error);
                 return 1;
             }
 
@@ -336,12 +348,12 @@ internal static class CloudScriptFunctionCommandFactory
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Console.Error.WriteLine(ex.Message);
+                    ErrorWriter.WriteMessage(ex.Message, Console.Error);
                     return 1;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    Console.Error.WriteLine("Canceled while reading the function key. Nothing was registered.");
+                    ErrorWriter.WriteMessage("Canceled while reading the function key. Nothing was registered.", Console.Error);
                     return 1;
                 }
             }
@@ -352,6 +364,12 @@ internal static class CloudScriptFunctionCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [RegisterHttpFunctionPath],
+            Output: "The function registered, and the URL it's reached at, without its key. "
+                + "--output json writes the response, which is empty, as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Registered",
+                Line.Styled(context.ParseResult?.GetValue(nameOption) ?? "Function", StyleNames.GridValueSubject),
+                context.ParseResult?.GetValue(urlOption) is { } url ? WithoutQuery(url) : null)),
             Examples:
             [
                 "xbox playfab cloudscript function register --type http --name MatchWebhook " +
@@ -417,6 +435,10 @@ internal static class CloudScriptFunctionCommandFactory
         // function in Azure.
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UnregisterFunctionPath],
+            Output: "The function unregistered. --output json writes the response, which is empty, as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Unregistered",
+                Line.Styled(context.ParseResult?.GetValue(nameOption) ?? "Function", StyleNames.GridValueSubject))),
             Examples:
             [
                 "xbox playfab cloudscript function unregister --name MatchWebhook --playfab-title-id ABC123",
@@ -444,5 +466,45 @@ internal static class CloudScriptFunctionCommandFactory
         };
 
         return RunAsync(client, UnregisterFunctionPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
+    }
+
+    // The four list operations return different models; only ListFunctions names the trigger, so
+    // the others' is read from the field each one has.
+    private static Line Trigger(JsonElement function) =>
+        TerminalValues.Read(function, nameof(FunctionModel.TriggerType)) is { ValueKind: JsonValueKind.String } trigger ? TerminalValues.Text(trigger)
+        : TerminalValues.Read(function, nameof(HttpFunctionModel.FunctionUrl)) is not null ? Line.Plain(nameof(TriggerType.HTTP))
+        : TerminalValues.Read(function, nameof(QueuedFunctionModel.QueueName)) is not null ? Line.Plain(nameof(TriggerType.Queue))
+        : TerminalValues.Read(function, nameof(EventHubFunctionModel.EventHubName)) is not null ? Line.Plain(nameof(TriggerType.EventHub))
+        : TerminalValues.Missing;
+
+    // A function's URL without its query, which can carry the function key, or its queue or event
+    // hub. Never a connection string, which holds a storage key.
+    private static Line Address(JsonElement function)
+    {
+        foreach (var field in new[] { nameof(HttpFunctionModel.FunctionUrl), nameof(FunctionModel.FunctionAddress) })
+        {
+            if (TerminalValues.Read(function, field) is { ValueKind: JsonValueKind.String } address
+                && Uri.TryCreate(address.GetString(), UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+            {
+                return Line.Plain(WithoutQuery(address.GetString()!));
+            }
+        }
+
+        foreach (var field in new[] { nameof(QueuedFunctionModel.QueueName), nameof(EventHubFunctionModel.EventHubName) })
+        {
+            if (TerminalValues.Read(function, field) is { ValueKind: JsonValueKind.String } name)
+            {
+                return TerminalValues.Text(name);
+            }
+        }
+
+        return TerminalValues.Missing;
+    }
+
+    private static string WithoutQuery(string url)
+    {
+        var end = url.IndexOfAny(['?', '#']);
+        return end < 0 ? url : url[..end];
     }
 }

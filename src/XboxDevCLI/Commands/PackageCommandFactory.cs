@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -61,6 +62,70 @@ internal static class PackageCommandFactory
 
     internal static TableView PackageTableView { get; } = TableView.Record(PackageColumns);
 
+    /// <summary>The packages of a game, a row each, with whether each is ready for a playtest.</summary>
+    internal static TerminalView PackageListTerminalView { get; } = TerminalView.Collection(
+        XboxPartnerPackage.Collection,
+        "package",
+        TerminalColumn.Of("PLATFORM", Camel(nameof(XboxPartnerPackage.Platform)), 12),
+        TerminalColumn.Of("VERSION", Camel(nameof(XboxPartnerPackage.Version)), 16),
+        TerminalColumn.Of("STATE", Camel(nameof(XboxPartnerPackage.ProcessingState)), 14),
+        new TerminalColumn("PLAYTEST", Readiness, 16),
+        TerminalColumn.Of("PACKAGE ID", Camel(nameof(XboxPartnerPackage.Id)), 38));
+
+    /// <summary>One package, as labeled fields.</summary>
+    internal static TerminalView PackageTerminalView { get; } = TerminalView.Rows(context =>
+    [
+        StatusRow.Field("Package ID", Field(context.Payload, nameof(XboxPartnerPackage.Id)).In(StyleNames.GridValueSubject)),
+        StatusRow.Field("Platform", Field(context.Payload, nameof(XboxPartnerPackage.Platform))),
+        StatusRow.Field("Version", Field(context.Payload, nameof(XboxPartnerPackage.Version))),
+        StatusRow.Field("State", Field(context.Payload, nameof(XboxPartnerPackage.ProcessingState))),
+        StatusRow.Field("Playtest", Readiness(context.Payload)),
+        StatusRow.Field("Validation", Line.Join([
+            TerminalValues.Count(CountSeverity(context.Payload, "Error"), "error"),
+            TerminalValues.Count(CountSeverity(context.Payload, "Warning"), "warning"),
+        ])),
+        StatusRow.Field("Created", TerminalValues.Read(context.Payload, Camel(nameof(XboxPartnerPackage.CreatedAt))) is { ValueKind: JsonValueKind.String } created
+            ? TerminalValues.Time(created)
+            : TerminalValues.Missing),
+    ]);
+
+    private static Line Field(JsonElement package, string name) =>
+        TerminalValues.Read(package, Camel(name)) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
+
+    /// <summary>
+    /// Whether a package is ready for a playtest: processed, with no validation errors, and
+    /// available for playtests. Otherwise, the first of those it isn't.
+    /// </summary>
+    private static Line Readiness(JsonElement package)
+    {
+        var state = TerminalValues.Read(package, Camel(nameof(XboxPartnerPackage.ProcessingState)));
+        if (state is not { ValueKind: JsonValueKind.String } processed || processed.GetString() != "Processed")
+        {
+            return "Not processed";
+        }
+
+        var errors = CountSeverity(package, "Error");
+        if (errors > 0)
+        {
+            return TerminalValues.Count(errors, "error");
+        }
+
+        return TerminalValues.Read(package, Camel(nameof(XboxPartnerPackage.IsAvailableForPlaytest))) is { ValueKind: JsonValueKind.True }
+            ? "Ready"
+            : "Not available";
+    }
+
+    private static int CountSeverity(JsonElement package, string severity) =>
+        TerminalValues.Read(package, Camel(nameof(XboxPartnerPackage.ValidationItems))) is { ValueKind: JsonValueKind.Array } items
+            ? items.EnumerateArray().Count(item =>
+                item.ValueKind == JsonValueKind.Object
+                && item.TryGetProperty("severity", out var value)
+                && value.ValueKind == JsonValueKind.String
+                && value.GetString() == severity)
+            : 0;
+
     private static Command CreateListCommand(Func<IConfiguration, XboxPartnerClient>? clientFactory)
     {
         var game = XboxPartnerGameResolver.CreateGameOptions();
@@ -88,13 +153,14 @@ internal static class PackageCommandFactory
 
                     if (listing.PackageSetId is null)
                     {
-                        Console.Error.WriteLine($"Game {storeId} has no Main branch, so it has no packages.");
+                        ErrorWriter.WriteWarning($"Game {storeId} has no Main branch, so it has no packages.", Console.Error);
                     }
 
                     foreach (string missing in listing.MissingPackageIds)
                     {
-                        Console.Error.WriteLine(
-                            $"Package {XboxPartnerCommandSupport.ForTerminal(missing)} is on the Main branch but couldn't be found, so it's left out.");
+                        ErrorWriter.WriteWarning(
+                            $"Package {XboxPartnerCommandSupport.ForTerminal(missing)} is on the Main branch but couldn't be found, so it's left out.",
+                            Console.Error);
                     }
 
                     WriteOutput(listing.Json, OutputOptions.From(result));
@@ -103,25 +169,28 @@ internal static class PackageCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "The packages on the Main branch of the game chosen by --store-id or --xbox-title-id, for the seller selected by " +
+            Scope: "The packages on the Main branch of the game chosen by --store-id or --title-id, for the seller selected by " +
                 "--seller-id, XBOX_SELLER_ID, or 'context set', or your only seller.",
-            Output: "A JSON object with the Main branch's packageSetId and a packages array holding every package with every field the service returns, " +
+            Output: "Each package's platform, version, processing state, whether it's ready for a playtest, and ID, a row each. " +
+                "--output json writes a JSON object with the Main branch's packageSetId and a packages array holding every package with every field the service returns, " +
                 "including id, version, platform, processingState, isAvailableForPlaytest, and validationItems. " +
-                "Table output has PACKAGE ID, VERSION, PLATFORM, STATE, ERRORS, PLAYTEST, and CREATED columns. " +
+                "--output table has PACKAGE ID, VERSION, PLATFORM, STATE, ERRORS, PLAYTEST, and CREATED columns. " +
                 ErrorsColumnHelp,
             Examples:
             [
                 "xbox package list --store-id 9N0000000000",
-                "xbox package list --xbox-title-id 1234ABCD --output table",
+                "xbox package list --title-id 1234ABCD --output table",
                 "xbox package list --store-id 9N0000000000 --seller-id 1234567 --output json-compact",
             ],
             LearnMore:
             [
                 "A package is ready for a playtest when processingState is Processed, validationItems contains no item with severity Error, " +
-                "and isAvailableForPlaytest is true. In table output, that's STATE Processed, ERRORS 0, and PLAYTEST true. " +
+                "and isAvailableForPlaytest is true. By default, PLAYTEST shows Ready, or the first of those the package isn't. " +
+                "In table output, that's STATE Processed, ERRORS 0, and PLAYTEST true. " +
                 "To read the validation messages, use JSON output.",
             ],
-            Table: PackageListTableView));
+            Table: PackageListTableView,
+            Terminal: PackageListTerminalView));
     }
 
     private static Command CreateGetCommand(Func<IConfiguration, XboxPartnerClient>? clientFactory)
@@ -158,16 +227,19 @@ internal static class PackageCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One package of the game chosen by --store-id or --xbox-title-id, for the seller selected by " +
+            Scope: "One package of the game chosen by --store-id or --title-id, for the seller selected by " +
                 "--seller-id, XBOX_SELLER_ID, or 'context set', or your only seller.",
-            Output: "The package as a JSON object with every field the service returns. Table output has one row " +
+            Output: "The package's ID, platform, version, processing state, whether it's ready for a playtest, how many "
+                + "validation errors and warnings it has, and when it was created. --output json writes the package as a "
+                + "JSON object with every field the service returns. --output table has one row " +
                 "with PACKAGE ID, VERSION, PLATFORM, STATE, ERRORS, PLAYTEST, and CREATED columns. " + ErrorsColumnHelp,
             Examples:
             [
                 "xbox package get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000",
-                "xbox package get 11111111-2222-3333-4444-555555555555 --xbox-title-id 1234ABCD --output table",
+                "xbox package get 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --output table",
             ],
-            Table: PackageTableView));
+            Table: PackageTableView,
+            Terminal: PackageTerminalView));
     }
 
     private static void WriteOutput(string json, OutputOptions output)
@@ -179,7 +251,7 @@ internal static class PackageCommandFactory
             return;
         }
 
-        Console.WriteLine(Program.FormatOutput(json, output.IsCompact, dataOnly: false));
+        ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -234,8 +306,7 @@ internal static class PackageCommandFactory
     {
         if (exception is XboxPartnerApiException api && Hint(api) is { } hint)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(api.CorrelationId, Console.Error);
-            XboxPartnerCommandSupport.WriteGatewayError(api, result, hint);
+            XboxPartnerCommandSupport.WriteGatewayError(api, result, hint, api.CorrelationId);
             return;
         }
 
@@ -257,7 +328,7 @@ internal static class PackageCommandFactory
                 "'xbox context set', and find your sellers with 'xbox seller list'.",
             XboxPartnerPackageErrors.MainPackageSetNotFound => "The game has no Main branch in Partner Center.",
             _ when exception.StatusCode == HttpStatusCode.Forbidden =>
-                "Check that --store-id or --xbox-title-id names a game of this seller, and that you have " +
+                "Check that the Store ID or XBOX title ID names a game of this seller, and that you have " +
                 "Partner Center's Packages Read permission on it.",
             _ => null,
         };
@@ -277,7 +348,7 @@ internal static class PackageCommandFactory
         if (sellerId is null && result.GetValue(game.TitleId) is not null)
         {
             throw new InvalidOperationException(
-                "Finding a game by --xbox-title-id needs a seller. Pass --seller-id, or choose the game with --store-id.");
+                "Finding a game by its XBOX title ID needs a seller. Pass --seller-id, or choose the game with --store-id.");
         }
 
         return XboxPartnerGameResolver.ResolveStoreIdAsync(

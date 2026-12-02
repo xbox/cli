@@ -40,11 +40,15 @@ The CLI can't delete an audience or change its type; do that in Partner Center.
 | `--dry-run` | `update` | No | Show the changes without making them. See [Previewing an update](#previewing-an-update). |
 | `--seller-id <id>` | all | If not saved | Partner Center seller ID. See [Context](context.md). |
 | `--base-url <url>` | all | No | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 ## Output
 
-`audience get` writes one audience:
+By default, `audience get` shows the audience's name, type, and ID, how many members it has, and
+each member. `audience list` shows each audience's name, type, and ID, a row each, and `create` and
+`update` show the audience's name, how many members it has, its type, and its ID.
+
+With `--output json`, `audience get` writes one audience:
 
 ```json
 {
@@ -155,21 +159,21 @@ the members it adds and removes before it asks:
 
 ```console
 $ xbox audience update 1152921504606846976 --members-file testers.txt --seller-id 1234567
-Changing audience 1152921504606846976 under seller 1234567:
-  Replacing its 1 member with 2 members: 1 added, 0 removed.
-    + tester@nodpublishers.com
-
-Change this audience? [y/N]:
+· Change      Changing audience 1152921504606846976 under seller 1234567:
+              Replacing its 1 member with 2 members: 1 added, 0 removed.
+                + tester@nodpublishers.com
+? Confirm     Change this audience?       [y/N]
 ```
 
 The prompt lists up to 10 added and 10 removed members. `--confirm` skips the preview along with
 the question.
 
-`--dry-run` reads the audience and writes the changes the update would make, without changing
-the audience or asking:
+`--dry-run` reads the audience and shows the changes the update would make, without changing
+the audience or asking: the rename, the member counts before and after, and each member added and
+removed. With `--output json`, it writes the changes as JSON:
 
 ```bash
-xbox audience update 1152921504606846976 --name "Nod Arena beta testers" --members-file testers.txt --dry-run
+xbox audience update 1152921504606846976 --name "Nod Arena beta testers" --members-file testers.txt --dry-run --output json
 ```
 
 ```json
@@ -240,9 +244,10 @@ again:
 
 ## Errors
 
-Errors go to stderr as text, whatever `--output` is, with the correlation ID, guidance for the
-HTTP status, and the service's error detail when there is one. `--verbose` adds the service's
-response, which can include members. The wording might change between releases.
+Errors go to stderr with guidance for the HTTP status, then the status, the service's error detail
+when there is one, and the correlation ID, a row each, whatever `--output` is. `--verbose` adds
+the service's response, which can include members.
+The wording might change between releases.
 
 A 403 can mean a missing permission, that you don't belong to the seller, or that playtests
 aren't enabled for it. On `list` and `get`, and when `update` reads the audience to show its

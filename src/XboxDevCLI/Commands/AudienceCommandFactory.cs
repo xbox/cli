@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -83,11 +84,12 @@ internal static partial class AudienceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "Audiences of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "A JSON object with an audiences array of audience objects, each as the service returns " +
+            Output: "Each audience's name, type, and ID, a row each. --output json writes a JSON object with an " +
+                "audiences array of audience objects, each as the service returns " +
                 "it, such as name, id, dnaTags, sellerId, groupType, and groupUsage, but without members. A " +
                 "list doesn't read members; use 'xbox audience get' for them. With --name, only audiences " +
-                "whose name contains the text, ignoring case; none matching is an empty array. Table " +
-                "output has ID, NAME, and TYPE columns.",
+                "whose name contains the text, ignoring case; none matching is an empty array. --output table " +
+                "has ID, NAME, and TYPE columns.",
             Examples:
             [
                 "xbox audience list",
@@ -99,7 +101,8 @@ internal static partial class AudienceCommandFactory
             [
                 "Pass a listed id to 'xbox audience get', unchanged, to read the audience's members.",
             ],
-            Table: XboxPartnerCommandSupport.AudienceTableView));
+            Table: XboxPartnerCommandSupport.AudienceTableView,
+            Terminal: ListView));
     }
 
     private static Command CreateGetCommand(Func<IConfiguration, XboxPartnerClient>? clientFactory)
@@ -155,8 +158,9 @@ internal static partial class AudienceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "One audience of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The audience as a JSON object as the service returns it, such as name, id, members, " +
-                "dnaTags, sellerId, groupType, and groupUsage. Table output has ID, NAME, TYPE, MEMBERS, and " +
+            Output: "The audience's name, type, and ID, how many members it has, and each member. --output json " +
+                "writes the audience as a JSON object as the service returns it, such as name, id, members, " +
+                "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and " +
                 "MEMBER columns, with a row per member, where MEMBERS is the number of members returned. An " +
                 "audience with no members has one row, with 0 under MEMBERS and '-' under MEMBER. With --members-only, " +
                 "text with one member per line, and nothing for an audience with no members.",
@@ -173,7 +177,60 @@ internal static partial class AudienceCommandFactory
                 "To add or remove a member, save the output of --members-only to a file, edit it, and pass it to " +
                     "'xbox audience update --members-file'.",
             ],
-            Table: XboxPartnerCommandSupport.AudienceDetailTableView));
+            Table: XboxPartnerCommandSupport.AudienceDetailTableView,
+            Terminal: GetView));
+    }
+
+    /// <summary>The audiences of a seller, a row each.</summary>
+    private static TerminalView ListView { get; } = TerminalView.Collection(
+        "audiences",
+        "audience",
+        TerminalColumn.Of("NAME", "name", 40),
+        TerminalColumn.Of("TYPE", "groupType", 12),
+        TerminalColumn.Of("AUDIENCE ID", "id", 36));
+
+    /// <summary>One audience: its name, type, and ID, then its members.</summary>
+    private static TerminalView GetView { get; } = TerminalView.Rows(context =>
+        [
+            StatusRow.Field("Name", Text(context.Payload, "name").In(StyleNames.GridValueSubject)),
+            StatusRow.Field("Type", Text(context.Payload, "groupType")),
+            StatusRow.Field("Audience ID", Text(context.Payload, "id")),
+            .. MemberRows(context.Payload),
+        ]);
+
+    /// <summary>An audience a write changed: <paramref name="change"/>, its name, and how many members it has, then its type and ID.</summary>
+    private static TerminalView Changed(string change) => TerminalView.Outcome(
+        context => StatusRow.Done(
+            change,
+            Text(context.Payload, "name").In(StyleNames.GridValueSubject),
+            MemberCount(context.Payload)),
+        context =>
+        [
+            StatusRow.Field("Type", Text(context.Payload, "groupType")),
+            StatusRow.Field("Audience ID", Text(context.Payload, "id")),
+        ]);
+
+    private static Line Text(JsonElement audience, string property) =>
+        TerminalValues.Read(audience, property) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
+
+    private static Line MemberCount(JsonElement audience) =>
+        TerminalValues.Read(audience, "members") is { ValueKind: JsonValueKind.Array } members
+            ? TerminalValues.Count(members.GetArrayLength(), "member")
+            : TerminalValues.Missing;
+
+    // How many members an audience has, and then each member, a row each.
+    private static IEnumerable<StatusRow> MemberRows(JsonElement audience)
+    {
+        yield return StatusRow.Field("Members", MemberCount(audience));
+        if (TerminalValues.Read(audience, "members") is { ValueKind: JsonValueKind.Array } members)
+        {
+            foreach (var member in members.EnumerateArray())
+            {
+                yield return StatusRow.Field(string.Empty, TerminalValues.Text(member));
+            }
+        }
     }
 
     // memberCount counts only the members in the response, which a list never reads, so it isn't output.
@@ -207,7 +264,7 @@ internal static partial class AudienceCommandFactory
             return;
         }
 
-        Console.WriteLine(Program.FormatOutput(json.ToJsonString(), output.IsCompact, dataOnly: false));
+        ResultWriter.Write(json.ToJsonString(), output, Console.Out, Console.Error, envelope: false);
     }
 
     private static async Task<int> ExecuteAsync(

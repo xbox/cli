@@ -9,6 +9,7 @@ using System.Text.Json;
 using XboxDevCLI.PlayFab.Generated.Data;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -77,35 +78,19 @@ internal static class FileCommandFactory
         return (DeleteFilesPath, request);
     }
 
-    private static Option<string> CreateEntityIdOption() => new("--entity-id")
-    {
-        Description = "Entity ID (e.g., a player's title player account ID)",
-        Required = true,
-    };
-
-    private static Option<string> CreateEntityTypeOption() => new("--entity-type")
-    {
-        Description = "Entity type (e.g., title_player_account, title, character)",
-        Required = true,
-    };
+    private const string EntityPurpose = "The entity whose files to use";
 
     private static Command CreateListCommand()
     {
-        var entityIdOption = CreateEntityIdOption();
-        var entityTypeOption = CreateEntityTypeOption();
-
-        var command = new Command("list", "List files associated with an entity")
-        {
-            entityIdOption,
-            entityTypeOption,
-        };
+        var command = new Command("list", "List files associated with an entity");
+        var entityOptions = EntityOptions.AddTo(command, EntityPurpose, EntityRequirement.Required);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
                 RunListAsync(
                     client,
-                    parseResult.GetValue(entityIdOption)!,
-                    parseResult.GetValue(entityTypeOption)!,
+                    entity!.Value.Id,
+                    entity.Value.Type,
                     output, stdout, stderr,
                     cancellationToken)));
 
@@ -115,9 +100,23 @@ internal static class FileCommandFactory
             ApiPaths: [GetFilesPath],
             Examples:
             [
+                "xbox playfab file list --entity title_player_account/TITLEPLAYER123",
+                "xbox playfab file list --entity title_player_account/TITLEPLAYER123 --output table",
                 "xbox playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account",
-                "xbox playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account --output table",
+                "xbox playfab file list --entity title --playfab-title-id ABC123",
             ],
+            Output: "A row for each of the entity's files, with its name, size, and when it was last modified. "
+                + "--output json writes each file's metadata as JSON, keyed by file name, including its download URL.",
+            Terminal: TerminalView.Collection(
+                nameof(GetFilesResponse.Metadata),
+                "file",
+                TerminalColumn.Of("NAME", nameof(GetFileMetadata.FileName), 40),
+                new TerminalColumn("SIZE", file => TerminalValues.Read(file, nameof(GetFileMetadata.Size)) is { ValueKind: JsonValueKind.Number } size
+                    ? Line.Plain(size.TryGetInt64(out var bytes) ? Bytes(bytes) : size.GetRawText())
+                    : TerminalValues.Missing, 16),
+                new TerminalColumn("MODIFIED", file => TerminalValues.Read(file, nameof(GetFileMetadata.LastModified)) is { } time
+                    ? TerminalValues.Time(time)
+                    : TerminalValues.Missing, 24)),
             Table: new TableView(
                 nameof(GetFilesResponse.Metadata),
                 [
@@ -153,23 +152,28 @@ internal static class FileCommandFactory
             // This command has its own formatter rather than routing through the shared invoke
             // path, so it honours the declared view itself. Taking OutputOptions rather than a
             // bare format string is what makes that obligation visible in the signature.
-            stdout.WriteLine(output.TableView is null
-                ? FormatFileMetadata(response, output.IsCompact)
-                : FormatFileMetadataTable(response, output.TableView));
+            if (output.IsTerminal)
+            {
+                WriteFileMetadataTerminal(response, output, stdout, stderr);
+            }
+            else
+            {
+                stdout.WriteLine(output.TableView is null
+                    ? FormatFileMetadata(response, output.IsCompact)
+                    : FormatFileMetadataTable(response, output.TableView));
+            }
+
             return 0;
         }
         catch (PlayFabApiException ex)
         {
-            stderr.WriteLine(Program.FormatErrorOutput(ex, output.IsCompact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
     }
 
     private static Command CreateDownloadCommand()
     {
-        var entityIdOption = CreateEntityIdOption();
-        var entityTypeOption = CreateEntityTypeOption();
-
         var nameOption = new Option<string>("--name")
         {
             Description = "Name of the file to download",
@@ -183,16 +187,19 @@ internal static class FileCommandFactory
 
         var command = new Command("download", "Download a file from an entity's profile")
         {
-            entityIdOption,
-            entityTypeOption,
             nameOption,
             outputPathOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, EntityPurpose, EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption)!;
-            var entityType = parseResult.GetValue(entityTypeOption)!;
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
+            var (entityId, entityType) = (entity!.Value.Id, entity.Value.Type);
             var fileName = parseResult.GetValue(nameOption)!;
             var outputPath = parseResult.GetValue(outputPathOption);
             var output = Output.OutputOptions.From(parseResult);
@@ -203,12 +210,11 @@ internal static class FileCommandFactory
                 using var httpClient = new HttpClient();
                 return await RunDownloadAsync(
                     client, httpClient, entityId, entityType, fileName, outputPath,
-                    BuildListCommandSuggestion(parseResult, entityId, entityType),
-                    output.Format, Console.Error, cancellationToken);
+                    BuildListCommandSuggestion(parseResult, entityId, entityType), Console.Error, cancellationToken);
             }
             catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex))
             {
-                Console.Error.WriteLine($"Download failed: {TerminalText.Message(NetworkErrors.Describe(ex))}");
+                ErrorWriter.WriteMessage($"Download failed: {TerminalText.Message(NetworkErrors.Describe(ex))}", Console.Error);
                 return 1;
             }
         });
@@ -220,12 +226,13 @@ internal static class FileCommandFactory
             ApiPaths: [GetFilesPath],
             Examples:
             [
+                "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json",
+                "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json --dest backup/save.json",
                 "xbox playfab file download --entity-id TITLEPLAYER123 --entity-type title_player_account --name save.json",
-                "xbox playfab file download --entity-id TITLEPLAYER123 --entity-type title_player_account --name save.json --dest backup/save.json",
             ],
             Output: DescribeFileOperationOutput(
-                "a line such as \"Downloaded 'save.json' to '<path>' (2048 bytes).\" " +
-                "when it succeeds"),
+                "the file it downloaded, its size, and where it saved it, when it succeeds"),
+            Terminal: TerminalView.Rendered,
             SafetyDetails:
                 "Writes the downloaded bytes to the local destination, replacing an existing " +
                 "file there."));
@@ -240,8 +247,8 @@ internal static class FileCommandFactory
         "Writes nothing to stdout. On stderr, writes " + stderrMessages +
         ". Messages are for people and may change, so scripts should check the exit " +
         "code: 0 on success, or nonzero on failure, with the error on stderr. --output and " +
-        "--data-only don't change the success output; --output json-compact puts a PlayFab " +
-        "error on one line, and --output table is refused. Use 'file list' to get the files' " +
+        "--data-only don't change the success output; --output json writes a PlayFab error as " +
+        "JSON, and --output table is refused. Use 'file list --output json' to get the files' " +
         "metadata as JSON.";
 
     /// <summary>
@@ -251,8 +258,9 @@ internal static class FileCommandFactory
     /// </summary>
     internal static string BuildListCommandSuggestion(
         ParseResult parseResult, string entityId, string entityType) =>
-        $"{BuildRecoveryCommandPrefix(parseResult)} playfab file list " +
-        $"--entity-id {ShellQuoting.Quote(entityId)} --entity-type {ShellQuoting.Quote(entityType)}";
+        $"{CliIdentity.CommandName} playfab file list " +
+        $"--entity {ShellQuoting.Quote($"{entityType}/{entityId}")}" +
+        BuildRecoveryOptions(parseResult);
 
     /// <summary>
     /// Executes the "file download" logic against an already-constructed
@@ -271,7 +279,6 @@ internal static class FileCommandFactory
         string fileName,
         string? outputPath,
         string listCommand,
-        string outputFormat,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
@@ -292,7 +299,7 @@ internal static class FileCommandFactory
             if (!dataElement.TryGetProperty("Metadata", out var metadata) ||
                 metadata.ValueKind != JsonValueKind.Object)
             {
-                stderr.WriteLine("Error: No files found on this entity.");
+                ErrorWriter.WriteMessage("No files found on this entity.", stderr);
                 return 1;
             }
 
@@ -300,15 +307,14 @@ internal static class FileCommandFactory
             // unbounded and come from PlayFab unsanitized.
             if (!metadata.TryGetProperty(fileName, out var fileEntry))
             {
-                stderr.WriteLine($"Error: File '{fileName}' not found on this entity. To see its files, run:");
-                stderr.WriteLine($"  {listCommand}");
+                ErrorWriter.WriteMessage($"File '{fileName}' not found on this entity. To see its files, run:\n{listCommand}", stderr);
                 return 1;
             }
 
             if (!fileEntry.TryGetProperty("DownloadUrl", out var urlElement) ||
                 urlElement.ValueKind != JsonValueKind.String)
             {
-                stderr.WriteLine($"Error: No download URL available for '{fileName}'.");
+                ErrorWriter.WriteMessage($"No download URL available for '{fileName}'.", stderr);
                 return 1;
             }
 
@@ -320,7 +326,7 @@ internal static class FileCommandFactory
             TelemetryRecorder.RecordResponseStatus((int)downloadResponse.StatusCode);
             if (!downloadResponse.IsSuccessStatusCode)
             {
-                stderr.WriteLine($"Error: Download failed with HTTP {(int)downloadResponse.StatusCode}.");
+                ErrorWriter.WriteMessage($"Download failed with HTTP {(int)downloadResponse.StatusCode}.", stderr);
                 return 1;
             }
 
@@ -337,20 +343,22 @@ internal static class FileCommandFactory
                 bytesWritten = fileStream.Length;
             }
 
-            stderr.WriteLine($"Downloaded '{fileName}' to '{resolvedOutputPath}' ({bytesWritten} bytes).");
+            WriteRows(
+                stderr,
+                StatusRow.Done("Downloaded", Line.Styled(fileName, StyleNames.GridValueSubject), Bytes(bytesWritten)),
+                StatusRow.Field("Saved to", resolvedOutputPath));
             return 0;
         }
         catch (PlayFabApiException ex)
         {
-            var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             // The transfer timed out. Ctrl-C isn't caught, so it stops the command quietly.
             TelemetryRecorder.RecordError(TelemetryErrorTypes.Transport);
-            stderr.WriteLine($"Download failed: {ex.Message}");
+            ErrorWriter.WriteMessage($"Download failed: {ex.Message}", stderr);
             return 1;
         }
     }
@@ -463,9 +471,6 @@ internal static class FileCommandFactory
 
     private static Command CreateUploadCommand()
     {
-        var entityIdOption = CreateEntityIdOption();
-        var entityTypeOption = CreateEntityTypeOption();
-
         var fileOption = new Option<string>("--file")
         {
             Description = "Path to the local file to upload",
@@ -479,16 +484,19 @@ internal static class FileCommandFactory
 
         var command = new Command("upload", "Upload a file to an entity's profile")
         {
-            entityIdOption,
-            entityTypeOption,
             fileOption,
             nameOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, EntityPurpose, EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption)!;
-            var entityType = parseResult.GetValue(entityTypeOption)!;
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
+            var (entityId, entityType) = (entity!.Value.Id, entity.Value.Type);
             var filePath = parseResult.GetValue(fileOption)!;
             var remoteName = parseResult.GetValue(nameOption);
             var output = Output.OutputOptions.From(parseResult);
@@ -498,13 +506,12 @@ internal static class FileCommandFactory
                 using var client = PlayFabCommandHelper.CreateClient(parseResult);
                 using var httpClient = new HttpClient();
                 return await RunUploadAsync(
-                    client, httpClient, entityId, entityType, filePath, remoteName,
-                    output.Format, BuildRecoveryCommandPrefix(parseResult),
+                    client, httpClient, entityId, entityType, filePath, remoteName, BuildRecoveryOptions(parseResult),
                     Console.Error, cancellationToken);
             }
             catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex))
             {
-                Console.Error.WriteLine($"Upload failed: {TerminalText.Message(ex.Message)}");
+                ErrorWriter.WriteMessage($"Upload failed: {TerminalText.Message(ex.Message)}", Console.Error);
                 return 1;
             }
         });
@@ -514,11 +521,12 @@ internal static class FileCommandFactory
             Scope: "PlayFab runs the call as the title, which can add or replace any player's files.",
             Examples:
             [
+                "xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123",
                 "xbox playfab file upload --entity-id TITLEPLAYER123 --entity-type title_player_account --file save.json --playfab-title-id ABC123",
             ],
             Output: DescribeFileOperationOutput(
-                "\"Uploading source file: <path>\" when it starts, and a line such as " +
-                "\"Uploaded 'save.json' (2048 bytes).\" when it succeeds"),
+                "the local file it's uploading when it starts, and the file it uploaded and its size when it succeeds"),
+            Terminal: TerminalView.Rendered,
             SafetyDetails:
                 "PlayFab holds an upload pending from its start until it's finalized, and a pending " +
                 "upload blocks later uploads to the entity's files, including the game's own. If " +
@@ -529,28 +537,22 @@ internal static class FileCommandFactory
     }
 
     /// <summary>
-    /// The start of a follow-up command that reaches the same title with the same identity as
-    /// this invocation: <c>xbox</c>, its configuration and identity options, and the title.
+    /// The options, each with a leading space, that make a follow-up command reach the same title
+    /// with the same identity as this invocation.
     /// </summary>
-    private static string BuildRecoveryCommandPrefix(ParseResult parseResult)
-    {
-        var arguments = RecoveryCommandArguments.Create(parseResult);
-        if (parseResult.GetValue(Program.PlayFabTitleIdOption)?.Trim() is { Length: > 0 } titleId)
-        {
-            arguments.Add("--playfab-title-id");
-            arguments.Add(ShellQuoting.Quote(titleId));
-        }
-
-        return string.Join(' ', arguments);
-    }
+    private static string BuildRecoveryOptions(ParseResult parseResult) =>
+        RecoveryCommandArguments.Suffix(parseResult) +
+        (parseResult.GetSharedValue(Program.PlayFabTitleIdOption)?.Trim() is { Length: > 0 } titleId
+            ? $" --playfab-title-id {ShellQuoting.Quote(titleId)}"
+            : "");
 
     /// <summary>
     /// Executes the "file upload" logic against an already-constructed PlayFab
     /// client and a blob-transfer <see cref="HttpClient"/>. Extracted from the
     /// command action so the initiate/PUT/finalize/abort branches can be unit-tested
     /// with fake transports and a captured error stream. It takes no stdout: a
-    /// file operation writes nothing there. <c>recoveryCommandPrefix</c> starts the
-    /// follow-up commands a failure suggests, such as <c>xbox --playfab-title-id ABC123</c>.
+    /// file operation writes nothing there. <c>recoveryOptions</c> ends the follow-up
+    /// commands a failure suggests, such as <c> --playfab-title-id ABC123</c>.
     /// </summary>
     internal static async Task<int> RunUploadAsync(
         PlayFabApiClient client,
@@ -559,8 +561,7 @@ internal static class FileCommandFactory
         string entityType,
         string filePath,
         string? remoteName,
-        string outputFormat,
-        string recoveryCommandPrefix,
+        string recoveryOptions,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
@@ -568,23 +569,23 @@ internal static class FileCommandFactory
         // `-` would be uploaded.
         if (filePath == "-")
         {
-            stderr.WriteLine(
-                "Error: Uploading from stdin with '--file -' isn't implemented yet. Pass a file path to --file.");
+            ErrorWriter.WriteMessage(
+                "Uploading from stdin with '--file -' isn't implemented yet. Pass a file path to --file.",
+                stderr);
             return 1;
         }
 
         if (!File.Exists(filePath))
         {
-            stderr.WriteLine($"Error: File not found: {filePath}");
+            ErrorWriter.WriteMessage($"File not found: {filePath}", stderr);
             return 1;
         }
 
         var resolvedFilePath = Path.GetFullPath(filePath);
-        stderr.WriteLine($"Uploading source file: {resolvedFilePath}");
+        WriteRows(stderr, StatusRow.Info("Source", resolvedFilePath));
 
         var fileName = remoteName ?? Path.GetFileName(resolvedFilePath);
         var entity = new EntityKey { Id = entityId, Type = entityType };
-        var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
 
         // Step 1: Initiate the upload. From here until it's finalized, PlayFab holds it pending,
         // and a pending upload blocks every later upload to the entity's files.
@@ -603,7 +604,7 @@ internal static class FileCommandFactory
         }
         catch (PlayFabApiException ex)
         {
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
 
             // PlayFab may have started the upload, but without the profile version its response
             // carries, a cancel could also cancel an upload the game started afterwards.
@@ -612,20 +613,20 @@ internal static class FileCommandFactory
                 stderr.WriteLine(
                     $"PlayFab may have started the upload of '{fileName}', and the CLI can't tell which upload " +
                     $"to cancel, so it leaves it alone.{Environment.NewLine}" +
-                    PendingUpload.LockedAdvice(recoveryCommandPrefix, entity, fileName));
+                    PendingUpload.LockedAdvice(recoveryOptions, entity, fileName));
             }
 
             return 1;
         }
 
         var pending = new PendingUpload(
-            client, entity, fileName, initiateResponse.ProfileVersion, recoveryCommandPrefix, stderr);
+            client, entity, fileName, initiateResponse.ProfileVersion, recoveryOptions, stderr);
 
         // Tracked from here, not from when a cancel starts: after Ctrl-C, System.CommandLine stops
         // waiting for the command after two seconds, which the transfer or finalize can outlast
         // before it gets to the cancel.
         return await ExitCleanup.Default.Track(TransferAndFinalizeAsync(
-            blobClient, initiateResponse, pending, resolvedFilePath, compact, stderr, cancellationToken));
+            blobClient, initiateResponse, pending, resolvedFilePath, stderr, cancellationToken));
     }
 
     /// <summary>
@@ -637,7 +638,6 @@ internal static class FileCommandFactory
         InitiateFileUploadsResponse initiateResponse,
         PendingUpload pending,
         string resolvedFilePath,
-        bool compact,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
@@ -646,14 +646,14 @@ internal static class FileCommandFactory
         {
             if (initiateResponse.UploadDetails == null || initiateResponse.UploadDetails.Count == 0)
             {
-                stderr.WriteLine("Error: No upload URL returned by PlayFab.");
+                ErrorWriter.WriteMessage("No upload URL returned by PlayFab.", stderr);
                 return await pending.AbortAsync(finalizeMayHaveApplied: false);
             }
 
             var uploadUrl = initiateResponse.UploadDetails[0].UploadUrl;
             if (string.IsNullOrEmpty(uploadUrl))
             {
-                stderr.WriteLine("Error: Empty upload URL returned by PlayFab.");
+                ErrorWriter.WriteMessage("Empty upload URL returned by PlayFab.", stderr);
                 return await pending.AbortAsync(finalizeMayHaveApplied: false);
             }
 
@@ -668,7 +668,7 @@ internal static class FileCommandFactory
             if (!putResponse.IsSuccessStatusCode)
             {
                 var errorBody = await putResponse.Content.ReadAsStringAsync(cancellationToken);
-                stderr.WriteLine($"Error: File upload failed with HTTP {(int)putResponse.StatusCode}: {errorBody}");
+                ErrorWriter.WriteMessage($"File upload failed with HTTP {(int)putResponse.StatusCode}: {errorBody}", stderr);
                 return await pending.AbortAsync(finalizeMayHaveApplied: false);
             }
         }
@@ -683,12 +683,14 @@ internal static class FileCommandFactory
                 TelemetryRecorder.RecordError(ex);
             }
 
-            stderr.WriteLine(ex switch
-            {
-                OperationCanceledException when cancellationToken.IsCancellationRequested => "Upload canceled.",
-                OperationCanceledException => "Upload failed: the file transfer timed out.",
-                _ => $"Upload failed: {NetworkErrors.Describe(ex)}",
-            });
+            ErrorWriter.WriteMessage(
+                ex switch
+                {
+                    OperationCanceledException when cancellationToken.IsCancellationRequested => "Upload canceled.",
+                    OperationCanceledException => "Upload failed: the file transfer timed out.",
+                    _ => $"Upload failed: {NetworkErrors.Describe(ex)}",
+                },
+                stderr);
             return await pending.AbortAsync(finalizeMayHaveApplied: false);
         }
 
@@ -708,7 +710,7 @@ internal static class FileCommandFactory
         }
         catch (PlayFabApiException ex)
         {
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
 
             // PlayFab answered with success, so the upload is finalized and nothing is pending;
             // only its response was unusable.
@@ -722,11 +724,13 @@ internal static class FileCommandFactory
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"Upload failed: {ex.Message}");
+            ErrorWriter.WriteMessage($"Upload failed: {ex.Message}", stderr);
             return await pending.AbortAsync(finalizeMayHaveApplied: true);
         }
 
-        stderr.WriteLine($"Uploaded '{pending.FileName}' ({new FileInfo(resolvedFilePath).Length} bytes).");
+        WriteRows(
+            stderr,
+            StatusRow.Done("Uploaded", Line.Styled(pending.FileName, StyleNames.GridValueSubject), Bytes(new FileInfo(resolvedFilePath).Length)));
         return 0;
     }
 
@@ -739,7 +743,7 @@ internal static class FileCommandFactory
         EntityKey Entity,
         string FileName,
         double ProfileVersion,
-        string RecoveryCommandPrefix,
+        string RecoveryOptions,
         TextWriter Stderr)
     {
         /// <summary>
@@ -816,10 +820,10 @@ internal static class FileCommandFactory
 
         private string CheckFinalizeAdvice() =>
             $"To check whether '{FileName}' changed, run:" +
-            $"{Environment.NewLine}  {RecoveryCommandPrefix} playfab file list " +
-            $"--entity-id {ShellQuoting.Quote(Entity.Id!)} --entity-type {ShellQuoting.Quote(Entity.Type!)}";
+            $"{Environment.NewLine}  {CliIdentity.CommandName} playfab file list " +
+            $"--entity {ShellQuoting.Quote($"{Entity.Type}/{Entity.Id}")}{RecoveryOptions}";
 
-        private string LockedAdvice() => LockedAdvice(RecoveryCommandPrefix, Entity, FileName);
+        private string LockedAdvice() => LockedAdvice(RecoveryOptions, Entity, FileName);
 
         /// <summary>
         /// Says a pending upload of <paramref name="fileName"/> blocks later uploads, and prints the
@@ -831,7 +835,7 @@ internal static class FileCommandFactory
         /// program, but not inside one piped to it. The body holds only the entity and file name
         /// from the command line, so printing it can't put a secret in a log.
         /// </remarks>
-        internal static string LockedAdvice(string recoveryCommandPrefix, EntityKey entity, string fileName)
+        internal static string LockedAdvice(string recoveryOptions, EntityKey entity, string fileName)
         {
             var body = JsonSerializer.Serialize(
                 new AbortFileUploadsRequest { Entity = entity, FileNames = new List<string> { fileName } },
@@ -840,15 +844,12 @@ internal static class FileCommandFactory
             return
                 $"If the upload is still pending, it blocks later uploads to this entity's files, including the game's own, " +
                 $"which fail with EntityFileOperationPending. If they do, cancel it with:{Environment.NewLine}" +
-                $"  {ShellQuoting.PrintLine(body)} | {recoveryCommandPrefix} playfab api {AbortFileUploadsPath} --body-file -";
+                $"  {ShellQuoting.PrintLine(body)} | {CliIdentity.CommandName} playfab api {AbortFileUploadsPath} --body-file -{recoveryOptions}";
         }
     }
 
     private static Command CreateDeleteCommand()
     {
-        var entityIdOption = CreateEntityIdOption();
-        var entityTypeOption = CreateEntityTypeOption();
-
         var namesArgument = new Argument<string[]>("names")
         {
             Description = "Names of the files to delete",
@@ -857,18 +858,22 @@ internal static class FileCommandFactory
 
         var command = new Command("delete", "Delete files from an entity's profile")
         {
-            entityIdOption,
-            entityTypeOption,
             namesArgument,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose files to delete", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             // /File/DeleteFiles is a destructive operation. Resolve confirmation
             // (via --confirm or an interactive prompt) before calling, then pass
             // confirmedDestructive so the client's fail-closed guard allows it.
             var confirmedDestructive = parseResult.GetValue(Program.ConfirmOption)
-                || Program.ConfirmDestructiveOperation(DeleteFilesPath);
+                || await Program.ConfirmDestructiveOperationAsync(DeleteFilesPath, cancellationToken);
             if (!confirmedDestructive)
             {
                 return 1;
@@ -877,11 +882,10 @@ internal static class FileCommandFactory
             return await WithClientAsync(parseResult, cancellationToken, (client, output, _, stderr, cancellationToken) =>
                 RunDeleteAsync(
                     client,
-                    parseResult.GetValue(entityIdOption)!,
-                    parseResult.GetValue(entityTypeOption)!,
+                    entity!.Value.Id,
+                    entity.Value.Type,
                     parseResult.GetValue(namesArgument)!,
-                    confirmedDestructive,
-                    output.Format, stderr,
+                    confirmedDestructive, stderr,
                     cancellationToken));
         });
 
@@ -889,12 +893,13 @@ internal static class FileCommandFactory
             ApiPaths: [DeleteFilesPath],
             Examples:
             [
+                "xbox playfab file delete save.json --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123 --confirm",
                 "xbox playfab file delete save.json --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123 --confirm",
+                "xbox playfab file delete save.json --entity title --playfab-title-id ABC123 --confirm",
             ],
             Scope: "PlayFab runs the call as the title, which can delete any player's files.",
-            Output: DescribeFileOperationOutput(
-                "a line such as \"Deleted file: 'save.json'\" or " +
-                "\"Deleted files: 'save.json', 'settings.json'\" when it succeeds")));
+            Output: DescribeFileOperationOutput("the files it deleted, when it succeeds"),
+            Terminal: TerminalView.Rendered));
     }
 
     /// <summary>
@@ -910,7 +915,6 @@ internal static class FileCommandFactory
         string entityType,
         string[] names,
         bool confirmedDestructive,
-        string outputFormat,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
@@ -926,14 +930,17 @@ internal static class FileCommandFactory
         {
             await client.CallApiAsync(apiPath, jsonBody, confirmedDestructive: true, cancellationToken: cancellationToken);
 
-            var fileList = string.Join(", ", names.Select(n => $"'{n}'"));
-            stderr.WriteLine($"Deleted {(names.Length == 1 ? "file" : "files")}: {fileList}");
+            WriteRows(
+                stderr,
+                StatusRow.Done(
+                    "Deleted",
+                    Line.Join(names.Select(name => (Line?)Line.Plain(name))).In(StyleNames.GridValueSubject),
+                    TerminalValues.Count(names.Length, "file")));
             return 0;
         }
         catch (PlayFabApiException ex)
         {
-            var compact = outputFormat.Equals("json-compact", StringComparison.OrdinalIgnoreCase);
-            stderr.WriteLine(Program.FormatErrorOutput(ex, compact));
+            ErrorWriter.Write(ex, stderr);
             return 1;
         }
     }
@@ -985,6 +992,25 @@ internal static class FileCommandFactory
 
         return Program.FormatTableOutput(rawResponse, view);
     }
+
+    // GetFiles may omit Metadata for an entity with no files, which the list shows as empty.
+    private static void WriteFileMetadataTerminal(string rawResponse, Output.OutputOptions output, TextWriter stdout, TextWriter stderr)
+    {
+        using var doc = ParseFileMetadataResponse(rawResponse);
+        var dataElement = GetDataElement(doc.RootElement);
+        var response = dataElement.ValueKind == JsonValueKind.Object && !dataElement.TryGetProperty("Metadata", out _)
+            ? """{"data":{"Metadata":{}}}"""
+            : rawResponse;
+        ResultWriter.Write(response, output, stdout, stderr);
+    }
+
+    /// <summary>A file operation's report on stderr, as rows of the steps grid.</summary>
+    private static void WriteRows(TextWriter stderr, params StatusRow[] rows) =>
+        ResultWriter.WriteTerminal(new StatusGrid(rows, GridLayout.Steps).ToRenderable(ResultWriter.Unicode(stderr)), stderr);
+
+    /// <summary>A size in bytes, as in <c>2048 bytes</c>.</summary>
+    private static string Bytes(long count) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count} {(count == 1 ? "byte" : "bytes")}");
 
     private static JsonDocument ParseFileMetadataResponse(string rawResponse)
     {

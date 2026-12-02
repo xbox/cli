@@ -4,6 +4,8 @@
 using System.CommandLine;
 using System.Net;
 using System.Text.Json;
+using XboxDevCLI.CommandLine;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
 using Xunit;
@@ -28,8 +30,8 @@ public class DestructiveOperationGuardTests
         {
             var result = await Program.Main(new[]
             {
-                "--playfab-title-id", "ABC123",
                 "playfab", "api", "/Admin/DeleteTitle",
+                "--playfab-title-id", "ABC123",
             });
 
             Assert.Equal(1, result);
@@ -58,8 +60,8 @@ public class DestructiveOperationGuardTests
         {
             var result = await Program.Main(new[]
             {
-                "--playfab-title-id", "ABC123",
                 "playfab", "api", "/Admin\\DeleteTitle",
+                "--playfab-title-id", "ABC123",
             });
 
             Assert.Equal(1, result);
@@ -94,9 +96,9 @@ public class DestructiveOperationGuardTests
         {
             var result = await Program.Main(new[]
             {
+                "playfab", "api", "/Admin/DeleteTitle",
                 "--playfab-title-id", "ABC123",
                 "--client-id", "00000000-0000-0000-0000-000000000000",
-                "playfab", "api", "/Admin/DeleteTitle",
                 confirmFlag,
             });
 
@@ -131,8 +133,8 @@ public class DestructiveOperationGuardTests
         {
             var result = await Program.Main(new[]
             {
-                "--playfab-title-id", "ABC123",
                 "playfab", "mps", "build", "delete",
+                "--playfab-title-id", "ABC123",
                 "--body", "{\"BuildId\":\"00000000-0000-0000-0000-000000000000\"}",
             });
 
@@ -162,8 +164,8 @@ public class DestructiveOperationGuardTests
         {
             var result = await Program.Main(new[]
             {
-                "--playfab-title-id", "ABC123",
                 "playfab", "mps", "server", "shutdown",
+                "--playfab-title-id", "ABC123",
                 "--body", "{\"SessionId\":\"00000000-0000-0000-0000-000000000000\"}",
             });
 
@@ -221,7 +223,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox context set playfab-title-id <value>'.", result.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("WARNING:", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Destructive", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(apiPath, result.Stderr, StringComparison.Ordinal);
         Assert.Null(handler.LastRequest);
     }
@@ -234,10 +236,10 @@ public class DestructiveOperationGuardTests
         var handler = SuccessHandler();
 
         var result = await InvokeWithClientSeamAsync(
-            handler, ["--playfab-title-id", "ABC12", .. command, "--confirm"]);
+            handler, [.. command, "--confirm", "--playfab-title-id", "ABC12"]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.DoesNotContain("WARNING:", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Destructive", result.Stderr, StringComparison.Ordinal);
         Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
     }
 
@@ -251,31 +253,69 @@ public class DestructiveOperationGuardTests
     {
         var handler = SuccessHandler();
 
-        var result = await InvokeWithClientSeamAsync(handler, ["--playfab-title-id", "ABC12", .. command]);
+        var result = await InvokeWithClientSeamAsync(handler, [.. command, "--playfab-title-id", "ABC12"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains(
-            $"WARNING: '{apiPath}' is a destructive, irreversible operation.",
-            result.Stderr,
-            StringComparison.Ordinal);
+        Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("✗ Confirm     Not confirmed", result.Stderr, StringComparison.Ordinal);
         Assert.Empty(result.Stdout);
         Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>
+    /// With <c>--no-input</c>, a destructive command refuses even at a terminal that would answer
+    /// <c>yes</c>, names <c>--confirm</c>, and sends nothing. Without it, the same terminal is asked,
+    /// which shows the refusal came from <c>--no-input</c> rather than from a missing terminal.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DestructiveCommands))]
+    public async Task NoInput_RefusesAtATerminalAndSendsNothing(string[] command, string apiPath)
+    {
+        var handler = SuccessHandler();
+        int reads = 0;
+        var terminal = new TerminalPrompt(
+            () => true,
+            () =>
+            {
+                reads++;
+                return "yes";
+            },
+            (_, _) => throw new InvalidOperationException("Must not read a secret."));
+
+        var result = await InvokeWithClientSeamAsync(
+            handler, [.. command, "--no-input", "--playfab-title-id", "ABC12"], prompt: terminal);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("✗ Confirm     Not confirmed", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--confirm", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(0, reads);
+        Assert.Null(handler.LastRequest);
+        // --no-input ends with the invocation that passed it.
+        Assert.True(terminal.IsInteractive);
+
+        var asked = await InvokeWithClientSeamAsync(handler, [.. command, "--playfab-title-id", "ABC12"], prompt: terminal);
+
+        Assert.Equal(0, asked.ExitCode);
+        Assert.Contains("[yes/N]", asked.Stderr, StringComparison.Ordinal);
+        Assert.Equal(1, reads);
+        Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
     }
 
     /// <summary>
     /// <c>/Admin/DeleteTitle</c> deletes the title it's sent to, so that title has to be on the
     /// command line: one from saved context can change without anyone seeing it. The refusal comes
     /// before any prompt, even with <c>--confirm</c>, and spells out the command to run instead,
-    /// with the title right after <c>xbox</c>, where it still parses when the command has a
-    /// <c>--</c>.
+    /// with the title at the end, or before a <c>--</c>, after which it would be read as an
+    /// argument.
     /// </summary>
     [Theory]
     [InlineData(
         new[] { "playfab", "api", "/Admin/DeleteTitle", "--confirm" },
-        "xbox --playfab-title-id ABC12 playfab api /Admin/DeleteTitle --confirm")]
+        "xbox playfab api /Admin/DeleteTitle --confirm --playfab-title-id ABC12")]
     [InlineData(
         new[] { "playfab", "api", "--confirm", "--", "/Admin/DeleteTitle" },
-        "xbox --playfab-title-id ABC12 playfab api --confirm -- /Admin/DeleteTitle")]
+        "xbox playfab api --confirm --playfab-title-id ABC12 -- /Admin/DeleteTitle")]
     public async Task DeleteTitle_RefusesASavedTitleAndSaysWhatToRun(string[] command, string suggestion)
     {
         var handler = SuccessHandler();
@@ -285,10 +325,10 @@ public class DestructiveOperationGuardTests
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(
             [
-                "Using --playfab-title-id ABC12 from saved context.",
-                "'/Admin/DeleteTitle' acts on playfab-title-id ABC12, which comes from saved context.",
-                "The target of a destructive operation must be named on the command line. To proceed, run:",
-                "  " + suggestion,
+                "· Context     --playfab-title-id ABC12    saved context",
+                "✗ Error       '/Admin/DeleteTitle' acts on playfab-title-id ABC12, which comes from saved context.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                "                " + suggestion,
             ],
             result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.Empty(result.Stdout);
@@ -298,7 +338,7 @@ public class DestructiveOperationGuardTests
         // the path.
         var retry = Program.BuildRootCommand().Parse(suggestion.Split(' ')[1..], Program.NoResponseFileConfig);
         Assert.Empty(retry.Errors);
-        Assert.Equal("ABC12", retry.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("ABC12", retry.GetSharedValue(Program.PlayFabTitleIdOption));
         Assert.Equal(
             "/Admin/DeleteTitle",
             Assert.Single(retry.GetResult(retry.CommandResult.Command.Arguments[0])!.Tokens).Value);
@@ -321,10 +361,10 @@ public class DestructiveOperationGuardTests
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(
             [
-                "Using --playfab-title-id ABC12 from XBOX_PLAYFAB_TITLE_ID.",
-                "'/Admin/DeleteTitle' acts on playfab-title-id ABC12, which comes from XBOX_PLAYFAB_TITLE_ID.",
-                "The target of a destructive operation must be named on the command line. To proceed, run:",
-                "  xbox --playfab-title-id ABC12 playfab api /Admin/DeleteTitle --confirm",
+                "· Context     --playfab-title-id ABC12    XBOX_PLAYFAB_TITLE_ID",
+                "✗ Error       '/Admin/DeleteTitle' acts on playfab-title-id ABC12, which comes from XBOX_PLAYFAB_TITLE_ID.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                "                xbox playfab api /Admin/DeleteTitle --confirm --playfab-title-id ABC12",
             ],
             result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.Empty(result.Stdout);
@@ -353,9 +393,9 @@ public class DestructiveOperationGuardTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(
             Environment.NewLine
-            + """  xbox --playfab-title-id ABC12 playfab api '/Admin\DeleteTitle' --body <body> -y"""
+            + """                xbox playfab api '/Admin\DeleteTitle' --body <body> -y --playfab-title-id ABC12"""
             + Environment.NewLine
-            + "The --body value isn't repeated, since a request body can hold secrets; put it in place "
+            + "              The --body value isn't repeated, since a request body can hold secrets; put it in place "
             + "of <body>." + Environment.NewLine,
             result.Stderr,
             StringComparison.Ordinal);
@@ -391,7 +431,7 @@ public class DestructiveOperationGuardTests
                 : $"'{bodyFile.Replace("'", "'\"'\"'", StringComparison.Ordinal)}'";
             Assert.Equal(1, result.ExitCode);
             Assert.Contains(
-                $"  xbox --playfab-title-id ABC12 playfab api /Admin/DeleteTitle --body-file {quoted} --confirm"
+                $"  xbox playfab api /Admin/DeleteTitle --body-file {quoted} --confirm --playfab-title-id ABC12"
                 + Environment.NewLine,
                 result.Stderr,
                 StringComparison.Ordinal);
@@ -443,7 +483,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            $"Using --playfab-title-id ABC12 from {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}."
+            $"· Context     --playfab-title-id ABC12    {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}"
             + Environment.NewLine,
             result.Stderr);
         Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
@@ -468,15 +508,15 @@ public class DestructiveOperationGuardTests
             environmentTitle: fromVariable ? "ABC12" : null);
 
         const string suggestion =
-            "xbox --playfab-title-id ABC12 playfab api-policy set --policy-version 3 --statements <statements> --overwrite --confirm";
+            "xbox playfab api-policy set --policy-version 3 --statements <statements> --overwrite --confirm --playfab-title-id ABC12";
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(
             [
-                $"Using --playfab-title-id ABC12 from {origin}.",
-                $"'/Admin/UpdatePolicy' with --overwrite acts on playfab-title-id ABC12, which comes from {origin}.",
-                "The target of a destructive operation must be named on the command line. To proceed, run:",
-                "  " + suggestion,
-                "The --statements value isn't repeated, since a request body can hold secrets; put it in place of <statements>.",
+                $"· Context     --playfab-title-id ABC12    {origin}",
+                $"✗ Error       '/Admin/UpdatePolicy' with --overwrite acts on playfab-title-id ABC12, which comes from {origin}.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                "                " + suggestion,
+                "              The --statements value isn't repeated, since a request body can hold secrets; put it in place of <statements>.",
             ],
             result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.DoesNotContain("pfrn:", result.Stderr, StringComparison.Ordinal);
@@ -487,7 +527,7 @@ public class DestructiveOperationGuardTests
             suggestion.Replace("<statements>", "[]", StringComparison.Ordinal).Split(' ')[1..],
             Program.NoResponseFileConfig);
         Assert.Empty(retry.Errors);
-        Assert.Equal("ABC12", retry.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("ABC12", retry.GetSharedValue(Program.PlayFabTitleIdOption));
     }
 
     /// <summary>
@@ -501,8 +541,8 @@ public class DestructiveOperationGuardTests
 
         var result = await InvokeWithClientSeamAsync(
             handler,
-            ["--playfab-title-id", "ABC12", "playfab", "api-policy", "set", "--policy-version", "3",
-             "--statements", PolicyStatements, "--overwrite", "--confirm"],
+            ["playfab", "api-policy", "set", "--policy-version", "3",
+             "--statements", PolicyStatements, "--overwrite", "--confirm", "--playfab-title-id", "ABC12"],
             environmentTitle: "ENV12");
 
         Assert.Equal(0, result.ExitCode);
@@ -510,6 +550,55 @@ public class DestructiveOperationGuardTests
         Assert.Equal("/Admin/UpdatePolicy", handler.LastRequest!.RequestUri!.AbsolutePath);
         using var body = JsonDocument.Parse(handler.LastRequestBody!);
         Assert.True(body.RootElement.GetProperty("OverwritePolicy").GetBoolean());
+    }
+
+    /// <summary>
+    /// <c>file delete --entity title</c> deletes the title's own files, and the title's ID is the
+    /// title the request is sent to, so that title has to be on the command line.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "saved context")]
+    [InlineData(true, "XBOX_PLAYFAB_TITLE_ID")]
+    public async Task FileDeleteOfTheTitle_RefusesAnImplicitTitleAndSaysWhatToRun(bool fromVariable, string origin)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--entity", "title", "--confirm"],
+            savedTitle: fromVariable ? null : "ABC12",
+            environmentTitle: fromVariable ? "ABC12" : null);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                $"· Context     --playfab-title-id ABC12    {origin}",
+                $"✗ Error       '/File/DeleteFiles' with --entity title acts on playfab-title-id ABC12, which comes from {origin}.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                "                xbox playfab file delete save.json --entity title --confirm --playfab-title-id ABC12",
+            ],
+            result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>
+    /// Deleting a player's files, or the title's with the title on the command line, needs only
+    /// confirmation.
+    /// </summary>
+    [Theory]
+    [InlineData("title_player_account/TITLEPLAYER123")]
+    [InlineData("title", "--playfab-title-id", "ABC12")]
+    public async Task FileDelete_ProceedsWhenTheTargetIsOnTheCommandLine(params string[] entity)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--entity", .. entity, "--confirm"],
+            savedTitle: "ABC12");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("/File/DeleteFiles", handler.LastRequest!.RequestUri!.AbsolutePath);
     }
 
     /// <summary>
@@ -531,7 +620,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            $"Using --playfab-title-id ABC12 from {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}."
+            $"· Context     --playfab-title-id ABC12    {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}"
             + Environment.NewLine,
             result.Stderr);
         Assert.Equal("/Admin/UpdatePolicy", handler.LastRequest!.RequestUri!.AbsolutePath);
@@ -551,12 +640,12 @@ public class DestructiveOperationGuardTests
     {
         var result = await InvokeWithClientSeamAsync(
             SuccessHandler(),
-            ["--playfab-title-id", "ABC12", "playfab", "file", "delete", "save.json",
-             "--entity-id", "E1", "--entity-type", "title_player_account", "--confirm", "--output", "json"]);
+            ["playfab", "file", "delete", "save.json", "--entity-id", "E1", "--entity-type", "title_player_account",
+             "--confirm", "--output", "json", "--playfab-title-id", "ABC12"]);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal("Deleted file: 'save.json'" + Environment.NewLine, result.Stderr);
+        Assert.Matches(@"^✓ Deleted +save\.json +1 file\r?\n$", result.Stderr);
     }
 
     /// <summary>
@@ -576,7 +665,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(1, exitCode);
         Assert.Equal(
-            "Request failed: '/File/DeleteFiles' is a destructive, irreversible operation that was not confirmed " +
+            "✗ Error       Request failed: '/File/DeleteFiles' is a destructive, irreversible operation that was not confirmed " +
                 "by the caller." + Environment.NewLine,
             stderr.ToString());
         Assert.Null(handler.LastRequest);
@@ -600,7 +689,8 @@ public class DestructiveOperationGuardTests
         MockHttpMessageHandler handler,
         string[] args,
         string? savedTitle = null,
-        string? environmentTitle = null)
+        string? environmentTitle = null,
+        TerminalPrompt? prompt = null)
     {
         string[] variables =
         [
@@ -620,6 +710,7 @@ public class DestructiveOperationGuardTests
             configuration,
             new FakeAuthenticationService(FakeAuthenticationService.CreateToken()),
             httpClient);
+        Program.Prompt = prompt ?? TerminalPrompt.Default;
 
         try
         {
@@ -651,6 +742,7 @@ public class DestructiveOperationGuardTests
         finally
         {
             Program.ApiClientFactory = null;
+            Program.Prompt = TerminalPrompt.Default;
             TestEnvironment.Reset();
             if (Directory.Exists(stateDirectory))
             {

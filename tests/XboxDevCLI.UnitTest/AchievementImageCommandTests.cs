@@ -131,7 +131,7 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains($"xbox xbl achievement-image list --scid {Scid} --seller-id 12345",
                 result.Error, StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
@@ -161,7 +161,7 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains($"xbox xbl achievement-image list --scid {Scid} --seller-id 12345",
                 result.Error, StringComparison.Ordinal);
             Assert.Equal(2, gateway.Requests.Count);
@@ -191,7 +191,7 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains("[redacted]", result.Error, StringComparison.Ordinal);
             Assert.DoesNotContain("opaque-upload-secret", result.Error, StringComparison.Ordinal);
             Assert.DoesNotContain("sig=secret", result.Error, StringComparison.Ordinal);
@@ -276,7 +276,7 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains(resolution, result.Error, StringComparison.Ordinal);
-            Assert.DoesNotContain("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.DoesNotContain(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Equal(expectedRequests, handler.Requests.Count);
             Assert.Equal(expectedRequests / 2, blob.Requests.Count);
             Assert.DoesNotContain("opaque-upload-secret", result.Error, StringComparison.Ordinal);
@@ -450,8 +450,8 @@ public sealed class AchievementImageCommandTests
             Assert.Contains("[redacted]", result.Error, StringComparison.Ordinal);
             Assert.Contains(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), result.Error,
                 StringComparison.Ordinal);
-            Assert.Equal((int)status >= 500, result.Error.Contains(
-                "Upload outcome unknown", StringComparison.Ordinal));
+            Assert.Equal((int)status >= 500, StepRowText.Flat(result.Error).Contains(
+                OutcomeUnknownRow, StringComparison.Ordinal));
             Assert.Equal(2, handler.Requests.Count);
         }
         finally
@@ -874,8 +874,8 @@ public sealed class AchievementImageCommandTests
         Assert.Equal(1, result.Code);
         Assert.Empty(result.Out);
         Assert.Single(handler.Requests);
-        Assert.StartsWith("x-ms-correlation-id: ", result.Error, StringComparison.Ordinal);
-        Assert.Contains("must contain an assetId", result.Error, StringComparison.Ordinal);
+        Assert.NotEmpty(TestAccountCommandTests.Row(result.Error, "Correlation ID"));
+        Assert.Contains("must contain an assetId", TestAccountCommandTests.Row(result.Error, "Error"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -884,7 +884,7 @@ public sealed class AchievementImageCommandTests
         var handler = new ImageHandler(HttpStatusCode.OK, ImagesPage("[]"));
         var result = await InvokeAsync(
             ["xbl", "achievement-image", "list", "--scid", Scid,
-                "--seller-id", "12345"], handler);
+                "--seller-id", "12345", "--output", "json"], handler);
 
         Assert.Equal(0, result.Code);
         Assert.Equal("[]" + Environment.NewLine, result.Out);
@@ -1017,11 +1017,11 @@ public sealed class AchievementImageCommandTests
     }
 
     [Fact]
-    public async Task Get_DefaultJsonIncludesIconImageIdAndGatewayFields()
+    public async Task Get_JsonIncludesIconImageIdAndGatewayFields()
     {
         var result = await InvokeAsync(
             ["xbl", "achievement-image", "get", "--scid", Scid,
-                "--asset-id", AssetId, "--seller-id", "12345"],
+                "--asset-id", AssetId, "--seller-id", "12345", "--output", "json"],
             new ImageHandler(HttpStatusCode.OK, Image));
 
         Assert.Equal(0, result.Code);
@@ -1218,17 +1218,13 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Unavailable", result.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown. The service did not confirm image registration.",
-                result.Error, StringComparison.Ordinal);
-            Assert.Contains("Inspect registered image metadata and CDN image contents by running:",
-                result.Error, StringComparison.Ordinal);
-            Assert.Contains(
-                $"{Environment.NewLine}{Environment.NewLine}xbox xbl achievement-image list --scid {Scid} --seller-id 12345{Environment.NewLine}{Environment.NewLine}",
-                result.Error, StringComparison.Ordinal);
             Assert.EndsWith(
-                $"Use the existing asset ID if you find your image, or retry the upload.{Environment.NewLine}" +
-                $"Each upload creates a separate image asset.{Environment.NewLine}",
-                result.Error, StringComparison.Ordinal);
+                OutcomeUnknownRow + "\n" +
+                "Inspect registered image metadata and CDN image contents by running:\n" +
+                $"xbox xbl achievement-image list --scid {Scid} --seller-id 12345\n" +
+                "Use the existing asset ID if you find your image, or retry the upload.\n" +
+                "Each upload creates a separate image asset.",
+                StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
         }
         finally
@@ -1285,16 +1281,29 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            using var error = JsonDocument.Parse(result.Error);
-            Assert.Equal(400, error.RootElement.GetProperty("status").GetInt32());
-            Assert.Equal("One or more validation errors occurred.",
-                error.RootElement.GetProperty("title").GetString());
-            Assert.Contains("HTTP 400", error.RootElement.GetProperty("detail").GetString(),
-                StringComparison.Ordinal);
-            Assert.Equal("PNG data was rejected.",
-                error.RootElement.GetProperty("errors").GetProperty("File")[0].GetString());
-            Assert.Equal("The value is invalid.",
-                error.RootElement.GetProperty("errors").GetProperty("Scid")[0].GetString());
+            if (format == "table")
+            {
+                Assert.Equal("HTTP 400", TestAccountCommandTests.Row(result.Error, "Status"));
+                Assert.Equal("One or more validation errors occurred.", TestAccountCommandTests.Row(result.Error, "Error"));
+                Assert.Contains("HTTP 400", TestAccountCommandTests.Row(result.Error, "Detail"), StringComparison.Ordinal);
+                Assert.Equal(
+                    ["File: PNG data was rejected.", "Scid: The value is invalid."],
+                    TestAccountCommandTests.Rows(result.Error, "Field"));
+            }
+            else
+            {
+                using var error = JsonDocument.Parse(result.Error);
+                Assert.Equal(400, error.RootElement.GetProperty("status").GetInt32());
+                Assert.Equal("One or more validation errors occurred.",
+                    error.RootElement.GetProperty("title").GetString());
+                Assert.Contains("HTTP 400", error.RootElement.GetProperty("detail").GetString(),
+                    StringComparison.Ordinal);
+                Assert.Equal("PNG data was rejected.",
+                    error.RootElement.GetProperty("errors").GetProperty("File")[0].GetString());
+                Assert.Equal("The value is invalid.",
+                    error.RootElement.GetProperty("errors").GetProperty("Scid")[0].GetString());
+            }
+
             Assert.DoesNotContain("Image requirements:", result.Error, StringComparison.Ordinal);
             Assert.DoesNotContain("private", result.Error, StringComparison.Ordinal);
             Assert.False(HasRecoveryInstructions(result.Error));
@@ -1331,14 +1340,26 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            using var error = JsonDocument.Parse(result.Error);
-            Assert.Equal(400, error.RootElement.GetProperty("status").GetInt32());
-            JsonElement errors = error.RootElement.GetProperty("errors");
-            Assert.Equal("The request body could not be read.", errors.GetProperty("")[0].GetString());
-            Assert.Equal(withNamedField, errors.TryGetProperty("File", out JsonElement named));
-            if (withNamedField)
+            if (format == "table")
             {
-                Assert.Equal("Upload a PNG.", named[0].GetString());
+                Assert.Equal("HTTP 400", TestAccountCommandTests.Row(result.Error, "Status"));
+                Assert.Equal(
+                    withNamedField
+                        ? ["The request body could not be read.", "File: Upload a PNG."]
+                        : ["The request body could not be read."],
+                    TestAccountCommandTests.Rows(result.Error, "Field"));
+            }
+            else
+            {
+                using var error = JsonDocument.Parse(result.Error);
+                Assert.Equal(400, error.RootElement.GetProperty("status").GetInt32());
+                JsonElement errors = error.RootElement.GetProperty("errors");
+                Assert.Equal("The request body could not be read.", errors.GetProperty("")[0].GetString());
+                Assert.Equal(withNamedField, errors.TryGetProperty("File", out JsonElement named));
+                if (withNamedField)
+                {
+                    Assert.Equal("Upload a PNG.", named[0].GetString());
+                }
             }
 
             Assert.DoesNotContain("Image requirements:", result.Error, StringComparison.Ordinal);
@@ -1370,16 +1391,13 @@ public sealed class AchievementImageCommandTests
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            using var error = JsonDocument.Parse(result.Error);
-            Assert.Equal(400, error.RootElement.GetProperty("status").GetInt32());
-            Assert.Equal(hasFieldErrors, error.RootElement.TryGetProperty("errors", out _));
-            Assert.Equal(!hasFieldErrors,
-                error.RootElement.GetProperty("detail").GetString()!
-                    .Contains("Image requirements:", StringComparison.Ordinal));
+            Assert.Equal("HTTP 400", TestAccountCommandTests.Row(result.Error, "Status"));
+            Assert.Equal(hasFieldErrors, TestAccountCommandTests.Rows(result.Error, "Field").Length > 0);
+            string detail = TestAccountCommandTests.Row(result.Error, "Detail");
+            Assert.Equal(!hasFieldErrors, detail.Contains("Image requirements:", StringComparison.Ordinal));
             if (hasFieldErrors)
             {
-                Assert.StartsWith("Unable to process image.",
-                    error.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+                Assert.StartsWith("Unable to process image.", detail, StringComparison.Ordinal);
             }
             Assert.DoesNotContain("private", result.Error, StringComparison.Ordinal);
             Assert.False(HasRecoveryInstructions(result.Error));
@@ -1434,27 +1452,25 @@ public sealed class AchievementImageCommandTests
                 """{"scid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}""");
             const string scopes = "scope's $env:HOME `x";
             var result = await InvokeAsync(
-                ["--scopes", scopes, "--client-id", "00000000-0000-0000-0000-000000000000",
-                    "--profile", "test",
-                    "xbl", "achievement-image", "upload", "--scid", Scid,
-                    "--seller-id", "12345", "--file", path], handler);
+                ["xbl", "achievement-image", "upload", "--scid", Scid,
+                    "--seller-id", "12345", "--file", path,
+                    "--scopes", scopes, "--client-id", "00000000-0000-0000-0000-000000000000",
+                    "--profile", "test"], handler);
 
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("must contain an assetId", result.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             string quotedScopes = OperatingSystem.IsWindows()
                 ? "'scope''s $env:HOME `x'"
                 : "'scope'\"'\"'s $env:HOME `x'";
             Assert.EndsWith(
-                $"{Environment.NewLine}{Environment.NewLine}Upload outcome unknown. The service did not confirm image registration." +
-                $"{Environment.NewLine}Inspect registered image metadata and CDN image contents by running:" +
-                $"{Environment.NewLine}{Environment.NewLine}" +
-                $"xbox --client-id 00000000-0000-0000-0000-000000000000 --scopes {quotedScopes} --profile test xbl achievement-image list --scid {Scid} --seller-id 12345" +
-                $"{Environment.NewLine}{Environment.NewLine}" +
-                $"Use the existing asset ID if you find your image, or retry the upload.{Environment.NewLine}" +
-                $"Each upload creates a separate image asset.{Environment.NewLine}",
-                result.Error, StringComparison.Ordinal);
+                OutcomeUnknownRow + "\n" +
+                "Inspect registered image metadata and CDN image contents by running:\n" +
+                $"xbox xbl achievement-image list --scid {Scid} --seller-id 12345 --client-id 00000000-0000-0000-0000-000000000000 --scopes {quotedScopes} --profile test\n" +
+                "Use the existing asset ID if you find your image, or retry the upload.\n" +
+                "Each upload creates a separate image asset.",
+                StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
         }
         finally
@@ -1473,8 +1489,8 @@ public sealed class AchievementImageCommandTests
         {
             Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, "prod");
             var result = await InvokeAsync(
-                ["--profile", "default", "xbl", "achievement-image", "upload",
-                    "--scid", Scid, "--seller-id", "12345", "--file", path],
+                ["xbl", "achievement-image", "upload",
+                    "--scid", Scid, "--seller-id", "12345", "--file", path, "--profile", "default"],
                 new ImageHandler(HttpStatusCode.OK, Image)
                 {
                     RegisterStatus = HttpStatusCode.BadGateway,
@@ -1484,10 +1500,10 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Unavailable", result.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains(
-                $"{Environment.NewLine}{Environment.NewLine}xbox --profile default xbl achievement-image list --scid {Scid} --seller-id 12345{Environment.NewLine}{Environment.NewLine}",
-                result.Error, StringComparison.Ordinal);
+                $"\nxbox xbl achievement-image list --scid {Scid} --seller-id 12345 --profile default\n",
+                StepRowText.Flat(result.Error), StringComparison.Ordinal);
         }
         finally
         {
@@ -1511,10 +1527,10 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("must contain a scid", result.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains(
-                $"{Environment.NewLine}{Environment.NewLine}xbox xbl achievement-image get --scid {Scid} --seller-id 12345 --asset-id {AssetId}{Environment.NewLine}{Environment.NewLine}",
-                result.Error, StringComparison.Ordinal);
+                $"\nxbox xbl achievement-image get --scid {Scid} --seller-id 12345 --asset-id {AssetId}\n",
+                StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
         }
         finally
@@ -1545,10 +1561,9 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, dropped.Code);
             Assert.Empty(dropped.Out);
             Assert.Contains(error, dropped.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown.", dropped.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(dropped.Error), StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
-            Assert.StartsWith(
-                $"x-ms-correlation-id: {handler.CorrelationIds[^1]}{Environment.NewLine}", dropped.Error, StringComparison.Ordinal);
+            Assert.Equal(handler.CorrelationIds[^1], TestAccountCommandTests.Row(dropped.Error, "Correlation ID"));
         }
         finally
         {
@@ -1599,7 +1614,7 @@ public sealed class AchievementImageCommandTests
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Request timed out", result.Error, StringComparison.Ordinal);
-            Assert.Contains("Upload outcome unknown.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Equal(2, handler.Requests.Count);
         }
         finally
@@ -2034,7 +2049,7 @@ public sealed class AchievementImageCommandTests
 
         Assert.Equal(1, result.Code);
         Assert.Empty(result.Out);
-        Assert.StartsWith("Request failed:", result.Error, StringComparison.Ordinal);
+        Assert.StartsWith("Request failed:", TestAccountCommandTests.Row(result.Error, "Error"), StringComparison.Ordinal);
         Assert.Empty(download.Requests);
         Assert.False(Directory.Exists(destination));
     }
@@ -2269,6 +2284,153 @@ public sealed class AchievementImageCommandTests
         Assert.Empty(handler.Requests);
     }
 
+    /// <summary>
+    /// A title ID is looked up first, and a read uses the SCID XBOX services name for it: the primary title's when the
+    /// title is bound. --verbose shows that target.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("5678ABCD", " · primary title 5678ABCD")]
+    public async Task List_ByTitle_ReadsTheImagesOfTheScidItResolvesTo(string? primary, string shown)
+    {
+        var handler = TitleHandler(primary);
+
+        var result = await InvokeAsync(
+            ["xbl", "achievement-image", "list", "--title-id", "1234abcd", "--seller-id", "12345", "--verbose"], handler);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(TitleLookupPath, handler.Requests[0].Path);
+        using var lookup = JsonDocument.Parse(handler.Requests[0].Text);
+        Assert.Equal("1234ABCD", lookup.RootElement.GetProperty("titleId").GetString());
+        Assert.Equal("title", lookup.RootElement.GetProperty("scope").GetString());
+        using var list = JsonDocument.Parse(handler.Requests[1].Text);
+        Assert.Equal(Scid, list.RootElement.GetProperty("scid").GetString());
+        Assert.Contains(
+            $"· Target | SCID {Scid} | seller 12345 · title 1234ABCD{shown}",
+            StepRowText.Flat(result.Error),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Titles bound to a title share its images, and an upload by title ID couldn't be checked for them, so upload
+    /// takes only --scid: neither a typed title ID nor a saved one.
+    /// </summary>
+    [Fact]
+    public async Task Upload_TakesOnlyTheScid()
+    {
+        var handler = TitleHandler();
+        string? original = Environment.GetEnvironmentVariable("XBOX_TITLE_ID");
+        Environment.SetEnvironmentVariable("XBOX_TITLE_ID", "1234ABCD");
+        try
+        {
+            var typed = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--title-id", "1234ABCD", "--file", "badge.png"], handler);
+            var saved = await InvokeAsync(["xbl", "achievement-image", "upload", "--file", "badge.png"], handler);
+
+            Assert.Equal(1, typed.Code);
+            Assert.Contains("'--title-id'", typed.Error, StringComparison.Ordinal);
+            Assert.Equal(1, saved.Code);
+            Assert.Contains("Option '--scid' is required.", saved.Error, StringComparison.Ordinal);
+            Assert.DoesNotContain("XBOX_TITLE_ID", saved.Error, StringComparison.Ordinal);
+            Assert.Empty(handler.Requests);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XBOX_TITLE_ID", original);
+        }
+    }
+
+    /// <summary>
+    /// Without --scid or a title anywhere, a command says how to set one, and sends nothing. Both can't be passed.
+    /// </summary>
+    [Theory]
+    [InlineData("list")]
+    [InlineData("download", "--all", "--dest", "images")]
+    public async Task Target_IsAScidOrATitleButNotBoth(params string[] command)
+    {
+        var handler = TitleHandler();
+        ContextResolver.ReadIdentityAsync = _ => Task.FromResult<SignedInIdentity?>(new("tenant", "user"));
+        try
+        {
+            var both = await InvokeAsync(
+                ["xbl", "achievement-image", .. command, "--title-id", "1234ABCD", "--scid", Scid], handler);
+            var neither = await InvokeAsync(["xbl", "achievement-image", .. command], handler);
+
+            Assert.Equal(1, both.Code);
+            Assert.StartsWith("--scid and --title-id cannot be combined.", both.Error, StringComparison.Ordinal);
+            Assert.Equal(1, neither.Code);
+            Assert.Equal(
+                "✗ Error       No title-id is set. Pass --title-id, set XBOX_TITLE_ID, or run 'xbox context set title-id <value>'."
+                + Environment.NewLine,
+                neither.Error);
+            Assert.Empty(handler.Requests);
+        }
+        finally
+        {
+            TestEnvironment.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Download_ByTitle_ReportsAFailedLookupAsTheServiceSentIt()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(
+            """{"status":403,"title":"Forbidden","code":"xbox_permission_denied"}""", HttpStatusCode.Forbidden));
+
+        var result = await InvokeAsync(
+            ["xbl", "achievement-image", "download", "--title-id", "1234ABCD", "--all", "--dest", "images",
+                "--output", "json-compact"],
+            handler);
+
+        Assert.Equal(1, result.Code);
+        Assert.Empty(result.Out);
+        Assert.Contains("\"code\":\"xbox_permission_denied\"", result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Request failed:", result.Error, StringComparison.Ordinal);
+        Assert.Equal(TitleLookupPath, Assert.Single(handler.Requests).Path);
+    }
+
+    /// <summary>A lookup the connection drops after it's sent still names its correlation ID, for tracing.</summary>
+    [Fact]
+    public async Task Download_ByTitle_NamesTheCorrelationIdOfALookupThatWasCutOff()
+    {
+        var handler = new RoutingHttpHandler(_ => throw new HttpRequestException("The connection was reset."));
+
+        var result = await InvokeAsync(
+            ["xbl", "achievement-image", "download", "--title-id", "1234ABCD", "--all", "--dest", "images"], handler);
+
+        Assert.Equal(1, result.Code);
+        Assert.Empty(result.Out);
+        string sent = Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"]);
+        Assert.Equal(sent, TestAccountCommandTests.Row(result.Error, "Correlation ID"));
+        Assert.StartsWith("Request failed:", TestAccountCommandTests.Row(result.Error, "Error"), StringComparison.Ordinal);
+    }
+
+    private const string TitleLookupPath = "/xboxpartner/v1/xboxlive/configurations/get";
+
+    /// <summary>
+    /// Answers the lookup of a title's configuration with <see cref="Scid"/> and the <paramref name="primary"/> title
+    /// it's bound to, if any, and every other request with <paramref name="other"/>, or one page of images.
+    /// </summary>
+    private static RoutingHttpHandler TitleHandler(
+        string? primary = null, Func<RecordedRequest, HttpResponseMessage>? other = null) =>
+        new(request =>
+        {
+            if (request.Path != TitleLookupPath)
+            {
+                return other?.Invoke(request) ?? RoutingHttpHandler.Json(ImageList);
+            }
+
+            var response = RoutingHttpHandler.Json("""{"scope":"title","documents":[]}""");
+            response.Headers.Add("X-XboxPartner-Scid", Scid);
+            if (primary is not null)
+            {
+                response.Headers.Add("X-XboxPartner-Resolved-Title-Id", primary);
+            }
+
+            return response;
+        });
+
     private static void AssertImageTable(string output, params string[] assetIds)
     {
         var lines = output.TrimEnd().Split(Environment.NewLine);
@@ -2292,8 +2454,11 @@ public sealed class AchievementImageCommandTests
         Assert.DoesNotContain("cdnUrl", output, StringComparison.Ordinal);
     }
 
+    private const string OutcomeUnknownRow =
+        "! Upload | Outcome unknown | The service did not confirm image registration";
+
     private static bool HasRecoveryInstructions(string error) =>
-        error.Contains("Upload outcome unknown.", StringComparison.Ordinal);
+        StepRowText.Flat(error).Contains(OutcomeUnknownRow, StringComparison.Ordinal);
 
     internal static byte[] CreatePngHeader(int width, int height)
     {
@@ -2334,7 +2499,7 @@ public sealed class AchievementImageCommandTests
 
     private static async Task<(int Code, string Out, string Error)> InvokeAsync(
         string[] args,
-        ImageHandler handler,
+        HttpMessageHandler handler,
         Func<Task<string?>>? tokenFactory = null,
         HttpMessageHandler? downloadHandler = null,
         HttpMessageHandler? uploadHandler = null)

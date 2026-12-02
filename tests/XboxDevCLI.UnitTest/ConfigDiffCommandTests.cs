@@ -200,13 +200,26 @@ public sealed class ConfigDiffCommandTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            "Not compared: dataplatformconfig.xml. Title documents are saved in the title's draft, so CERT draft version 41 doesn't hold them." +
+            "! Not compared: dataplatformconfig.xml. Title documents are saved in the title's draft, so CERT draft version 41 doesn't hold them." +
             Environment.NewLine,
             stderr);
         using JsonDocument json = JsonDocument.Parse(stdout);
         Assert.Equal("draft", json.RootElement.GetProperty("old").GetProperty("view").GetString());
         Assert.DoesNotContain("dataplatformconfig.xml", DocumentNames(json.RootElement));
         Assert.Equal(["dataplatformconfig.xml"], NotCompared(json.RootElement));
+    }
+
+    [Fact]
+    public async Task AFeatureLeavingOutTheTitleDocuments_DoesntSayTheyWerentCompared()
+    {
+        var service = new FakeService();
+
+        var (exitCode, stdout, stderr) = await RunAsync(service, Request(sandbox: "CERT", oldVersion: 41, features: ["achievements2017"]));
+
+        Assert.Equal(0, exitCode);
+        Assert.Empty(stderr);
+        using JsonDocument json = JsonDocument.Parse(stdout);
+        Assert.Contains("achievements2017.xml", DocumentNames(json.RootElement));
     }
 
     [Fact]
@@ -428,10 +441,10 @@ public sealed class ConfigDiffCommandTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.EndsWith(
+        Assert.Equal(
             $"Version 38 wasn't found in XDKS.1's draft or published versions. Run '{CliIdentity.CommandName} xbl config status --scid {ScidText} --sandbox-id XDKS.1' " +
-            "to see its version numbers, and name another sandbox's with that sandbox's --sandbox-id." + Environment.NewLine,
-            stderr);
+            "to see its version numbers, and name another sandbox's with that sandbox's --sandbox-id.",
+            TestAccountCommandTests.Row(stderr, "Error"));
         Assert.Equal(["XDKS.1 working 38 ", "XDKS.1 published 38 "], service.Bodies("documents").Select(Describe));
     }
 
@@ -453,18 +466,6 @@ public sealed class ConfigDiffCommandTests
         Assert.Equal("added", Document(root, "productsystem.xml", out _).GetProperty("state").GetString());
     }
 
-    [Fact]
-    public async Task TheSameVersionTwice_IsDownloadedOnce()
-    {
-        var service = new FakeService();
-
-        var (exitCode, stdout, _) = await RunAsync(service, Request(sandbox: "CERT", oldVersion: 38, newVersion: 38));
-
-        Assert.Equal(0, exitCode);
-        Assert.Equal(["CERT working 38 ", "CERT published 38 "], service.Bodies("documents").Select(Describe));
-        using JsonDocument json = JsonDocument.Parse(stdout);
-        Assert.False(json.RootElement.GetProperty("hasDifferences").GetBoolean());
-    }
     [Fact]
     public async Task TheLiveVersionsNumber_ReadsTheStatusOnce()
     {

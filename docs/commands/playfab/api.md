@@ -6,7 +6,7 @@ description: Call any PlayFab API endpoint directly by its path, with a JSON req
 # API
 
 `playfab api` calls any PlayFab API endpoint by its path, sends the request body you pass,
-and writes PlayFab's response as JSON. To find an operation and its request body, see
+and shows PlayFab's response. To find an operation and its request body, see
 [Finding an API](../../playfab-api.md#finding-an-api).
 
 ```text
@@ -28,8 +28,8 @@ terminal, and need `--confirm` (`--yes`, `-y`) elsewhere. See
 | `<api-path>` | Yes | PlayFab API path, `/<Prefix>/<Operation>`, such as `/Admin/GetTitleData` or `/Catalog/SearchItems`. It must start with `/`. In Git Bash, see [Running from Git Bash on Windows](#running-from-git-bash-on-windows). |
 | `--body <body>` | No | The operation's JSON request object, inline. Defaults to `{}` when neither `--body` nor `--body-file` is passed. |
 | `--body-file <body-file>` | No | Path to a file holding the JSON request object, or `-` to read it from stdin. |
-| `--data-only` | No | Write only the `data` field of PlayFab's response. |
-| `--output`, `-o` | No | `json` (default) or `json-compact`. |
+| `--data-only` | No | With `--output json` or `json-compact`, write only the `data` field of PlayFab's response. |
+| `--output`, `-o` | No | `terminal` (default), `json`, or `json-compact`. |
 | `--verbose` | No | Write diagnostics to stderr, without the request body. |
 
 `--body` and `--body-file` can't be combined. The CLI sends the body as you pass it,
@@ -38,15 +38,15 @@ without validating it.
 ## Examples
 
 ```bash
-xbox --playfab-title-id ABC123 playfab api /Catalog/GetCatalogConfig
-xbox --playfab-title-id ABC123 playfab api /Match/ListMatchmakingQueues --data-only --output json-compact
-xbox --playfab-title-id ABC123 playfab api /Catalog/SearchItems --body-file search.json
+xbox playfab api /Catalog/GetCatalogConfig --playfab-title-id ABC123
+xbox playfab api /Match/ListMatchmakingQueues --data-only --output json-compact --playfab-title-id ABC123
+xbox playfab api /Catalog/SearchItems --body-file search.json --playfab-title-id ABC123
 ```
 
 ### Read the request body from stdin
 
 ```bash
-echo '{"Keys":["MyKey"]}' | xbox --playfab-title-id ABC123 playfab api /Admin/GetTitleData --body-file - --data-only --output json-compact
+echo '{"Keys":["MyKey"]}' | xbox playfab api /Admin/GetTitleData --body-file - --data-only --output json-compact --playfab-title-id ABC123
 ```
 
 This works in every shell. Use it in place of `--body` in
@@ -72,7 +72,7 @@ That looks like /Catalog/GetCatalogConfig after Git Bash converted it to a Windo
 Set `MSYS_NO_PATHCONV=1` for one command:
 
 ```bash
-MSYS_NO_PATHCONV=1 xbox --playfab-title-id ABC123 playfab api /Catalog/GetCatalogConfig
+MSYS_NO_PATHCONV=1 xbox playfab api /Catalog/GetCatalogConfig --playfab-title-id ABC123
 ```
 
 Or export it for the rest of the session:
@@ -87,7 +87,8 @@ With the conversion off, Git Bash doesn't convert other paths either, so pass
 
 ## Output
 
-PlayFab's response, in its `{code,status,data}` envelope; see
+By default, the response's `data`, indented. `--output json` writes PlayFab's response as
+JSON, in its `{code,status,data}` envelope; see
 [Response envelope](../playfab.md#response-envelope). When the call fails, the command
 writes the error to stderr and exits with code `1`; see
 [Error responses](../../playfab-api.md#error-responses).

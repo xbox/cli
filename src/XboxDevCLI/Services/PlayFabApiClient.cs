@@ -366,11 +366,14 @@ public class PlayFabApiClient : IDisposable
 
     private static readonly Uri StudioNormalizationBase = new("https://placeholder.invalid/", UriKind.Absolute);
 
+    /// <summary>The error for a title request when no PlayFab title is set.</summary>
+    internal static string MissingTitleMessage =>
+        "No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run " +
+        $"'{CliIdentity.CommandName} context set playfab-title-id <value>'.";
+
     private Uri GetTitleBaseAddress() =>
         _titleId is null || _baseAddress is null
-            ? throw new InvalidOperationException(
-                "No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run " +
-                $"'{CliIdentity.CommandName} context set playfab-title-id <value>'.")
+            ? throw new InvalidOperationException(MissingTitleMessage)
             : _baseAddress;
 
     private Uri GetStudioBaseAddress() =>

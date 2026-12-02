@@ -4,7 +4,10 @@
 using System.CommandLine;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
+using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -21,18 +24,32 @@ internal static class LoginCommandFactory
             var authService = authenticationServiceFactory(parseResult);
             if (authService.IsAutomation)
             {
-                Console.Error.WriteLine(authService.GetNotApplicableMessage("login"));
+                ErrorWriter.WriteMessage(authService.GetNotApplicableMessage("login"), Console.Error);
+                return 1;
+            }
+
+            if (parseResult.GetValue(TerminalPrompt.NoInputOption))
+            {
+                ErrorWriter.WriteMessage(
+                    "Signing in opens a browser, so 'auth login' can't run with --no-input. Run it again without --no-input.",
+                    Console.Error);
                 return 1;
             }
 
             var result = await authService.LoginAsync(cancellationToken);
-            Console.WriteLine($"Successfully signed in as: {result.Account.Username}");
-            Console.WriteLine($"Token expires at: {result.ExpiresOn.LocalDateTime}");
+            StatusCommandFactory.WriteRows(
+            [
+                StatusRow.Done("Signed in", Line.Plain(result.Account.Username).In(StyleNames.GridValueSubject)),
+                StatusRow.Field("Expires", StatusCommandFactory.Expires(result.ExpiresOn)),
+            ]);
             return 0;
         });
 
         return command
             .FormatsErrors((_, message) => $"Login failed: {message}")
-            .WithMetadata(new CommandMetadata(Examples: ["xbox auth login"]));
+            .WithMetadata(new CommandMetadata(
+                Output: "The account you signed in as, and when its token expires. --output doesn't change it.",
+                Examples: ["xbox auth login"],
+                Terminal: TerminalView.Rendered));
     }
 }

@@ -17,13 +17,17 @@ xbox upgrade
 | Option | Description |
 | --- | --- |
 | `--check` | Check for a newer release. This is the default, so `xbox upgrade` and `xbox upgrade --check` do the same thing. |
-| `--output <format>` | `json` (default) or `json-compact`. `table` isn't available. |
+| `--output <format>` | `terminal` (default), `json`, or `json-compact`. `table` isn't available. |
 
 `--confirm` (`--yes`, `-y`) is refused, because nothing is installed.
 
 ## Result
 
-A successful check writes one JSON object to stdout:
+By default, a successful check shows the running version and whether it's the latest stable
+release. When a newer release is available, it shows the newer version, its release notes, the
+WinGet command, and the installation guide.
+
+With `--output json`, a successful check writes one JSON object to stdout:
 
 | Field | Description |
 | --- | --- |
@@ -52,8 +56,9 @@ offer it yet.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | The check succeeded, whether or not an update is available. Read `updateAvailable`. |
+| `0` | The check succeeded, whether or not an update is available; the output says which, and JSON output's `updateAvailable`. |
 | `1` | The check failed, and stdout is empty. |
+| `130` | You pressed Ctrl+C, and stdout is empty. |
 
 The check doesn't sign in to GitHub. An HTTP 404 means it found no public stable release, and an
 HTTP 403 or 429 means GitHub refused or rate-limited the request. In either case, open the

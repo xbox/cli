@@ -9,6 +9,7 @@ using NuGet.Versioning;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -146,12 +147,11 @@ public class CliUpdateCheckerTests
     }
 
     [Theory]
-    [InlineData("upgrade")]
-    [InlineData("upgrade --check")]
+    [InlineData("upgrade --output json")]
     [InlineData("upgrade --check --output json")]
     [InlineData("--output json-compact upgrade")]
     [InlineData("upgrade --check -o json-compact")]
-    [InlineData("upgrade --check --data-only")]
+    [InlineData("upgrade --check --data-only --output json")]
     public async Task CommandReturnsJsonAndManualInstructionsWithoutAuthentication(string invocation)
     {
         using var handler = new ReleaseHandler(Release());
@@ -170,6 +170,31 @@ public class CliUpdateCheckerTests
             Assert.DoesNotContain('\n', result.Output.TrimEnd());
         else
             Assert.Contains('\n', result.Output.TrimEnd());
+    }
+
+    [Theory]
+    [InlineData("v1.0.1", true)]
+    [InlineData("v1.0.0", false)]
+    public async Task TerminalOutputSaysWhetherAndHowToUpdate(string tag, bool updateAvailable)
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var handler = new ReleaseHandler(Release(tag));
+
+        var result = await CaptureAsync(() => CreateRoot(handler).Parse("upgrade", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Error);
+        Assert.Equal(
+            updateAvailable
+                ? $"""
+                  ! Update      1.0.0 → 1.0.1               Newer release available
+                    Release     {ProjectLinks.ReleaseTags}/v1.0.1
+                    WinGet      winget upgrade XBOX.cli
+                    Manual      {ProjectLinks.InstallationGuide}
+
+                  """.ReplaceLineEndings()
+                : "✓ Up to date  1.0.0                       Latest release 1.0.0" + Environment.NewLine,
+            result.Output);
     }
 
     [Theory]
@@ -254,7 +279,7 @@ public class CliUpdateCheckerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CancellationAndTimeoutAreReportedWithoutSuccess(bool cancelled)
+    public async Task CtrlCExitsQuietlyWith130AndATimeoutIsReported(bool cancelled)
     {
         using var tokenSource = new CancellationTokenSource();
         using var handler = new ReleaseHandler(_ =>
@@ -264,11 +289,20 @@ public class CliUpdateCheckerTests
             throw new OperationCanceledException();
         });
         var root = CreateRoot(handler);
+        CommandErrorBoundary.Install(root);
         var result = await CaptureAsync(() =>
             root.Parse("upgrade", Program.NoResponseFileConfig).InvokeAsync(cancellationToken: tokenSource.Token));
-        Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Output);
-        Assert.Contains(cancelled ? "cancelled" : "timed out", result.Error, StringComparison.Ordinal);
+        if (cancelled)
+        {
+            Assert.Equal(130, result.ExitCode);
+            Assert.Empty(result.Error);
+        }
+        else
+        {
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains("timed out", result.Error, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

@@ -5,6 +5,8 @@
     <AssemblyName>XboxDevCLI.FuzzTest</AssemblyName>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Matches the shipped CLI, so tests fail on any use of culture data it does not have. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>

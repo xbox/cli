@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -51,7 +52,7 @@ internal static class DownloadAchievementImagesCommandFactory
     public static Command Create()
     {
         var sellerOption = new XdtsSellerOption();
-        Option<Guid> scidOption = AchievementImageCommandFactory.CreateScidOption();
+        var target = new XboxLiveConfigurationTarget();
         var assetIdOption = new Option<Guid?>("--asset-id")
         {
             Description = "Download one achievement image by asset ID. No default.",
@@ -68,7 +69,7 @@ internal static class DownloadAchievementImagesCommandFactory
         var allOption = new Option<bool>("--all")
         {
             Description =
-                "Download every achievement image returned for the SCID. False by default.",
+                "Download every achievement image of the title or SCID. False by default.",
         };
         var destinationOption = new Option<string>("--dest")
         {
@@ -90,14 +91,17 @@ internal static class DownloadAchievementImagesCommandFactory
             "Download achievement images and thumbnails");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title; --scid identifies its service configuration.",
+            Scope: "One XBOX title's service configuration, chosen by --scid or --title-id.",
             Output:
-                "A JSON download manifest by default. Table output shows asset ID and " +
-                "destination folder. " + ListProgress.HelpOutput,
+                "By default, how many images it saved, and each one's asset ID and folder. Table output shows " +
+                "asset ID and destination folder. With --output json, the download manifest: for each image, its " +
+                "assetId, destination, imagePath, thumbnailPath, imageBytes, and thumbnailBytes; an object for " +
+                "--asset-id, and an array for --all. " + ListProgress.HelpOutput,
             Examples:
             [
-                "xbox xbl achievement-image download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images",
-                "xbox xbl achievement-image download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --all --dest achievement-images --output table",
+                "xbox xbl achievement-image download --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images",
+                "xbox xbl achievement-image download --all --dest achievement-images --output table",
+                "xbox xbl achievement-image download --title-id 1234ABCD --all --dest achievement-images",
             ],
             LearnMore:
             [
@@ -106,9 +110,10 @@ internal static class DownloadAchievementImagesCommandFactory
             SafetyDetails:
                 "Writes downloaded image files under the local --dest directory, replacing an " +
                 "existing file only when its CDN filename matches.",
+            Terminal: XboxLiveTerminalViews.ImagesDownloaded,
             Table: DownloadTable));
         sellerOption.AddTo(command);
-        command.Options.Add(scidOption);
+        target.AddTo(command);
         command.Options.Add(assetIdOption);
         command.Options.Add(allOption);
         command.Options.Add(destinationOption);
@@ -125,9 +130,10 @@ internal static class DownloadAchievementImagesCommandFactory
         {
             var output = OutputOptions.From(result);
             bool verbose = result.GetValue(Program.VerboseOption);
+            long? sellerId = sellerOption.GetSellerId(result);
+            var selected = await target.SelectAsync(result, sellerId);
             try
             {
-                Guid scid = result.GetValue(scidOption);
                 Guid? assetId = result.GetValue(assetIdOption);
                 bool all = result.GetValue(allOption);
                 string destination = result.GetValue(destinationOption)!;
@@ -141,7 +147,8 @@ internal static class DownloadAchievementImagesCommandFactory
                     Program.AchievementImageDownloadClientFactory?.Invoke()
                     ?? CreateDownloadClient();
                 _ = XboxPartnerCommandSupport.ResolveBaseUrl(configuration);
-                long? sellerId = sellerOption.GetSellerId(result);
+                Guid scid = await AchievementImageCommandFactory.ResolveScidAsync(
+                    result, client, selected, cancellationToken).ConfigureAwait(false);
                 Program.WriteVerbose(
                     verbose,
                     () => all
@@ -160,10 +167,22 @@ internal static class DownloadAchievementImagesCommandFactory
                     Console.Error,
                     cancellationToken).ConfigureAwait(false);
             }
+            // Failures to look up a title ID. RunAsync reports the rest.
+            catch (XboxPartnerApiException ex)
+            {
+                XboxPartnerCommandSupport.WriteProblem(
+                    XboxPartnerCommandErrorFormatter.Format(ex, compact: true), Console.Error);
+                return 1;
+            }
+            catch (XboxPartnerResponseException ex)
+            {
+                XboxPartnerCommandSupport.WriteError($"Request failed: {ex.Message}", ex.CorrelationId);
+                return 1;
+            }
             catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                Console.Error.WriteLine($"Request failed: {NetworkErrors.Describe(ex)}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"Request failed: {NetworkErrors.Describe(ex)}", XboxPartnerCommandSupport.CorrelationIdOf(ex));
                 return 1;
             }
         });
@@ -242,28 +261,27 @@ internal static class DownloadAchievementImagesCommandFactory
                 // Written once the progress line is gone, so they don't land on it.
                 foreach (string warning in warnings)
                 {
-                    stderr.WriteLine(warning);
+                    ErrorWriter.WriteWarning(warning, stderr);
                 }
             }
 
-            WriteOutput(downloads, all, output, stdout);
+            WriteOutput(downloads, all, output, stdout, stderr);
             return 0;
         }
         catch (XboxPartnerApiException ex)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, output.IsCompact));
+            XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;
         }
         catch (XboxPartnerResponseException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            XboxPartnerCommandSupport.WriteError($"Request failed: {ex.Message}", ex.CorrelationId, stderr);
             return 1;
         }
         catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {NetworkErrors.Describe(ex)}");
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {NetworkErrors.Describe(ex)}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
         }
     }
@@ -507,7 +525,8 @@ internal static class DownloadAchievementImagesCommandFactory
         IReadOnlyList<AchievementImageDownloadResult> downloads,
         bool all,
         OutputOptions output,
-        TextWriter stdout)
+        TextWriter stdout,
+        TextWriter stderr)
     {
         if (output.TableView is not null)
         {
@@ -524,8 +543,15 @@ internal static class DownloadAchievementImagesCommandFactory
         JsonSerializerOptions options = output.IsCompact
             ? CompactJsonOptions
             : PrettyJsonOptions;
-        stdout.WriteLine(all
+        string json = all
             ? JsonSerializer.Serialize(downloads, options)
-            : JsonSerializer.Serialize(downloads.Single(), options));
+            : JsonSerializer.Serialize(downloads.Single(), options);
+        if (output.IsTerminal)
+        {
+            ResultWriter.Write(json, output, stdout, stderr, envelope: false);
+            return;
+        }
+
+        stdout.WriteLine(json);
     }
 }

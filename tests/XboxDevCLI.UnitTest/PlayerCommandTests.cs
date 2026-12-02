@@ -6,6 +6,7 @@ using System.Net;
 using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -16,6 +17,45 @@ namespace XboxDevCLI.UnitTest;
 /// </summary>
 public class PlayerCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task AccountGet_ShowsWhoThePlayerIsAndWhichPlatformsAreLinked()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""
+            {"code":200,"status":"OK","data":{"UserInfo":{
+              "PlayFabId":"PLAYER123","Created":"2026-08-27T16:03:09.477Z",
+              "TitleInfo":{"DisplayName":"Hero","isBanned":false,"LastLogin":"2026-12-04T14:30:00Z","TitlePlayerAccount":{"Id":"TITLEPLAYER123","Type":"title_player_account"}},
+              "XboxInfo":{"XboxUserId":"2535400000000000"},
+              "SteamInfo":{"SteamId":"76561197960287930"},
+              "PrivateInfo":{"Email":"player@nodpublishers.com"}
+            }}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await PlayerCommandFactory.RunGetAccountAsync(
+            client, "PLAYER123", TerminalOptions("playfab", "player", "account", "get", "--playfab-id", "PLAYER123"),
+            stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(
+            Lines(
+                "Display name      Hero",
+                "PlayFab ID        PLAYER123",
+                "Title player ID   TITLEPLAYER123",
+                "Created           Aug 27, 2026 16:03 UTC",
+                "Last login        Dec 4, 2026 14:30 UTC",
+                "Banned            No",
+                "Linked            XBOX · Steam"),
+            stdout.ToString());
+    }
+
     private const string PlayFabId = "ABC123DEF456";
     private const string AccountInfoPath = "/Admin/GetUserAccountInfo";
 

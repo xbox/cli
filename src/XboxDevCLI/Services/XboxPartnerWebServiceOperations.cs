@@ -3,7 +3,6 @@
 
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
-using XboxDevCLI.Commands;
 
 namespace XboxDevCLI.Services;
 
@@ -27,8 +26,9 @@ internal sealed partial class XboxPartnerClient
                 HttpMethod.Post,
                 WebServicesPath,
                 // The service takes a page size or a continuation token, not both.
-                JsonContent.Create(new XboxLiveWebServicesRequest(
-                    sellerId, token is null ? ListPageSize : null, token))),
+                JsonContent.Create(
+                    new XboxLiveWebServicesRequest(sellerId, token is null ? ListPageSize : null, token),
+                    options: AccountRequestOptions)),
             cancellationToken,
             pageRead: pageRead).ConfigureAwait(false);
         return "[" + string.Join(',', services) + "]";
@@ -39,9 +39,8 @@ internal sealed partial class XboxPartnerClient
         long? sellerId,
         Guid webServiceId,
         CancellationToken cancellationToken) =>
-        SendWebServiceAsync(
-            "/get", new XboxLiveWebServiceRequest(sellerId, webServiceId), Guid.NewGuid().ToString(), null,
-            cancellationToken);
+        PostAccountAsync<XboxLiveWebService>(
+            "web-services/get", new XboxLiveWebServiceRequest(sellerId, webServiceId), "web service", cancellationToken);
 
     /// <summary>Creates a web service under the account's default business partner.</summary>
     /// <remarks>
@@ -56,12 +55,13 @@ internal sealed partial class XboxPartnerClient
         string correlationId,
         CancellationToken cancellationToken,
         Action? onSending = null) =>
-        SendWebServiceAsync(
-            "/create",
+        PostAccountAsync<XboxLiveWebService>(
+            "web-services/create",
             new XboxLiveCreateWebServiceRequest(sellerId, name, telemetryAccess, appChannelsAccess),
+            "web service",
+            cancellationToken,
             correlationId,
-            onSending,
-            cancellationToken);
+            onSending);
 
     /// <summary>
     /// Changes a web service's name, telemetry access, or app channels access. A null value keeps the
@@ -77,12 +77,13 @@ internal sealed partial class XboxPartnerClient
         string correlationId,
         CancellationToken cancellationToken,
         Action? onSending = null) =>
-        SendWebServiceAsync(
-            "/update",
+        PostAccountAsync<XboxLiveWebService>(
+            "web-services/update",
             new XboxLiveUpdateWebServiceRequest(sellerId, webServiceId, name, telemetryAccess, appChannelsAccess),
+            "web service",
+            cancellationToken,
             correlationId,
-            onSending,
-            cancellationToken);
+            onSending);
 
     /// <summary>Deletes a web service, and returns it as it was.</summary>
     /// <remarks>Sent once and never retried, as <see cref="CreateWebServiceAsync"/> is.</remarks>
@@ -92,9 +93,9 @@ internal sealed partial class XboxPartnerClient
         string correlationId,
         CancellationToken cancellationToken,
         Action? onSending = null) =>
-        SendWebServiceAsync(
-            "/delete", new XboxLiveWebServiceRequest(sellerId, webServiceId), correlationId, onSending,
-            cancellationToken);
+        PostAccountAsync<XboxLiveWebService>(
+            "web-services/delete", new XboxLiveWebServiceRequest(sellerId, webServiceId), "web service",
+            cancellationToken, correlationId, onSending);
 
     /// <summary>
     /// Has XBOX services sign <paramref name="publicKeyBlob"/>, a 2048-bit RSA public key as a 276-byte
@@ -109,74 +110,44 @@ internal sealed partial class XboxPartnerClient
         string? sandbox,
         string correlationId,
         CancellationToken cancellationToken,
-        Action? onSending = null)
-    {
-        string body = await SendAsync(
-            HttpMethod.Post,
-            WebServicesPath + "/certificates/create",
-            JsonContent.Create(new XboxLiveCreateWebServiceCertificateRequest(
-                sellerId, webServiceId, Convert.ToBase64String(publicKeyBlob), sandbox)),
+        Action? onSending = null) =>
+        (await PostAccountAsync<XboxLiveWebServiceCertificate>(
+            "web-services/certificates/create",
+            new XboxLiveCreateWebServiceCertificateRequest(
+                sellerId, webServiceId, Convert.ToBase64String(publicKeyBlob), sandbox),
+            "certificate",
             cancellationToken,
-            onSending,
-            correlationId).ConfigureAwait(false);
-        try
-        {
-            return XboxPartnerCommandSupport.DeserializeResponse<XboxLiveWebServiceCertificate>(body, "certificate");
-        }
-        catch (InvalidDataException exception)
-        {
-            throw new XboxPartnerResponseException(body, correlationId, exception);
-        }
-    }
-
-    private async Task<XboxPartnerOperationResult<XboxLiveWebService>> SendWebServiceAsync<TRequest>(
-        string route,
-        TRequest request,
-        string correlationId,
-        Action? onSending,
-        CancellationToken cancellationToken)
-    {
-        string body = await SendAsync(
-            HttpMethod.Post, WebServicesPath + route, JsonContent.Create(request), cancellationToken, onSending,
-            correlationId).ConfigureAwait(false);
-        try
-        {
-            return new(XboxPartnerCommandSupport.DeserializeResponse<XboxLiveWebService>(body, "web service"), body);
-        }
-        catch (InvalidDataException exception)
-        {
-            throw new XboxPartnerResponseException(body, correlationId, exception);
-        }
-    }
+            correlationId,
+            onSending).ConfigureAwait(false)).Value;
 }
 
 internal sealed record XboxLiveWebServicesRequest(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageSize,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContinuationToken);
+    long? SellerId,
+    int? PageSize,
+    string? ContinuationToken);
 
 internal sealed record XboxLiveWebServiceRequest(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
+    long? SellerId,
     Guid WebServiceId);
 
 internal sealed record XboxLiveCreateWebServiceRequest(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
+    long? SellerId,
     string Name,
     bool TelemetryAccess,
     bool AppChannelsAccess);
 
 internal sealed record XboxLiveUpdateWebServiceRequest(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
+    long? SellerId,
     Guid WebServiceId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? TelemetryAccess,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AppChannelsAccess);
+    string? Name,
+    bool? TelemetryAccess,
+    bool? AppChannelsAccess);
 
 internal sealed record XboxLiveCreateWebServiceCertificateRequest(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
+    long? SellerId,
     Guid WebServiceId,
     string PublicKey,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sandbox);
+    string? Sandbox);
 
 /// <summary>A web service: an identity your own service uses to call XBOX services.</summary>
 /// <param name="WebServiceId">Its ID, which its certificates carry.</param>

@@ -85,6 +85,14 @@ internal static class CommandRequirements
         return command;
     }
 
+    /// <summary>
+    /// Returns whether <paramref name="command"/> needs <paramref name="requirement"/> for some
+    /// command line: always, or when a condition declared with <c>RequiresWhen</c> holds.
+    /// </summary>
+    internal static bool MayRequire(Command command, CommandRequirement requirement) =>
+        For(command) == requirement
+        || (DeclaredWhen.TryGetValue(command, out var conditional) && conditional.Requirement == requirement);
+
     /// <summary>What <paramref name="parseResult"/>'s command needs prepared for its arguments.</summary>
     internal static CommandRequirement For(ParseResult parseResult)
     {

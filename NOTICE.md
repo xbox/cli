@@ -46,6 +46,8 @@ its license requires.
 | Serilog | 4.4.0 | Apache-2.0 | Copyright © Serilog Contributors | https://github.com/serilog/serilog |
 | Serilog.Formatting.Compact | 3.0.0 | Apache-2.0 | Copyright © Serilog Contributors | https://github.com/serilog/serilog-formatting-compact |
 | Serilog.Sinks.File | 7.0.0 | Apache-2.0 | Copyright © Serilog Contributors | https://github.com/serilog/serilog-sinks-file |
+| Spectre.Console | 0.57.2 | MIT | Copyright (c) 2020 Patrik Svensson, Phil Scott, Nils Andresen | https://github.com/spectreconsole/spectre.console |
+| Spectre.Console.Ansi | 0.57.2 | MIT | Copyright (c) 2020 Patrik Svensson, Phil Scott, Nils Andresen | https://github.com/spectreconsole/spectre.console |
 | System.ClientModel | 1.16.0 | MIT | © Microsoft Corporation. All rights reserved. | https://github.com/Azure/azure-sdk-for-net |
 | System.CommandLine | 2.0.3 | MIT | © Microsoft Corporation. All rights reserved. | https://github.com/dotnet/dotnet |
 | System.Memory.Data | 10.0.10 | MIT | © Microsoft Corporation. All rights reserved. | https://github.com/dotnet/dotnet |
@@ -91,6 +93,8 @@ These components are licensed under the MIT License:
 - Microsoft.Identity.Client: © Microsoft Corporation. All rights reserved.
 - Microsoft.Identity.Client.Extensions.Msal: © Microsoft Corporation. All rights reserved.
 - Microsoft.IdentityModel.Abstractions: © Microsoft Corporation. All rights reserved.
+- Spectre.Console: Copyright (c) 2020 Patrik Svensson, Phil Scott, Nils Andresen
+- Spectre.Console.Ansi: Copyright (c) 2020 Patrik Svensson, Phil Scott, Nils Andresen
 - System.ClientModel: © Microsoft Corporation. All rights reserved.
 - System.CommandLine: © Microsoft Corporation. All rights reserved.
 - System.Memory.Data: © Microsoft Corporation. All rights reserved.

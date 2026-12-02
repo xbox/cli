@@ -86,7 +86,7 @@ public class SandboxTests
         result.Check(string.IsNullOrWhiteSpace(result.Stdout), "Expected nothing on stdout.");
         result.Check(
             result.Stderr.Contains("[verbose] Reading sandbox ZZZZ.999", StringComparison.Ordinal) &&
-                result.Stderr.Contains("\"status\":404", StringComparison.Ordinal),
+                result.Stderr.Contains("\"status\": 404", StringComparison.Ordinal),
             "Expected the operation and full response, with its 404, on stderr.");
     }
 }

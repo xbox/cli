@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System.Text.Json;
+using XboxDevCLI.Output;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -91,5 +93,89 @@ public class GlobalOptionBehaviorTests
             Console.SetOut(originalOut);
             Console.SetError(originalError);
         }
+    }
+
+    [Fact]
+    public async Task OutputSetting_SetsTheDefaultFormat_AndOutputWins()
+    {
+        using var setting = UseOutputSetting("json-compact");
+
+        var fromSetting = await MainAsync("context", "key", "list");
+        var fromOption = await MainAsync("context", "key", "list", "--output", "json");
+
+        Assert.Equal(0, fromSetting.ExitCode);
+        using (JsonDocument.Parse(fromSetting.Stdout))
+        {
+            Assert.Single(fromSetting.Stdout.TrimEnd().Split('\n'));
+        }
+
+        Assert.Equal(0, fromOption.ExitCode);
+        using (JsonDocument.Parse(fromOption.Stdout))
+        {
+            Assert.True(fromOption.Stdout.TrimEnd().Split('\n').Length > 1);
+        }
+    }
+
+    [Fact]
+    public async Task OutputSettingTable_GivesACommandWithoutATableViewItsDefault()
+    {
+        using var setting = UseOutputSetting("table");
+        var root = Program.BuildRootCommand();
+
+        var completion = await MainAsync("completion", "bash");
+
+        Assert.Equal("table", OutputOptions.FormatOf(root.Parse(["context", "key", "list"])));
+        Assert.Equal(OutputOptions.DefaultFormat, OutputOptions.FormatOf(root.Parse(["playfab", "api", "/Admin/GetTitleData"])));
+        Assert.Equal(0, completion.ExitCode);
+        Assert.DoesNotContain(Program.TableUnavailableMessage, completion.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OutputSetting_ThatIsntAFormat_FailsUnlessOutputIsPassed()
+    {
+        using var setting = UseOutputSetting("xml");
+
+        var invalid = await MainAsync("context", "key", "list");
+        var overridden = await MainAsync("context", "key", "list", "--output", "json");
+
+        Assert.Equal(1, invalid.ExitCode);
+        Assert.Empty(invalid.Stdout);
+        Assert.Contains(
+            "XBOX_OUTPUT must be terminal, table, json, or json-compact, not 'xml'. Change it, or unset it.",
+            invalid.Stderr,
+            StringComparison.Ordinal);
+        Assert.Equal(0, overridden.ExitCode);
+    }
+
+    private static IDisposable UseOutputSetting(string value)
+    {
+        var original = Environment.GetEnvironmentVariable(OutputOptions.SettingVariable);
+        Environment.SetEnvironmentVariable(OutputOptions.SettingVariable, value);
+        return new Restore(() => Environment.SetEnvironmentVariable(OutputOptions.SettingVariable, original));
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> MainAsync(params string[] args)
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        try
+        {
+            var exitCode = await Program.Main(args);
+            return (exitCode, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
+    private sealed class Restore(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
     }
 }

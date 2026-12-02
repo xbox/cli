@@ -6,7 +6,9 @@ using System.Net;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -132,7 +134,7 @@ public class PcSandboxCommandTests
             [["/get"], ["/set", "XDKS.1"]],
             fake.ToolRuns.Select(run => run.Arguments));
         Assert.Equal("""{"sandbox":"XDKS.1","previousSandbox":"RETAIL"}""", result.Stdout.Trim());
-        Assert.Contains("Switching this PC from RETAIL to XDKS.1.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(@"Switching\s+RETAIL → XDKS\.1", result.Stderr);
         Assert.Contains("  Sandbox is now: XDKS.1", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -173,7 +175,7 @@ public class PcSandboxCommandTests
             var result = await fake.InvokeAsync("pc", "sandbox", "set", "2", "--confirm");
 
             Assert.Equal(0, result.ExitCode);
-            Assert.Contains("Using --seller-id 1234567 from XBOX_SELLER_ID.", result.Stderr, StringComparison.Ordinal);
+            Assert.Matches(@"--seller-id 1234567\s+XBOX_SELLER_ID", result.Stderr);
         }
         finally
         {
@@ -298,7 +300,7 @@ public class PcSandboxCommandTests
     public async Task Set_MapsToTheToolArguments(string sandbox, bool noApps, string[] expected)
     {
         var fake = new FakePc("ABCDEF.1");
-        string[] args = ["pc", "sandbox", "set", sandbox, "--yes"];
+        string[] args = ["pc", "sandbox", "set", sandbox, "--yes", "--output", "json"];
 
         var result = await fake.InvokeAsync(noApps ? [.. args, "--no-apps"] : args);
 
@@ -320,7 +322,7 @@ public class PcSandboxCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["/set", "XDKS.1"], Assert.Single(fake.SwitchRuns).Arguments);
         Assert.Contains("This PC already uses XDKS.1. Switching again restarts", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Switching this PC to XDKS.1 again.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Switch this PC to XDKS.1 again?", result.Stderr, StringComparison.Ordinal);
         Assert.Equal("""{"sandbox":"XDKS.1","previousSandbox":"XDKS.1"}""", result.Stdout.Trim());
     }
 
@@ -375,9 +377,10 @@ public class PcSandboxCommandTests
 
         var result = await fake.InvokeAsync("pc", "sandbox", "set", "XDKS.1");
 
-        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(130, result.ExitCode);
         Assert.Empty(fake.SwitchRuns);
         Assert.Empty(result.Stdout);
+        Assert.EndsWith("? Confirm     Switch this PC to XDKS.1?   [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -419,7 +422,7 @@ public class PcSandboxCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("Re-run with --confirm", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Run again with --confirm", result.Stderr, StringComparison.Ordinal);
         Assert.Empty(fake.SwitchRuns);
     }
 
@@ -434,7 +437,7 @@ public class PcSandboxCommandTests
 
         Assert.Equal(exitCode, result.ExitCode);
         Assert.Equal(runs, fake.SwitchRuns.Count);
-        Assert.Contains("Switch the sandbox? [y/N]", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(@"Switch this PC to XDKS\.1\?\s+\[y/N\]", result.Stderr);
     }
 
     [Theory]
@@ -509,7 +512,49 @@ public class PcSandboxCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal([["/get"], ["/launchApps"]], fake.ToolRuns.Select(run => run.Arguments));
         Assert.Equal("""{"sandbox":"XDKS.1"}""", result.Stdout.Trim());
-        Assert.Contains("Reopening the Microsoft Store and XBOX app in XDKS.1.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(@"^· Sandbox\s+XDKS\.1", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Terminal_LaunchAppsShowsWhatReopenedWhere()
+    {
+        var result = await new FakePc("XDKS.1").InvokeAsync("pc", "sandbox", "launch-apps");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("● Reopened    Microsoft Store and XBOX app  in XDKS.1" + Environment.NewLine, result.Stdout);
+    }
+
+    [Fact]
+    public async Task Terminal_GetShowsTheSandbox()
+    {
+        var result = await new FakePc(PcSandbox.Retail).InvokeAsync("pc", "sandbox", "get");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("Sandbox   RETAIL   No development sandbox" + Environment.NewLine, result.Stdout);
+    }
+
+    [Fact]
+    public async Task Terminal_SetShowsItsStepsAndTheSandboxItSwitchedTo()
+    {
+        var fake = new FakePc(PcSandbox.Retail) { IsInteractive = true, Answer = "y" };
+
+        var result = await fake.InvokeAsync("pc", "sandbox", "set", "XDKS.1", "--no-apps");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            """
+            · Current     RETAIL                      This PC's sandbox
+                          Switching this PC from RETAIL to XDKS.1 restarts XBOX services (XblAuthManager, GamingServices, and DiagTrack). It affects every user and game on this PC.
+            ? Confirm     Switch this PC to XDKS.1?   [y/N] · Switching   RETAIL → XDKS.1             Usually takes 15-30 seconds
+                          Approve the administrator prompt if Windows shows one.
+              Current Sandbox: RETAIL
+              Switching to sandbox XDKS.1
+              Sandbox is now: XDKS.1
+
+
+            """.ReplaceLineEndings(),
+            result.Stderr);
+        Assert.Equal("● Switched    XDKS.1                      from RETAIL" + Environment.NewLine, result.Stdout);
     }
 
     [Fact]
@@ -625,12 +670,14 @@ public class PcSandboxCommandTests
             path => ToolInstalled && string.Equals(path, ToolPath, StringComparison.OrdinalIgnoreCase),
             () => [@"C:\elsewhere", ToolDirectory],
             (tool, arguments, diagnostics, _) => Task.FromResult(RunTool(tool, arguments, diagnostics)),
-            () => IsInteractive,
-            () =>
-            {
-                OnPrompt?.Invoke();
-                return Answer;
-            });
+            new TerminalPrompt(
+                () => IsInteractive,
+                () =>
+                {
+                    OnPrompt?.Invoke();
+                    return Answer;
+                },
+                (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")));
 
         private int RunTool(string tool, IReadOnlyList<string> arguments, TextWriter diagnostics)
         {
@@ -696,6 +743,8 @@ public class PcSandboxCommandTests
             var oldError = Console.Error;
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
+            // Laid out as a pipe would be, so long notes don't wrap.
+            using var terminal = TerminalStream.Simulate(TerminalCapabilities.Redirected);
             try
             {
                 Console.SetOut(stdout);

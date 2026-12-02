@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -33,15 +34,16 @@ internal static class ListConfigurationsCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "One XBOX title, by SCID or title ID: each accessible sandbox, the title, and the seller account.",
             Output:
-                "A JSON array by default, one object per configuration set: its scope, sandbox, " +
-                "draft and published versions, last publish, and hasChanges. Table output shows the same " +
-                "with one row per set. " +
+                "By default, a row per configuration set: its sandbox, or the title or account, its draft and " +
+                "published versions, its last publish, and whether its draft has changes that aren't published. " +
+                "Table output shows the same. With --output json, a JSON array, one object per configuration set: " +
+                "its scope, sandbox, draft and published versions, last publish, and hasChanges. " +
                 ListProgress.HelpOutput,
             Examples:
             [
-                "xbox xbl config list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                "xbox xbl config list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table",
-                "xbox xbl config list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output json-compact",
+                "xbox xbl config list",
+                "xbox xbl config list --output table",
+                "xbox xbl config list --output json-compact",
                 "xbox xbl config list --title-id 1234ABCD --scope sandbox --output table",
             ],
             LearnMore:
@@ -49,6 +51,7 @@ internal static class ListConfigurationsCommandFactory
                 "Each row is the set's config status without its documents; run config status for what changed.",
                 "A failed request prints no partial results, except that the account's row is left out when access to it is denied (HTTP 403).",
             ],
+            Terminal: XboxLiveTerminalViews.ConfigurationSets,
             Table: XboxPartnerCommandSupport.ConfigurationTableView));
         sellerOption.AddTo(command);
         target.AddTo(command);
@@ -87,7 +90,8 @@ internal static class ListConfigurationsCommandFactory
             }
             catch (Exception ex) when (ConfigStatusCommandFactory.IsReadFailure(ex, cancellationToken))
             {
-                return ConfigStatusCommandFactory.WriteFailure(ex, Console.Error, output.IsCompact, cancellationToken);
+                XboxPartnerCommandSupport.WriteUncertainCause(ex, Console.Error, cancellationToken);
+                return 1;
             }
         });
 
@@ -149,19 +153,25 @@ internal static class ListConfigurationsCommandFactory
 
             foreach (string note in notes)
             {
-                stderr.WriteLine(note);
+                ErrorWriter.WriteWarning(note, stderr);
+            }
+
+            string json = JsonSerializer.Serialize(sets, ConfigStatusCommandFactory.OutputJson);
+            if (output.IsTerminal)
+            {
+                ResultWriter.Write(json, output, stdout, stderr, envelope: false);
+                return 0;
             }
 
             stdout.WriteLine(output.TableView is not null
                 ? XboxPartnerTableFormatter.FormatConfigurations(sets)
-                : PlayFabApiClient.FormatJson(
-                    JsonSerializer.Serialize(sets, ConfigStatusCommandFactory.OutputJson),
-                    output.IsCompact));
+                : PlayFabApiClient.FormatJson(json, output.IsCompact));
             return 0;
         }
         catch (Exception ex) when (ConfigStatusCommandFactory.IsReadFailure(ex, cancellationToken))
         {
-            return ConfigStatusCommandFactory.WriteFailure(ex, stderr, output.IsCompact, cancellationToken);
+            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken);
+            return 1;
         }
     }
 
@@ -204,84 +214,58 @@ internal static class ListConfigurationsCommandFactory
         List<string> notes,
         CancellationToken cancellationToken)
     {
-        using var throttle = new SemaphoreSlim(MaxConcurrentReads);
-
-        // The first failure cancels the reads still waiting or running, since nothing is printed.
-        using var failed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        async Task<XboxLiveConfigurationSetStatus> ReadAsync(XboxLiveScope scope, XboxLiveConfigurationSummary? sandbox)
-        {
-            await throttle.WaitAsync(failed.Token).ConfigureAwait(false);
-            try
-            {
-                XboxLiveLastPublish? lastPublish = await ConfigStatusCommandFactory
-                    .GetLastPublishAsync(client, sellerId, scope, scid, sandbox?.Sandbox, failed.Token)
-                    .ConfigureAwait(false);
-                if (sandbox is not null)
-                {
-                    return new XboxLiveConfigurationSetStatus
-                    {
-                        Scope = XboxLiveConfigurationScopes.Sandbox,
-                        Sandbox = sandbox.Sandbox,
-                        Draft = Version(sandbox.WorkingVersion, sandbox.WorkingCommitTime),
-                        Published = Version(sandbox.PublishedVersion, sandbox.PublishedCommitTime),
-                        LastPublish = lastPublish,
-                        HasChanges = sandbox.HasUnpublishedChanges,
-                    };
-                }
-
-                string response = await client
-                    .GetXboxLiveConfigurationStatusAsync(
-                        sellerId, scope, scope == XboxLiveScope.Account ? null : scid, null, failed.Token)
-                    .ConfigureAwait(false);
-                return XboxLiveConfigurationSetStatus.From(
-                    ConfigStatusCommandFactory.ParseStatus(response, scid) with { LastPublish = lastPublish });
-            }
-            catch (Exception ex) when (!(ex is XboxPartnerApiException { StatusCode: HttpStatusCode.Forbidden } && scope == XboxLiveScope.Account))
-            {
-                failed.Cancel();
-                throw;
-            }
-            finally
-            {
-                throttle.Release();
-            }
-        }
-
-        async Task<XboxLiveConfigurationSetStatus?> ReadAccountAsync()
-        {
-            try
-            {
-                return await ReadAsync(XboxLiveScope.Account, null).ConfigureAwait(false);
-            }
-            catch (XboxPartnerApiException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
-            {
-                notes.Add("The seller account's configuration isn't listed: access to it was denied (HTTP 403).");
-                return null;
-            }
-        }
-
-        Task<XboxLiveConfigurationSetStatus>[] reads =
+        (XboxLiveScope Scope, XboxLiveConfigurationSummary? Sandbox)[] reads =
         [
-            .. sandboxes.Select(sandbox => ReadAsync(XboxLiveScope.Sandbox, sandbox)),
-            .. includeTitle ? [ReadAsync(XboxLiveScope.Title, null)] : Array.Empty<Task<XboxLiveConfigurationSetStatus>>(),
+            .. sandboxes.Select(sandbox => (XboxLiveScope.Sandbox, (XboxLiveConfigurationSummary?)sandbox)),
+            .. includeTitle ? [(XboxLiveScope.Title, null)] : Array.Empty<(XboxLiveScope, XboxLiveConfigurationSummary?)>(),
+            .. includeAccount ? [(XboxLiveScope.Account, null)] : Array.Empty<(XboxLiveScope, XboxLiveConfigurationSummary?)>(),
         ];
-        Task<XboxLiveConfigurationSetStatus?> account = includeAccount
-            ? ReadAccountAsync()
-            : Task.FromResult<XboxLiveConfigurationSetStatus?>(null);
-        Task[] all = [.. reads, account];
-        try
-        {
-            await Task.WhenAll(all).ConfigureAwait(false);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            // The failure that cancelled the others is reported, not the cancellations it caused.
-            Task first = all.FirstOrDefault(read => read.IsFaulted) ?? all.First(read => read.IsCanceled);
-            await first.ConfigureAwait(false);
-        }
+        var sets = new XboxLiveConfigurationSetStatus?[reads.Length];
 
-        return [.. reads.Select(read => read.Result), .. account.Result is { } accountSet ? [accountSet] : Array.Empty<XboxLiveConfigurationSetStatus>()];
+        // The first failure stops the other reads, since nothing is printed, and is the one reported.
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, reads.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentReads, CancellationToken = cancellationToken },
+            async (index, token) =>
+            {
+                try
+                {
+                    sets[index] = await ReadAsync(reads[index].Scope, reads[index].Sandbox, token).ConfigureAwait(false);
+                }
+                catch (XboxPartnerApiException ex)
+                    when (ex.StatusCode == HttpStatusCode.Forbidden && reads[index].Scope == XboxLiveScope.Account)
+                {
+                    notes.Add("The seller account's configuration isn't listed: access to it was denied (HTTP 403).");
+                }
+            }).ConfigureAwait(false);
+
+        return [.. sets.OfType<XboxLiveConfigurationSetStatus>()];
+
+        async Task<XboxLiveConfigurationSetStatus> ReadAsync(
+            XboxLiveScope scope, XboxLiveConfigurationSummary? sandbox, CancellationToken token)
+        {
+            XboxLiveLastPublish? lastPublish = await ConfigStatusCommandFactory
+                .GetLastPublishAsync(client, sellerId, scope, scid, sandbox?.Sandbox, token)
+                .ConfigureAwait(false);
+            if (sandbox is not null)
+            {
+                return new XboxLiveConfigurationSetStatus
+                {
+                    Scope = XboxLiveConfigurationScopes.Sandbox,
+                    Sandbox = sandbox.Sandbox,
+                    Draft = Version(sandbox.WorkingVersion, sandbox.WorkingCommitTime),
+                    Published = Version(sandbox.PublishedVersion, sandbox.PublishedCommitTime),
+                    LastPublish = lastPublish,
+                    HasChanges = sandbox.HasUnpublishedChanges,
+                };
+            }
+
+            string response = await client
+                .GetXboxLiveConfigurationStatusAsync(sellerId, scope, scope == XboxLiveScope.Account ? null : scid, null, token)
+                .ConfigureAwait(false);
+            return XboxLiveConfigurationSetStatus.From(
+                ConfigStatusCommandFactory.ParseStatus(response, scid) with { LastPublish = lastPublish });
+        }
     }
 
     private static XboxLiveConfigurationVersion? Version(ulong? version, DateTimeOffset? time) =>

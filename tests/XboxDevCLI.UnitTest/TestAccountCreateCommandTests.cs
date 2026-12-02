@@ -5,8 +5,10 @@ using System.IO.Pipes;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Output;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -59,7 +61,7 @@ public class TestAccountCreateCommandTests : IDisposable
         var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running", retryAfterSeconds: 30));
 
         Invocation result = await InvokeAsync(
-            CreateArgs("--confirm", "--no-wait", "--tag", " nightly ", "--subscription", "Silver", "--child-count", "0"),
+            [.. CreateArgs("--confirm", "--no-wait", "--tag", " nightly ", "--subscription", "Silver", "--child-count", "0"), "--output", "json"],
             handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
@@ -82,7 +84,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.False(body.RootElement.TryGetProperty("locale", out _));
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal("job-1", output.RootElement.GetProperty("jobId").GetString());
-        Assert.Contains("job accepted: batch 42, job job-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Submit +Batch 42 +Job job-1", result.Stderr);
         Assert.Contains(
             "xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567",
             result.Stderr,
@@ -98,7 +100,7 @@ public class TestAccountCreateCommandTests : IDisposable
             Job(HttpStatusCode.OK, "running", succeeded: 2),
             Job(HttpStatusCode.OK, "succeeded", succeeded: 5));
 
-        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("--confirm"), "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(3, handler.Requests.Count);
@@ -108,11 +110,32 @@ public class TestAccountCreateCommandTests : IDisposable
             handler.Requests[1].RequestUri!.AbsolutePath);
         Assert.Equal("?sellerId=1234567", handler.Requests[1].RequestUri!.Query);
         Assert.Equal("succeeded", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
-        Assert.Contains("Waiting up to 5 minutes for job job-1", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Job job-1: 2 of 5 created, 0 failed.", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Job job-1 succeeded: 5 of 5 accounts created.", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Wait +Up to 5 minutes +Job job-1", result.Stderr);
+        Assert.Matches("· Progress +2 of 5 created, 0 failed +Job job-1", result.Stderr);
+        Assert.Matches("✓ Status +Succeeded +5 of 5 accounts created", result.Stderr);
         Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
         AssertNoSecrets(result);
+    }
+
+    // Off a terminal nothing redraws, so each change in the counts while waiting gets its own row.
+    [Fact]
+    public async Task Create_WritesARowForEachChangeInTheCountsWhileWaiting()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            Job(HttpStatusCode.Accepted, "running"),
+            Job(HttpStatusCode.OK, "running", succeeded: 2),
+            Job(HttpStatusCode.OK, "running", succeeded: 2),
+            Job(HttpStatusCode.OK, "succeeded", succeeded: 5));
+
+        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            $"✓ Created     Batch 42                    5 of 5 created{Environment.NewLine}  Job ID      job-1{Environment.NewLine}",
+            result.Stdout);
+        Assert.Single(
+            result.Stderr.Split(Environment.NewLine),
+            line => System.Text.RegularExpressions.Regex.IsMatch(line, "^· Progress +2 of 5 created, 0 failed +Job job-1$"));
     }
 
     [Fact]
@@ -125,10 +148,9 @@ public class TestAccountCreateCommandTests : IDisposable
         Invocation result = await InvokeAsync(CreateArgs("--yes"), handler);
 
         Assert.Equal(TestAccountCommandFactory.JobFailedExitCode, result.ExitCode);
-        Assert.Contains(
-            "Job job-1 failed: test_account_job_failed: Creation stopped. 1 of 5 accounts were created.",
-            result.Stderr,
-            StringComparison.Ordinal);
+        Assert.StartsWith("✗ Failed      Batch 42                    1 of 5 created", result.Stdout, StringComparison.Ordinal);
+        Assert.Matches("Error +test_account_job_failed · Creation stopped", result.Stdout);
+        Assert.Contains("Inspect the batch with: ", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -139,11 +161,11 @@ public class TestAccountCreateCommandTests : IDisposable
             Job(HttpStatusCode.OK, "running", succeeded: 1),
             Job(HttpStatusCode.OK, "running", succeeded: 1));
 
-        Invocation result = await InvokeAsync(CreateArgs("-y", "--timeout", "20s"), handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("-y", "--timeout", "20s"), "--output", "json"], handler);
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Equal("running", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
-        Assert.Contains("still running after 20 seconds (1 of 5 created)", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("! Status +Still running +1 of 5 created, 0 failed · not finished within 20 seconds", result.Stderr);
         Assert.Contains("resume waiting with: xbox test-account job wait job-1", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -158,7 +180,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("job accepted: batch 42, job job-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Submit +Batch 42 +Job job-1", result.Stderr);
         Assert.Contains("Could not read job job-1; it may still be running.", result.Stderr, StringComparison.Ordinal);
         Assert.Contains(
             "Resume waiting with: xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567",
@@ -214,6 +236,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Empty(result.Stdout);
         Assert.DoesNotContain("it is unknown whether", result.Stderr, StringComparison.Ordinal);
         Assert.Single(handler.Requests);
+        StepRowText.AssertFailed(result.Stderr, "Submit");
     }
 
     [Fact]
@@ -237,6 +260,27 @@ public class TestAccountCreateCommandTests : IDisposable
     public async Task Create_CanceledBeforeSendingExitsOne()
     {
         using var cancellation = new CancellationTokenSource();
+        var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
+
+        Invocation result = await InvokeAsync(
+            CreateArgs("--confirm", "--no-wait"),
+            handler,
+            cancellation.Token,
+            tokenFactory: () =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            });
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Contains("Canceled before the create was sent. Nothing was created.", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_CtrlCAtTheConfirmationExitsQuietlyWith130EvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
         TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(
             interactive: true,
             confirmation: () =>
@@ -248,9 +292,11 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Invocation result = await InvokeAsync(CreateArgs("--no-wait"), handler, cancellation.Token);
 
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(130, result.ExitCode);
+        Assert.Empty(result.Stdout);
         Assert.Empty(handler.Requests);
-        Assert.Contains("Canceled before the create was sent. Nothing was created.", result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("[y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("cancel", result.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -274,7 +320,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Empty(result.Stdout);
         CapturedHttpRequest request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Contains("job accepted: batch 42, job job-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Submit +Batch 42 +Job job-1", result.Stderr);
         Assert.Contains("Stopped waiting; job job-1 keeps running on the service.", result.Stderr, StringComparison.Ordinal);
         Assert.Contains(
             "xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567",
@@ -374,7 +420,7 @@ public class TestAccountCreateCommandTests : IDisposable
         response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(30));
         var handler = new XboxPartnerHttpMessageHandler(response);
 
-        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("--confirm"), "--output", "json"], handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
@@ -431,11 +477,11 @@ public class TestAccountCreateCommandTests : IDisposable
             HttpStatusCode.Accepted,
             """{"batchId":42,"jobId":"job-1","state":"running","total":5,"succeeded":0,"failed":0}"""));
 
-        Invocation result = await InvokeAsync(["--profile", "work", .. CreateArgs("--confirm", "--no-wait")], handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("--confirm", "--no-wait"), "--profile", "work"], handler);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
-            "Follow it with: xbox --profile work test-account job wait job-1 --batch-id 42 --seller-id 1234567",
+            "Follow it with: xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -452,7 +498,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
-            "Follow it with: xbox --profile work test-account job wait job-1 --batch-id 42 --seller-id 1234567",
+            "Follow it with: xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -496,7 +542,7 @@ public class TestAccountCreateCommandTests : IDisposable
     }
 
     [Fact]
-    public void ConfirmCreate_WithoutASellerSaysXboxPartnerUsesYourOnlySeller()
+    public async Task ConfirmCreate_WithoutASellerSaysXboxPartnerUsesYourOnlySeller()
     {
         var request = new CreateTestAccountBatchRequest
         {
@@ -509,8 +555,8 @@ public class TestAccountCreateCommandTests : IDisposable
         };
         using var stderr = new StringWriter();
 
-        bool confirmed = TestAccountCommandFactory.ConfirmCreate(
-            confirmed: false, TestAccountSecretReaderTests.Dependencies(), request, stderr);
+        bool confirmed = await TestAccountCommandFactory.ConfirmCreateAsync(
+            confirmed: false, TestAccountSecretReaderTests.Dependencies(), request, stderr, CancellationToken.None);
 
         Assert.False(confirmed);
         Assert.Contains("for your only seller (no seller was given", stderr.ToString(), StringComparison.Ordinal);
@@ -552,7 +598,29 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(0, s_clientsBuilt);
         Assert.Empty(handler.Requests);
         Assert.StartsWith(
-            missingFile ? "Could not read --password-file" : "No terminal is available to prompt for the password.",
+            missingFile ? "✗ Error       Could not read --password-file" : "✗ Error       Can't prompt for the password without a terminal or with --no-input.",
+            result.Stderr,
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--password-file", "password")]
+    [InlineData("--security-answer-file", "security answer")]
+    public async Task Create_NoInputAtATerminalAsksForNothing(string missingFile, string secret)
+    {
+        // At a terminal, a missing file means a masked prompt, and a missing security answer means
+        // the security question picker first. The dependencies throw if anything is read.
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(interactive: true);
+        var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
+        string[] arguments = CreateArgs("--confirm", "--no-input");
+        int index = Array.IndexOf(arguments, missingFile);
+
+        Invocation result = await InvokeAsync([.. arguments[..index], .. arguments[(index + 2)..]], handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.StartsWith(
+            $"✗ Error       Can't prompt for the {secret} without a terminal or with --no-input. Pass {missingFile}",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -622,7 +690,7 @@ public class TestAccountCreateCommandTests : IDisposable
         AssertOutcomeUnknown(result, handler);
         Assert.Contains("Timed out waiting for the service", result.Stderr, StringComparison.Ordinal);
         Assert.Contains(
-            $"x-ms-correlation-id: {Assert.Single(handler.LastRequest!.Headers.GetValues("x-ms-correlation-id"))}",
+            $"Correlation ID  {Assert.Single(handler.LastRequest!.Headers.GetValues("x-ms-correlation-id"))}",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -658,7 +726,7 @@ public class TestAccountCreateCommandTests : IDisposable
         response.Headers.Add("x-ms-correlation-id", "server-correlation");
         var handler = new XboxPartnerHttpMessageHandler(response);
 
-        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("--confirm"), "--output", "json"], handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
@@ -825,7 +893,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(expectedRequests, handler.Requests.Count);
         Assert.Equal(expectedRequests == 1 ? 0 : 1, result.ExitCode);
         Assert.Contains("This creates 5 test accounts, plus 2 child accounts linked to the first one, with email prefix", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Create these test accounts? [y/N]:", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Create these test accounts?", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -865,7 +933,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(4, prompts.Count);
-        Assert.Contains($"Answer to \"{expectedQuestion}\": ", prompts);
+        Assert.Contains($"Answer to \"{expectedQuestion}\"", prompts);
         Assert.Contains($"Security question: {expectedQuestion}", result.Stderr, StringComparison.Ordinal);
         Assert.True(
             result.Stderr.IndexOf("Choose 1 to 7 [1]:", StringComparison.Ordinal) <
@@ -907,7 +975,7 @@ public class TestAccountCreateCommandTests : IDisposable
             Assert.Equal(1, result.ExitCode);
             Assert.Empty(handler.Requests);
             Assert.Equal(0, s_clientsBuilt);
-            Assert.Contains("No terminal is available", result.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Can't prompt for the", result.Stderr, StringComparison.Ordinal);
         }
         else
         {
@@ -951,10 +1019,17 @@ public class TestAccountCreateCommandTests : IDisposable
             handler,
             cancellation.Token);
 
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(failure == "cancel" ? 130 : 1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Empty(handler.Requests);
         Assert.Equal(0, s_clientsBuilt);
+        if (failure == "cancel")
+        {
+            Assert.DoesNotContain("cancel", result.Stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+            return;
+        }
+
         Assert.Contains(
             failure == "io" ? "Could not read a security question selection" : "Test account creation canceled",
             result.Stderr,
@@ -970,18 +1045,16 @@ public class TestAccountCreateCommandTests : IDisposable
         response.Headers.Add("x-ms-correlation-id", "server-correlation");
         var handler = new XboxPartnerHttpMessageHandler(response);
 
-        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+        Invocation result = await InvokeAsync([.. CreateArgs("--confirm"), "--output", "json"], handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
-        using JsonDocument problem = JsonDocument.Parse(
-            result.Stderr[result.Stderr.IndexOf('{')..]);
-        Assert.Equal(400, problem.RootElement.GetProperty("status").GetInt32());
-        Assert.Equal("test_account_password_invalid", problem.RootElement.GetProperty("code").GetString());
-        Assert.StartsWith(
-            TestAccountSecretReader.PasswordRequirements,
-            problem.RootElement.GetProperty("detail").GetString(),
+        Assert.Contains("\"status\": 400", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("\"code\": \"test_account_password_invalid\"", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"\"detail\": \"{TestAccountSecretReader.PasswordRequirements}",
+            result.Stderr,
             StringComparison.Ordinal);
         TestAccountCommandTests.AssertCorrelationIdWrittenOnce(result.Stderr, "server-correlation");
         AssertNoSecrets(result);
@@ -1025,8 +1098,8 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Empty(secrets);
-        Assert.Single(prompts, prompt => prompt == "Password: ");
-        Assert.Single(prompts, prompt => prompt == "Confirm password: ");
+        Assert.Single(prompts, prompt => prompt == "Password");
+        Assert.Single(prompts, prompt => prompt == "Confirm password");
         Assert.Contains("Underscore does not count as a symbol.", result.Stderr, StringComparison.Ordinal);
         Assert.True(
             result.Stderr.IndexOf(TestAccountSecretReader.PasswordRequirements, StringComparison.Ordinal) <
@@ -1240,7 +1313,7 @@ public class TestAccountCreateCommandTests : IDisposable
         var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.OK, "running", retryAfterSeconds: 120));
 
         Invocation result = await InvokeAsync(
-            ["test-account", "job", "get", "job-1", "--batch-id", "42", "--seller-id", "1234567"], handler);
+            ["test-account", "job", "get", "job-1", "--batch-id", "42", "--seller-id", "1234567", "--output", "json"], handler);
 
         Assert.Equal(0, result.ExitCode);
         CapturedHttpRequest request = Assert.Single(handler.Requests);
@@ -1321,7 +1394,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
         Assert.Contains("succeeded", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Job job-1 succeeded", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Status +Succeeded", result.Stderr);
     }
 
     [Fact]
@@ -1333,7 +1406,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(TestAccountCommandFactory.JobFailedExitCode, result.ExitCode);
         Assert.Single(handler.Requests);
-        Assert.DoesNotContain("Waiting up to", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("· Wait", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1348,7 +1421,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("Waiting up to 1 hour", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Up to 1 hour", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Test account creation is disabled.", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Resume waiting with: xbox test-account job wait job-1 --batch-id 42", result.Stderr, StringComparison.Ordinal);
     }
@@ -1388,12 +1461,31 @@ public class TestAccountCreateCommandTests : IDisposable
             Job(HttpStatusCode.OK, "running", succeeded: 2));
 
         Invocation result = await InvokeAsync(
-            ["test-account", "job", "wait", "job-1", "--batch-id", "42", "--seller-id", "1234567", "--timeout", "20s"], handler);
+            ["test-account", "job", "wait", "job-1", "--batch-id", "42", "--seller-id", "1234567", "--timeout", "20s", "--output", "json"], handler);
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Equal("running", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
-        Assert.Contains("still running after 20 seconds (2 of 5 created)", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("! Status +Still running +2 of 5 created", result.Stderr);
         Assert.Contains("resume waiting with: xbox test-account job wait job-1 --batch-id 42", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("wait")]
+    public async Task Job_UnknownJobPointsToTheBatchNotTheBatchId(string verb)
+    {
+        var handler = new XboxPartnerHttpMessageHandler(Problem(HttpStatusCode.NotFound, "downstream_request_rejected"));
+
+        Invocation result = await InvokeAsync(["test-account", "job", verb, "job-1", "--batch-id", "42", "--seller-id", "1234567"], handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains(
+            "No job with this ID was found. Check the job ID; jobs are kept for a limited time after they start. " +
+            "To see how an older job ended, run: xbox test-account batch get 42 --seller-id 1234567",
+            result.Stderr,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("--batch-id", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1404,7 +1496,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Invocation result = await InvokeAsync(["test-account", "job", "wait", "job-1", "--batch-id", "42", "--seller-id", "1234567"], handler);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("x-ms-correlation-id: ", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Correlation ID  ", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Request failed: ", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -1416,17 +1508,18 @@ public class TestAccountCreateCommandTests : IDisposable
     [InlineData("test_account_email_prefix_invalid", HttpStatusCode.BadRequest, true, "ABCD-tester")]
     [InlineData("test_account_email_prefix_in_use", HttpStatusCode.Conflict, true, null)]
     [InlineData("test_account_name_invalid", HttpStatusCode.BadRequest, true, "--first-name")]
-    [InlineData("test_account_password_invalid", HttpStatusCode.BadRequest, true, "password rules")]
-    [InlineData("test_account_security_question_invalid", HttpStatusCode.BadRequest, true, "--security-question")]
-    [InlineData("test_account_security_answer_invalid", HttpStatusCode.BadRequest, true, "differs from the password")]
+    [InlineData("test_account_password_invalid", HttpStatusCode.BadRequest, true, null)]
+    [InlineData("test_account_security_question_invalid", HttpStatusCode.BadRequest, true, null)]
+    [InlineData("test_account_security_answer_invalid", HttpStatusCode.BadRequest, true, null)]
     [InlineData("test_account_alternate_email_invalid", HttpStatusCode.BadRequest, true, "--alternate-email")]
+    [InlineData("test_account_invalid_characters", HttpStatusCode.BadRequest, true, null)]
     [InlineData("test_account_keyword_invalid", HttpStatusCode.BadRequest, true, "--tag")]
     [InlineData("test_account_locale_invalid", HttpStatusCode.BadRequest, true, "en-US")]
     [InlineData("test_account_limit_exceeded", HttpStatusCode.Conflict, true, "test account limit")]
     [InlineData("test_account_access_denied", HttpStatusCode.Forbidden, true, "Partner Center role")]
-    [InlineData("downstream_request_rejected", HttpStatusCode.BadRequest, true, "sandbox groups")]
+    [InlineData("downstream_request_rejected", HttpStatusCode.BadRequest, true, null)]
     [InlineData("downstream_request_rejected", HttpStatusCode.BadGateway, false, null)]
-    [InlineData("downstream_request_rejected", HttpStatusCode.NotFound, false, "No such job")]
+    [InlineData("downstream_request_rejected", HttpStatusCode.NotFound, false, "jobs are kept for a limited time")]
     [InlineData("test_account_job_not_in_batch", HttpStatusCode.NotFound, false, "Check the job ID and --batch-id")]
     [InlineData("test_account_batch_not_found", HttpStatusCode.NotFound, false, "Check --batch-id and --seller-id")]
     [InlineData("downstream_throttled", HttpStatusCode.ServiceUnavailable, false, "throttling")]
@@ -1514,6 +1607,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Single(handler.Requests);
         Assert.Empty(result.Stdout);
         Assert.Contains("it is unknown whether a batch was created", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Submit");
         Assert.Contains(
             "xbox test-account batch list --mine --email-prefix ABCD-tester --seller-id 1234567",
             result.Stderr,
@@ -1581,12 +1675,13 @@ public class TestAccountCreateCommandTests : IDisposable
         string[] args,
         HttpMessageHandler handler,
         CancellationToken cancellationToken = default,
-        Func<Task<string?>>? tokenFactory = null)
+        Func<Task<string?>>? tokenFactory = null,
+        StringWriter? capturedStderr = null)
     {
         TextWriter originalOut = Console.Out;
         TextWriter originalError = Console.Error;
         using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using StringWriter stderr = capturedStderr ?? new StringWriter();
         Console.SetOut(stdout);
         Console.SetError(stderr);
         s_clientsBuilt = 0;

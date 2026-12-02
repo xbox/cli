@@ -59,13 +59,6 @@ internal static class FuzzArbitraries
             .Select(s => new JsonFragment(s))
             .ToArbitrary();
 
-    /// <summary>Comma-separated-list-like strings, biased toward commas and whitespace.</summary>
-    public static Arbitrary<CsvLike> CsvLikes() =>
-        Gen.Elements(new[] { ",", " ", "\t", "a", "b", "value", "", ",,", " , " })
-            .ArrayOf()
-            .Select(parts => new CsvLike(string.Concat(parts)))
-            .ToArbitrary();
-
     /// <summary>Tokens that resemble real CLI arguments the parser must survive.</summary>
     private static readonly string[] ArgTokens =
     {
@@ -96,7 +89,5 @@ public readonly record struct AdversarialPath(string Value);
 public readonly record struct AdversarialText(string? Value);
 
 public readonly record struct JsonFragment(string Value);
-
-public readonly record struct CsvLike(string Value);
 
 public readonly record struct ArgList(string[] Value);

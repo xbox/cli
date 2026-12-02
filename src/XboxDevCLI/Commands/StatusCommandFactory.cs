@@ -7,7 +7,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using XboxDevCLI.CommandLine;
+using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -15,9 +17,9 @@ internal static class StatusCommandFactory
 {
     /// <summary>
     /// Builds the <c>status</c> command, which reports the signed-in developer identity.
-    /// Human-readable text is the default; passing <c>--output</c> (<c>json</c> or
-    /// <c>json-compact</c>) emits machine-readable JSON for agents. The PlayFab title and other
-    /// context values are reported by <c>context get</c>, not here.
+    /// Rows a person reads are the default; <c>--output json</c> or <c>json-compact</c> emits
+    /// machine-readable JSON for agents. The PlayFab title and other context values are reported
+    /// by <c>context get</c>, not here.
     /// </summary>
     public static Command Create() =>
         Create(Program.GetAuthentication);
@@ -29,11 +31,8 @@ internal static class StatusCommandFactory
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            // status defaults to human-readable text. When --output is explicitly provided
-            // (json or json-compact), emit machine-readable JSON instead.
-            var outputFormat = parseResult.GetValue(Program.OutputOption);
-            var asJson = outputFormat != null;
-            var compact = string.Equals(outputFormat, "json-compact", StringComparison.OrdinalIgnoreCase);
+            var asJson = OutputOptions.IsJsonRequested(parseResult);
+            var compact = OutputOptions.From(parseResult).IsCompact;
 
             // A failure to read the sign-in settings or the token cache is reported by the error
             // boundary in this command's format (FormatError), and exits 1. Only an account that
@@ -53,8 +52,13 @@ internal static class StatusCommandFactory
                     return 0;
                 }
 
-                Console.WriteLine(
-                    $"Not signed in. Run '{CliIdentity.CommandName} auth login' to authenticate.");
+                WriteRows(
+                [
+                    StatusRow.Field("Account", "Not signed in"),
+                    StatusRow.Field(string.Empty, Line.Styled(
+                        $"Run '{CliIdentity.CommandName} auth login' to sign in.",
+                        StyleNames.GridDetail)),
+                ]);
                 return 0;
             }
 
@@ -86,53 +90,64 @@ internal static class StatusCommandFactory
                 return 0;
             }
 
-            Console.WriteLine($"Signed in as: {account.Username}");
-            Console.WriteLine($"Home Account ID: {account.HomeAccountId}");
-            Console.WriteLine($"Environment: {account.Environment}");
+            List<StatusRow> rows = [StatusRow.Field("Account", Line.Plain(account.Username).In(StyleNames.GridValueSubject))];
             if (token != null)
             {
-                Console.WriteLine($"Tenant ID: {token.TenantId}");
-                Console.WriteLine($"Token type: {token.TokenType}");
-                Console.WriteLine($"Token expires at: {token.ExpiresOn.LocalDateTime}");
-                Console.WriteLine($"Scopes: {string.Join(", ", token.Scopes)}");
+                rows.Add(StatusRow.Field("Tenant ID", token.TenantId));
+                rows.Add(StatusRow.Field("Expires", Expires(token.ExpiresOn)));
             }
 
+            WriteRows(rows);
             return 0;
         });
 
         return command
-            .FormatsErrors(FormatError)
+            .FormatsErrors(FormatError, FormatJsonError)
             .WithMetadata(new CommandMetadata(
-                Examples: ["xbox auth status", "xbox auth status --output json"]));
+                Output:
+                    "The signed-in account, its tenant, and when its token expires, or the service "
+                    + "principal in a service-principal mode. --output json writes a JSON object with "
+                    + "signedIn and the account's or principal's details.",
+                Examples: ["xbox auth status", "xbox auth status --output json"],
+                Terminal: TerminalView.Rendered));
     }
 
     /// <summary>
-    /// How a failure before the status is known is written to stderr: with <c>--output</c>, as JSON
-    /// with <c>signedIn: false</c> and the error, naming the selected service-principal mode; else
-    /// as text. Either way stdout stays empty and the exit code is 1, so a failure is never read
-    /// as signed out.
+    /// How a failure before the status is known is worded on stderr, naming the selected
+    /// service-principal mode. stdout stays empty and the exit code is 1, so a failure is never
+    /// read as signed out.
     /// </summary>
     private static string FormatError(ParseResult parseResult, string message)
     {
-        var outputFormat = parseResult.GetValue(Program.OutputOption);
-        if (outputFormat == null)
-        {
-            return $"Failed to retrieve status: {message}";
-        }
-
-        var compact = string.Equals(outputFormat, "json-compact", StringComparison.OrdinalIgnoreCase);
         var invocation = Program.GetInvocation(parseResult);
         return invocation.IsAutomationSelected
-            ? SerializeStatus(
-                new { signedIn = false, authenticationMode = invocation.AuthenticationModeName, error = message },
-                compact)
-            : SerializeStatus(new { signedIn = false, error = message }, compact);
+            ? $"Failed to retrieve status in '{invocation.AuthenticationModeName}' mode: {message}"
+            : $"Failed to retrieve status: {message}";
     }
 
     /// <summary>
+    /// A failure before the status is known, for JSON output: see <see cref="ErrorJson"/>.
+    /// </summary>
+    private static string FormatJsonError(ParseResult parseResult, string message, bool compact)
+    {
+        var invocation = Program.GetInvocation(parseResult);
+        return ErrorJson(invocation.IsAutomationSelected ? invocation.AuthenticationModeName : null, message, compact);
+    }
+
+    /// <summary>
+    /// A failure before the status is known as JSON: <c>signedIn</c> false, the selected
+    /// service-principal mode in <c>authenticationMode</c> when there is one, and the
+    /// <c>error</c>.
+    /// </summary>
+    private static string ErrorJson(string? authenticationMode, string error, bool compact) =>
+        authenticationMode is null
+            ? SerializeStatus(new { signedIn = false, error }, compact)
+            : SerializeStatus(new { signedIn = false, authenticationMode, error }, compact);
+
+    /// <summary>
     /// Reports a service-principal mode by acquiring an app-only token and describing it from its
-    /// claims. The raw token is never printed. A failed acquisition exits 1; with JSON output it
-    /// writes <c>signedIn: false</c> and the error to stderr, leaving stdout empty.
+    /// claims. The raw token is never printed. A failed acquisition exits 1, with the error on
+    /// stderr and nothing on stdout.
     /// </summary>
     private static async Task<int> WriteServicePrincipalStatusAsync(
         AuthenticationService authService,
@@ -149,15 +164,11 @@ internal static class StatusCommandFactory
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (asJson)
+            if (!ErrorWriter.TryWriteJson(Console.Error, compact => ErrorJson(mode, ex.Message, compact)))
             {
-                Console.Error.WriteLine(SerializeStatus(
-                    new { signedIn = false, authenticationMode = mode, error = ex.Message },
-                    compact));
-                return 1;
+                ErrorWriter.WriteMessage($"Failed to acquire a token in '{mode}' mode: {TerminalText.Message(ex.Message)}", Console.Error);
             }
 
-            Console.Error.WriteLine($"Failed to acquire a token in '{mode}' mode: {ex.Message}");
             return 1;
         }
 
@@ -181,16 +192,31 @@ internal static class StatusCommandFactory
             return 0;
         }
 
-        Console.WriteLine($"Authentication mode: {mode}");
-        Console.WriteLine($"Principal type: {claims?.PrincipalType ?? "unknown"}");
-        Console.WriteLine($"Tenant ID: {claims?.TenantId ?? token.TenantId}");
-        Console.WriteLine($"App ID: {claims?.AppId ?? "(unknown)"}");
-        Console.WriteLine($"Object ID: {claims?.ObjectId ?? "(unknown)"}");
-        Console.WriteLine($"Audience: {claims?.Audience ?? "(unknown)"}");
-        Console.WriteLine($"Roles: {(claims is { Roles.Count: > 0 } ? string.Join(", ", claims.Roles) : "(none)")}");
-        Console.WriteLine($"Token expires at: {token.ExpiresOn.LocalDateTime}");
+        WriteRows(
+        [
+            StatusRow.Field("Mode", mode),
+            StatusRow.Field("Principal", claims?.PrincipalType ?? "unknown"),
+            StatusRow.Field("App ID", OrMissing(claims?.AppId).In(StyleNames.GridValueSubject)),
+            StatusRow.Field("Object ID", OrMissing(claims?.ObjectId)),
+            StatusRow.Field("Tenant ID", OrMissing(claims?.TenantId ?? token.TenantId)),
+            StatusRow.Field("Roles", claims is { Roles.Count: > 0 }
+                ? Line.Join(claims.Roles.Select(role => (Line?)role))
+                : TerminalValues.Missing),
+            StatusRow.Field("Expires", Expires(token.ExpiresOn)),
+        ]);
         return 0;
     }
+
+    /// <summary>Writes <paramref name="rows"/> to stdout as a grid, for the auth commands' results.</summary>
+    internal static void WriteRows(IEnumerable<StatusRow> rows) =>
+        ResultWriter.WriteTerminal(new StatusGrid(rows).ToRenderable(ResultWriter.Unicode(Console.Out)), Console.Out);
+
+    /// <summary>When a token expires, in UTC, as terminal output shows times.</summary>
+    internal static Line Expires(DateTimeOffset expiresOn) =>
+        TerminalValues.Time(JsonSerializer.SerializeToElement(expiresOn));
+
+    private static Line OrMissing(string? value) =>
+        string.IsNullOrEmpty(value) ? TerminalValues.Missing : Line.Plain(value);
 
     /// <summary>
     /// Serializes a status payload as JSON. <paramref name="compact"/> selects single-line output.

@@ -30,6 +30,7 @@ public class AuthenticationService
     private IAccount? _account;
     private bool _cacheRegistered;
     private readonly SemaphoreSlim _cacheSemaphore = new(1, 1);
+    private readonly SemaphoreSlim _cacheReadLock = new(1, 1);
 
     /// <summary>
     /// Creates the service for interactive user sign-in. Commands get the service for the
@@ -212,9 +213,9 @@ public class AuthenticationService
 
         try
         {
-            return await state.PublicApp!
-                .AcquireTokenSilent(state.Scopes, account)
-                .ExecuteAsync(cancellationToken);
+            return await ReadCacheAsync(
+                () => state.PublicApp!.AcquireTokenSilent(state.Scopes, account).ExecuteAsync(cancellationToken),
+                cancellationToken);
         }
         catch (MsalUiRequiredException)
         {
@@ -297,9 +298,29 @@ public class AuthenticationService
     /// Lists the cached accounts. MSAL's lookup takes no token, so the wait is bounded instead:
     /// Ctrl-C stops waiting even though the lookup itself runs on.
     /// </summary>
-    private static Task<IEnumerable<IAccount>> GetAccountsAsync(
+    private Task<IEnumerable<IAccount>> GetAccountsAsync(
         IPublicClientApplication app, CancellationToken cancellationToken) =>
-        app.GetAccountsAsync().WaitAsync(cancellationToken);
+        ReadCacheAsync(() => app.GetAccountsAsync().WaitAsync(cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Runs one MSAL call that reads the token cache at a time. Before each call, the cache helper
+    /// reloads the saved cache into MSAL's in-memory cache, emptying it first, and MSAL looks up
+    /// accounts and tokens in it after letting the next call start its reload. A command that sends
+    /// requests in parallel, such as <c>xbl config list</c>, could otherwise find no account and
+    /// fail as if no one were signed in.
+    /// </summary>
+    private async Task<T> ReadCacheAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+    {
+        await _cacheReadLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await read();
+        }
+        finally
+        {
+            _cacheReadLock.Release();
+        }
+    }
 
     /// <summary>
     /// Removes a cached account. Like the lookup, MSAL's removal takes no token: Ctrl-C starts no

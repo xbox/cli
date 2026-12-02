@@ -39,6 +39,10 @@ internal static class DestructiveOperations
             // Appending is the default and leaves the policy in place; overwriting replaces the
             // title's whole API access policy, and a wrong one can lock every player out.
             ["UpdatePolicy"] = new("--playfab-title-id", Mode: "--overwrite"),
+
+            // `file delete --entity title` deletes the title's own files, and takes the title's ID
+            // from the title the request is sent to.
+            ["DeleteFiles"] = new("--playfab-title-id", Mode: "--entity title"),
         };
 
     /// <summary>
@@ -134,8 +138,9 @@ internal static class DestructiveOperations
 /// </summary>
 /// <param name="Option">The option naming the target, such as <c>--playfab-title-id</c>.</param>
 /// <param name="Mode">
-/// The flag that makes the operation destructive, for an operation that is destructive only in one
-/// mode, such as <c>--overwrite</c> for <c>/Admin/UpdatePolicy</c>; <c>null</c> when it always is.
-/// The target is refused only from a command that takes this flag and was given it.
+/// What makes the context value the operation's target, for an operation that acts on it only in
+/// one mode: a flag, such as <c>--overwrite</c> for <c>/Admin/UpdatePolicy</c>, or an option and
+/// its value, such as <c>--entity title</c> for <c>/File/DeleteFiles</c>; <c>null</c> when it always
+/// does. The target is refused only from a command that takes the option and was given it.
 /// </param>
 internal sealed record ContextTarget(string Option, string? Mode = null);

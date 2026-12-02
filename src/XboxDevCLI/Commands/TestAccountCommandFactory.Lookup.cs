@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -37,15 +38,17 @@ internal static partial class TestAccountCommandFactory
         command.WithMetadata(XboxPartnerCommandSupport.ReadOnlyMetadata(
             scope: "One XBOX test account and its batch for the selected seller.",
             output:
-                "A JSON object with account, batch, expired, and expiredOn. Expired means the batch's " +
-                "sandbox access expiry has passed. Table output shows one row.",
+                "The account's gamertag, email, and XUID, its batch, and whether its access has expired. " +
+                "--output json writes a JSON object with account, batch, expired, and expiredOn. Expired means " +
+                "the batch's sandbox access expiry has passed. --output table shows one row.",
             examples:
             [
                 $"xbox test-account get ABCD-tester00000@{TestAccountLookup.Domain}",
                 $"xbox test-account get ABCD-tester00000@{TestAccountLookup.Domain} --output table",
                 "xbox test-account get 2814600000000001",
             ],
-            table: XboxPartnerCommandSupport.TestAccountLookupView));
+            table: XboxPartnerCommandSupport.TestAccountLookupView,
+            terminal: TestAccountTerminalViews.Lookup));
         command.Arguments.Add(accountArgument);
         sellerOption.AddTo(command);
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -84,16 +87,14 @@ internal static partial class TestAccountCommandFactory
         }
         catch (XboxPartnerApiException ex)
         {
-            stderr.WriteLine(FormatError(
+            WriteFailure(stderr, FormatError(
                 ex,
-                output.IsCompact,
                 DescribeFailure(ex.StatusCode, ex.ResponseBody, TestAccountRequest.Lookup)));
             return 1;
         }
         catch (XboxPartnerResponseException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+            WriteFailure(stderr, $"Request failed: {TerminalText.Message(ex.Message)}", correlationId: ex.CorrelationId);
             return 1;
         }
 
@@ -104,18 +105,22 @@ internal static partial class TestAccountCommandFactory
             if (outcome.CandidateCount > outcome.BatchesRead)
             {
                 var commands = new RecoveryCommands(parseResult, sellerId);
-                stderr.WriteLine(
+                ErrorWriter.WriteMessage(
                     $"{account} was not found in the newest {outcome.BatchesRead} of " +
-                    $"{outcome.CandidateCount} batches{withTemplate}; the older ones were not searched. " +
-                    $"List the batches, then inspect the older ones{(key.Email is null ? string.Empty : " with this template")}:");
-                stderr.WriteLine("  " + commands.Build("batch", "list"));
-                stderr.WriteLine("  " + commands.Template("batch", "get", RecoveryCommands.BatchIdPlaceholder));
+                    $"{outcome.CandidateCount} batches{withTemplate}; the older ones were not searched.",
+                    stderr);
+                Steps(stderr).Note(string.Join(
+                    Environment.NewLine,
+                    $"List the batches, then inspect the older ones{(key.Email is null ? string.Empty : " with this template")}:",
+                    "  " + commands.Build("batch", "list"),
+                    "  " + commands.Template("batch", "get", RecoveryCommands.BatchIdPlaceholder)));
             }
             else
             {
-                stderr.WriteLine(
+                ErrorWriter.WriteMessage(
                     $"{account} was not found among the batches this seller can list. " +
-                    "Batches created by other developers may not be listed; check --seller-id.");
+                    "Batches created by other developers may not be listed; check --seller-id.",
+                    stderr);
             }
 
             return 1;
@@ -123,29 +128,32 @@ internal static partial class TestAccountCommandFactory
 
         if (outcome.CandidateCount > outcome.BatchesRead)
         {
-            stderr.WriteLine(
+            ErrorWriter.WriteWarning(
                 $"Only the newest {outcome.BatchesRead} of {outcome.CandidateCount} batches{withTemplate} " +
-                "were searched.");
+                "were searched.",
+                stderr);
         }
 
         if (outcome.Matches.Count > 1)
         {
             var commands = new RecoveryCommands(parseResult, sellerId);
-            stderr.WriteLine($"{account} appears in more than one batch. Inspect each with:");
-            foreach (TestAccountLookupResult match in outcome.Matches)
-            {
-                stderr.WriteLine("  " + commands.Build(
-                    "batch",
-                    "get",
-                    match.Batch.Id.ToString(CultureInfo.InvariantCulture)));
-            }
+            ErrorWriter.WriteMessage($"{account} appears in more than one batch.", stderr);
+            Steps(stderr).Note(string.Join(
+                Environment.NewLine,
+                [
+                    "Inspect each with:",
+                    .. outcome.Matches.Select(match => "  " + commands.Build(
+                        "batch",
+                        "get",
+                        match.Batch.Id.ToString(CultureInfo.InvariantCulture))),
+                ]));
 
             return 1;
         }
 
         if (outcome.Matches[0].Account.IsDeleted)
         {
-            stderr.WriteLine($"{account} is deleted; its batch still lists it.");
+            ErrorWriter.WriteWarning($"{account} is deleted; its batch still lists it.", stderr);
         }
 
         string json = JsonSerializer.Serialize(outcome.Matches[0], LookupJsonOptions);

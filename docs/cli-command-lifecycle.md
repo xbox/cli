@@ -13,8 +13,7 @@ in it.
 
 Until the 1.0 release, the XBOX CLI is in preview, and any command might change or be
 removed between releases, whether or not it's labeled Experimental. That includes its paths,
-arguments, options, defaults, structured output, and exit codes. For automation, pin a tested
-CLI version and test your workflows before you upgrade.
+arguments, options, defaults, structured output, and exit codes.
 
 ## From 1.0
 
@@ -29,9 +28,8 @@ The contract covers:
 - Documented JSON output, including field names and meanings.
 - Documented exit codes.
 
-New commands, options, and JSON properties can appear in any release, so your scripts must
-ignore JSON properties they don't recognize. Output written for people, such as text and
-tables, isn't part of the contract.
+New commands, options, and JSON properties can appear in any release. Output written for
+people, such as text and tables, isn't part of the contract.
 
 ### API passthrough
 
@@ -44,7 +42,7 @@ removes, are still covered.
 
 Experimental commands are released for feedback on their interface. Even after 1.0, their
 paths, options, defaults, output, and behavior might change, or the commands might be removed,
-so don't rely on automation that uses them staying compatible.
+in any release.
 
 Experimental commands are finished and tested, and follow the same security and safety rules
 as every other command, including confirmation before destructive operations. They run like

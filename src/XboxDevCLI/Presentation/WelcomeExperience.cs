@@ -13,15 +13,7 @@ internal static class WelcomeExperience
     private const string LogoResourceName = "XboxDevCLI.Resources.xbox-logo.txt";
     private const string AnsiReset = "\u001b[0m";
     private const string AnsiBold = "\u001b[1m";
-    private const string AnsiBrand = "\u001b[1;38;2;139;240;0m";
     private static readonly Lazy<string> Logo = new(LoadLogo);
-
-    // Places the registered trademark mark one column past the logo's lower-right edge.
-    private static readonly Lazy<string> LogoMarkPadding = new(() =>
-    {
-        var lines = PlainLogo.Split(Environment.NewLine);
-        return new string(' ', lines.Max(line => line.Length) - lines[^1].Length + 1);
-    });
 
     internal static string PlainLogo => Logo.Value;
 
@@ -62,21 +54,7 @@ internal static class WelcomeExperience
     {
         WriteLogo(writer, useColor, animate: true);
         writer.WriteLine(
-            $"{ColorizeBrand("XBOX" + RegisteredMark(writer), useColor)} CLI: {CliIdentity.Tagline}");
-    }
-
-    internal static void WriteInfo(TextWriter writer, string version, bool useColor)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentException.ThrowIfNullOrWhiteSpace(version);
-
-        WriteLogo(writer, useColor);
-        writer.WriteLine(
-            $"{ColorizeBrand("XBOX" + RegisteredMark(writer), useColor)} CLI version {version}");
-        writer.WriteLine(ProjectLinks.Home);
-        writer.WriteLine();
-        writer.WriteLine("Run this command to get started:");
-        writer.WriteLine($"  $ {CliIdentity.CommandName} auth login");
+            $"{ColorizeBrand("XBOX", useColor)} CLI: {CliIdentity.Tagline}");
     }
 
     internal static void WriteFirstRun(TextWriter writer, bool useColor)
@@ -84,10 +62,10 @@ internal static class WelcomeExperience
         WriteHeader(writer, useColor);
         writer.WriteLine();
         writer.WriteLine("Run this command to get started:");
-        writer.WriteLine($"  $ {CliIdentity.CommandName} auth login");
+        writer.WriteLine($"  {Terminal.TerminalStream.ExampleCommand($"{CliIdentity.CommandName} auth login", useColor)}");
         writer.WriteLine();
         writer.WriteLine("Run this command to explore all commands:");
-        writer.WriteLine($"  $ {CliIdentity.CommandName} --help");
+        writer.WriteLine($"  {Terminal.TerminalStream.ExampleCommand($"{CliIdentity.CommandName} --help", useColor)}");
         writer.WriteLine();
     }
 
@@ -96,36 +74,36 @@ internal static class WelcomeExperience
         WriteHeader(writer, useColor);
         writer.WriteLine();
         writer.WriteLine(Colorize("GET STARTED", AnsiBold, useColor));
-        writer.WriteLine($"  $ {CliIdentity.CommandName} auth login");
-        writer.WriteLine($"  $ {CliIdentity.CommandName} --help");
+        writer.WriteLine($"  {Terminal.TerminalStream.ExampleCommand($"{CliIdentity.CommandName} auth login", useColor)}");
+        writer.WriteLine($"  {Terminal.TerminalStream.ExampleCommand($"{CliIdentity.CommandName} --help", useColor)}");
         writer.WriteLine();
     }
 
-    private static void WriteLogo(TextWriter writer, bool useColor, bool animate = false)
+    /// <summary>Writes the logo between blank lines, animated only when asked and on a terminal that fits it.</summary>
+    internal static void WriteLogo(TextWriter writer, bool useColor, bool animate = false)
     {
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.WriteLine();
-        var suffix = LogoMarkPadding.Value + RegisteredMark(writer);
         // Animate only on the live terminal, so redirected output and tests get the logo at once.
-        if (animate && useColor && writer == Console.Error && !Console.IsErrorRedirected && TerminalFits(suffix))
+        if (animate && useColor && writer == Console.Error && !Console.IsErrorRedirected && TerminalFits())
         {
-            LogoAnimation.Write(writer, PlainLogo, RenderLogo(useColor), suffix, LogoAnimation.FrameDelay);
+            LogoAnimation.Write(writer, PlainLogo, RenderLogo(useColor), LogoAnimation.FrameDelay);
             writer.WriteLine();
         }
         else
         {
-            writer.WriteLine(RenderLogo(useColor) + suffix);
+            writer.WriteLine(RenderLogo(useColor));
         }
 
         writer.WriteLine();
     }
 
-    private static bool TerminalFits(string suffix)
+    private static bool TerminalFits()
     {
         try
         {
-            return LogoAnimation.Fits(PlainLogo, suffix, Console.WindowWidth, Console.WindowHeight);
+            return LogoAnimation.Fits(PlainLogo, Console.WindowWidth, Console.WindowHeight);
         }
         catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
         {
@@ -133,10 +111,6 @@ internal static class WelcomeExperience
         }
     }
 
-    // The XBOX logo and name are registered trademarks. A console on a legacy code page,
-    // such as 437, would print ® as "r", so fall back to "(R)" there.
-    internal static string RegisteredMark(TextWriter writer) =>
-        writer.Encoding.GetString(writer.Encoding.GetBytes("\u00AE")) == "\u00AE" ? "\u00AE" : "(R)";
 
     internal static bool WriteIfFirstRun(
         string stateDirectory,
@@ -244,7 +218,7 @@ internal static class WelcomeExperience
     }
 
     internal static string ColorizeBrand(string text, bool useColor) =>
-        Colorize(text, AnsiBrand, useColor);
+        useColor ? Terminal.TerminalStream.Ansi(Terminal.Line.Styled(text, Terminal.StyleNames.Brand)) : text;
 
     private static string LoadLogo()
     {
@@ -258,18 +232,13 @@ internal static class WelcomeExperience
             .ReplaceLineEndings(Environment.NewLine);
     }
 
+    /// <summary>Whether a logo character is bold: the three lightest shades are.</summary>
+    internal static bool IsBoldInLogo(char character) => character is '@' or '%' or '#';
+
     private static string? GetLogoColor(char character) =>
-        character switch
-        {
-            '@' => "\u001b[1;38;2;239;255;197m",
-            '%' => "\u001b[1;38;2;199;255;0m",
-            '#' => "\u001b[1;38;2;139;240;0m",
-            '*' => "\u001b[22;38;2;82;176;0m",
-            '+' => "\u001b[22;38;2;16;124;16m",
-            '=' => "\u001b[22;38;2;11;90;11m",
-            '-' => "\u001b[22;38;2;6;58;6m",
-            _ => null,
-        };
+        Terminal.TerminalTheme.Logo.For(character) is { } shade
+            ? $"\u001b[{(IsBoldInLogo(character) ? 1 : 22)};38;2;{shade.R};{shade.G};{shade.B}m"
+            : null;
 
     private static bool WasShown(string stateDirectory, string version)
     {

@@ -5,6 +5,7 @@ using System.CommandLine;
 using System.Net;
 using System.Text.Json;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -78,12 +79,53 @@ public class GameCreationCommandTests
         Assert.DoesNotContain("POST ", result.Stderr);
         Assert.DoesNotContain("/xboxpartner/v1/games", result.Stderr);
         Assert.DoesNotContain("""{"name":"Nod Arena","deviceFamilies":["xbox"]}""", result.Stderr);
-        Assert.Equal(interactive, result.Stderr.Contains("Create this game? [y/N]: ", StringComparison.Ordinal));
+        Assert.Matches("Confirm +Create this game?", result.Stderr);
+        Assert.Equal(interactive, result.Stderr.Contains("[y/N]", StringComparison.Ordinal));
         Assert.DoesNotContain("[y/N]", result.Stdout);
         if (!accepted)
         {
             Assert.Empty(result.Stdout);
         }
+    }
+
+    [Fact]
+    public async Task CtrlCAtTheConfirmation_ExitsQuietlyWith130AndSendsNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = Handler(Succeeded);
+        var reader = new CtrlCReader(cancellation);
+
+        var result = await InvokeAsync(
+            handler, CreateArguments, interactive: true, cancellationToken: cancellation.Token, reader: reader);
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(result.Stdout);
+        Assert.EndsWith("? Confirm     Create this game?           [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NoInput_AtATerminal_RefusesWithoutAsking()
+    {
+        var handler = Handler(Succeeded);
+        var result = await InvokeAsync(handler, ["--no-input", .. CreateArguments], interactive: true, input: "y\n");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.DoesNotContain("[y/N]", result.Stderr);
+        Assert.Contains("Run again with --confirm (--yes, -y)", result.Stderr);
+    }
+
+    [Fact]
+    public async Task NoInput_WithConfirm_CreatesWithoutAsking()
+    {
+        var handler = Handler(Succeeded);
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--no-input", "--confirm"], interactive: true);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(handler.Requests);
+        Assert.DoesNotContain("[y/N]", result.Stderr);
     }
 
     [Fact]
@@ -94,7 +136,7 @@ public class GameCreationCommandTests
             handler, ["--confirm", .. CreateArguments, "--confirm", "false"]);
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("Re-run with --confirm", result.Stderr);
+        Assert.Contains("Run again with --confirm", result.Stderr);
     }
 
     [Fact]
@@ -364,6 +406,25 @@ public class GameCreationCommandTests
     }
 
     [Theory]
+    [InlineData("xbox,desktop")]
+    [InlineData("1")]
+    public async Task SupportedDevice_RefusesCommaListsAndNumbersBeforeAuthentication(string device)
+    {
+        var handler = Handler(Succeeded);
+        var auth = CreateAuth();
+        var result = await InvokeAsync(handler,
+            ["game", "create", "--name", "Nod Arena", "--supported-device", device, "--confirm"], auth: auth);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            $"--supported-device must be xbox or desktop, not '{device}'. " +
+            "For both, repeat the option: --supported-device xbox --supported-device desktop.",
+            result.Stderr);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(0, auth.TokenRequests);
+    }
+
+    [Theory]
     [InlineData("relative/path")]
     [InlineData("http://gateway.example")]
     public async Task InvalidGateway_FailsBeforeAuthentication(string baseUrl)
@@ -381,12 +442,10 @@ public class GameCreationCommandTests
     public async Task Timeout_PreservesJobIdAndCorrelationBeforeReturning()
     {
         var handler = Handler(Enumerable.Repeat(Running, 25).ToArray());
-        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm", "--output", "json"]);
         Assert.Equal(0, result.ExitCode);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
-        Assert.Contains(
-            $"Game creation job submitted: job-1 (Correlation ID: response-correlation){Environment.NewLine}",
-            result.Stderr);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
         Assert.Contains("game job get job-1 --seller-id seller-1 --base-url https://gateway.example", result.Stderr);
         Assert.DoesNotContain("x-ms-correlation-id: response-correlation", result.Stderr);
         using var body = JsonDocument.Parse(result.Stdout);
@@ -397,11 +456,11 @@ public class GameCreationCommandTests
     public async Task Timeout_RecoveryCommandKeepsTheProfile()
     {
         var handler = Handler(Enumerable.Repeat(Running, 25).ToArray());
-        var result = await InvokeAsync(handler, ["--profile", "default", .. CreateArguments, "--confirm"]);
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm", "--profile", "default"]);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
-            "xbox --profile default game job get job-1 --seller-id seller-1 --base-url https://gateway.example",
+            "xbox game job get job-1 --seller-id seller-1 --base-url https://gateway.example --profile default",
             result.Stderr);
     }
 
@@ -413,10 +472,10 @@ public class GameCreationCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(3, handler.Requests.Count);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
-        Assert.Contains("job job-1 completed.", result.Stderr);
+        Assert.Contains("✓ Submit      Job job-1", result.Stderr);
         Assert.Contains("Submitting game creation for seller seller-1.", result.Stderr);
         Assert.Contains("Reading game creation job job-1.", result.Stderr);
-        Assert.Contains("succeeded", result.Stdout);
+        Assert.StartsWith("✓ Created     Nod Arena", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", result.Stderr.Replace(Environment.NewLine, "\n"));
     }
 
@@ -434,9 +493,7 @@ public class GameCreationCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(Succeeded, result.Stdout.Trim());
-        Assert.Contains(
-            "Game creation job submitted: job-1 (Correlation ID: response-correlation)",
-            result.Stderr);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
         Assert.DoesNotContain("x-ms-correlation-id:", result.Stderr);
         Assert.DoesNotContain("poll-correlation", result.Stderr);
     }
@@ -496,12 +553,10 @@ public class GameCreationCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(3, handler.Count);
         Assert.Equal(Succeeded, result.Stdout.Trim());
-        Assert.True(result.Stderr.IndexOf("Submitting game creation job...", StringComparison.Ordinal)
-            < result.Stderr.IndexOf("[request 1 started]", StringComparison.Ordinal));
         Assert.True(result.Stderr.IndexOf("[request 1 completed]", StringComparison.Ordinal)
-            < result.Stderr.IndexOf("Game creation job submitted: job-1", StringComparison.Ordinal));
+            < result.Stderr.IndexOf("✓ Submit      Job job-1", StringComparison.Ordinal));
 
-        const string message = "Waiting for game creation job job-1...";
+        const string message = "· Wait        Up to 120 seconds           Job job-1";
         var waiting = result.Stderr.IndexOf(message, StringComparison.Ordinal);
         Assert.True(waiting >= 0);
         Assert.True(waiting < result.Stderr.IndexOf("[request 2 started]", StringComparison.Ordinal));
@@ -509,7 +564,7 @@ public class GameCreationCommandTests
         Assert.DoesNotContain("\r", result.Stderr.Replace(Environment.NewLine, "\n"));
         Assert.DoesNotContain("\u001b", result.Stderr[waiting..], StringComparison.Ordinal);
         Assert.True(result.Stderr.IndexOf("[request 3 completed]", StringComparison.Ordinal)
-            < result.Stderr.IndexOf("job job-1 completed.", StringComparison.Ordinal));
+            < result.Stderr.IndexOf("✓ Status      Completed                   Job job-1", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -520,7 +575,7 @@ public class GameCreationCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(24, handler.Requests.Count);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
-        Assert.Contains("still running after 120 seconds", result.Stderr);
+        Assert.Contains("not finished within 120 seconds", result.Stderr);
         Assert.Contains("game job get job-1", result.Stderr);
     }
 
@@ -538,7 +593,7 @@ public class GameCreationCommandTests
         Assert.Contains("response-correlation", result.Stderr);
         Assert.Single(result.Stderr.Split(Environment.NewLine),
             line => line.Contains("HTTP 500", StringComparison.Ordinal));
-        Assert.Contains("Error detail: boom", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("Detail +boom", result.Stderr);
     }
 
     [Theory]
@@ -598,6 +653,7 @@ public class GameCreationCommandTests
         Assert.Contains("response-correlation", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not resubmit", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("game list", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertFailed(result.Stderr, "Submit");
     }
 
     [Theory]
@@ -619,6 +675,7 @@ public class GameCreationCommandTests
         Assert.Contains("it is unknown whether the game was created. Do not resubmit.", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("game list", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("no game was created", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Submit");
     }
 
     [Fact]
@@ -632,6 +689,7 @@ public class GameCreationCommandTests
         Assert.Contains($"The request wasn't sent{NoGameCreated}", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("No cached authentication token.", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not resubmit", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertFailed(result.Stderr, "Submit");
     }
 
     [Fact]
@@ -653,7 +711,6 @@ public class GameCreationCommandTests
         Assert.Empty(result.Stdout);
         Assert.Empty(handler.Requests);
         Assert.EndsWith(
-            "Submitting game creation job..." + Environment.NewLine +
             "Canceled before the request was sent, so no game was created." + Environment.NewLine,
             result.Stderr,
             StringComparison.Ordinal);
@@ -673,6 +730,7 @@ public class GameCreationCommandTests
         Assert.NotEqual(0, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("it is unknown whether the game was created. Do not resubmit.", result.Stderr, StringComparison.Ordinal);
+        StepRowText.AssertOutcomeUnknown(result.Stderr, "Submit");
         TestAccountCommandTests.AssertCorrelationIdWrittenOnce(
             result.Stderr, Assert.Single(handler.Requests).Header("x-ms-correlation-id")!);
     }
@@ -691,8 +749,8 @@ public class GameCreationCommandTests
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Game creation job submitted: [31mjob-1Forged: done (Correlation ID: corr[2J-1)", result.Stderr);
-        Assert.Contains("Waiting for game creation job [31mjob-1Forged: done...", result.Stderr);
+        Assert.Matches(@"✓ Submit +Job \[31mjob-1Forged: done +Correlation ID corr\[2J-1", result.Stderr);
+        Assert.Matches(@"· Wait +Up to 120 seconds +Job \[31mjob-1Forged: done", result.Stderr);
         Assert.DoesNotContain("\u001b", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(
             result.Stderr.Split('\n'), line => line.TrimEnd('\r').StartsWith("Forged", StringComparison.Ordinal));
@@ -714,9 +772,9 @@ public class GameCreationCommandTests
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
 
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("Game creation job job-2]0;titleForged completed without creating the game.", result.Stderr);
-        Assert.DoesNotContain("\u001b", result.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("\u0007", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("Job ID +job-2]0;titleForged", result.Stdout);
+        Assert.DoesNotContain("\u001b", result.Stderr + result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u0007", result.Stderr + result.Stdout, StringComparison.Ordinal);
         Assert.Contains("game job get job-1", result.Stderr);
     }
 
@@ -743,7 +801,7 @@ public class GameCreationCommandTests
         var handler = Handler(Failed);
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("failed", result.Stdout);
+        Assert.StartsWith("✗ Failed      Nod Arena                   The game wasn't created", result.Stdout, StringComparison.Ordinal);
         Assert.Single(handler.Requests);
     }
 
@@ -818,7 +876,7 @@ public class GameCreationCommandTests
         if (path == "create")
         {
             Assert.Contains("Mutates production state", first.Stdout);
-            Assert.Contains("Agent approval is still required",
+            Assert.Contains("Submission is never retried.",
                 string.Join(' ', first.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
             Assert.Contains("120", first.Stdout);
             Assert.DoesNotContain("--service-management-id", first.Stdout);
@@ -846,7 +904,7 @@ public class GameCreationCommandTests
             Assert.Equal(0, result.ExitCode);
             Assert.Equal("2222222",
                 Assert.Single(Assert.Single(handler.Requests).Headers["X-DeveloperAccountId"]));
-            Assert.StartsWith("Using --seller-id 2222222 from XBOX_SELLER_ID." + Environment.NewLine, TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+            Assert.Matches("^· Context +--seller-id 2222222 +XBOX_SELLER_ID", TestEnvironment.WithoutEndpointWarnings(result.Stderr));
             Assert.Equal(0, auth.AccountRequests);
             Assert.Equal(1, auth.TokenRequests);
         }
@@ -917,7 +975,7 @@ public class GameCreationCommandTests
 
                 // The seller isn't on the command line, so the irreversible create says which one
                 // it uses and where it came from, on stderr, even with --confirm.
-                Assert.StartsWith("Using --seller-id 7654321 from saved context." + Environment.NewLine, TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+                Assert.Matches("^· Context +--seller-id 7654321 +saved context", TestEnvironment.WithoutEndpointWarnings(result.Stderr));
             }
         }
         finally
@@ -964,8 +1022,8 @@ public class GameCreationCommandTests
             [.. CreateArguments, "--confirm", "--client-id", "client-override",
                 "--tenant-id", "tenant-override", "--scopes", "api://scope/.default"]);
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("xbox --client-id client-override --tenant-id tenant-override " +
-            "--scopes api://scope/.default game job get job-1", result.Stderr);
+        Assert.Contains("xbox game job get job-1 --seller-id seller-1 --base-url https://gateway.example " +
+            "--client-id client-override --tenant-id tenant-override --scopes api://scope/.default", result.Stderr);
     }
 
     [Theory]
@@ -1051,7 +1109,8 @@ public class GameCreationCommandTests
         bool addScope = true,
         bool throughMain = false,
         string? stateDirectory = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TextReader? reader = null)
     {
         auth ??= CreateAuth();
         using var httpClient = new HttpClient(handler);
@@ -1064,7 +1123,7 @@ public class GameCreationCommandTests
                 return Task.CompletedTask;
             },
             () => clock,
-            () => interactive);
+            TerminalPrompt.Default with { IsTerminal = () => interactive });
 
         var root = Program.BuildRootCommand(gameCommandFactory: () => GameCommandFactory.Create(
             configuration => new XboxPartnerClient(configuration, httpClient, auth),
@@ -1084,7 +1143,7 @@ public class GameCreationCommandTests
         var oldIn = Console.In;
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        using var stdin = new StringReader(input);
+        using var stdin = reader ?? new StringReader(input);
         try
         {
             Console.SetOut(stdout);

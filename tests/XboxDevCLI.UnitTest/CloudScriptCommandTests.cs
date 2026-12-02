@@ -7,12 +7,47 @@ using System.Text;
 using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class CloudScriptCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task FunctionList_ShowsEachFunctionsAddressWithoutItsKey()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""
+            {"code":200,"status":"OK","data":{"Functions":[
+              {"FunctionName":"MatchWebhook","FunctionAddress":"https://nodpublishers.azurewebsites.net/api/MatchWebhook?code=SECRETKEY==","TriggerType":"HTTP"},
+              {"FunctionName":"OnQueue","FunctionAddress":"DefaultEndpointsProtocol=https;AccountName=nod;AccountKey=SECRET","TriggerType":"Queue"}
+            ]}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await CloudScriptFunctionCommandFactory.RunListAsync(
+            client, null, TerminalOptions("playfab", "cloudscript", "function", "list"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("SECRET", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Equal(
+            Lines(
+                "NAME          TRIGGER  ADDRESS",
+                "MatchWebhook  HTTP     https://nodpublishers.azurewebsites.net/api/MatchWebhook",
+                "OnQueue       Queue    -",
+                "",
+                "2 functions"),
+            stdout.ToString());
+    }
+
     [Fact]
     public void FunctionRegister_RequiresAnExplicitTriggerType()
     {

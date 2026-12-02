@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -91,6 +92,10 @@ internal static class ApiPolicyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetPolicyPath],
+            Output: "The policy's version, which 'api-policy set' needs, when it was last updated, and a row for each "
+                + "statement: whether it allows or denies, the resource, and its action, principal, and comment. "
+                + "--output json writes the response as JSON.",
+            Terminal: TerminalView.Rows(context => PolicyRows(context.Payload)),
             Examples:
             [
                 "xbox playfab api-policy get",
@@ -158,6 +163,16 @@ internal static class ApiPolicyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdatePolicyPath],
+            Output: "Whether the statements were appended or replaced the policy, a row for each statement the "
+                + "policy now has, and any warnings. --output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(
+                context => StatusRow.Done(
+                    context.ParseResult?.GetValue(overwriteOption) == true ? "Replaced" : "Appended",
+                    Line.Styled("API policy", StyleNames.GridValueSubject),
+                    TerminalValues.Read(context.Payload, nameof(UpdatePolicyResponse.Statements)) is { } statements
+                        ? TerminalValues.CountOf("statement")(statements)
+                        : null),
+                context => UpdatedRows(context.Payload)),
             Examples:
             [
                 "xbox playfab api-policy set --policy-version 3 --statements-file policy.json --playfab-title-id ABC123",
@@ -190,23 +205,24 @@ internal static class ApiPolicyCommandFactory
 
         if (hasInline && hasFile)
         {
-            stderr.WriteLine("Use --statements or --statements-file, not both.");
+            ErrorWriter.WriteMessage("Use --statements or --statements-file, not both.", stderr);
             return 1;
         }
 
         if (!hasInline && !hasFile)
         {
-            stderr.WriteLine("Provide the policy statements with --statements or --statements-file.");
+            ErrorWriter.WriteMessage("Provide the policy statements with --statements or --statements-file.", stderr);
             return 1;
         }
 
         if (overwrite && !confirmed)
         {
-            stderr.WriteLine(
+            ErrorWriter.WriteMessage(
                 "--overwrite replaces the title's entire API access policy with the supplied " +
                 "statements, discarding every statement not listed here. The previous policy is " +
                 "not recoverable through this CLI. Re-run with --confirm to proceed, or drop " +
-                "--overwrite to append instead.");
+                "--overwrite to append instead.",
+                stderr);
             return 1;
         }
 
@@ -216,7 +232,7 @@ internal static class ApiPolicyCommandFactory
             var path = statementsFile!.Trim();
             if (!File.Exists(path))
             {
-                stderr.WriteLine($"Error: File not found: {path}");
+                ErrorWriter.WriteMessage($"File not found: {path}", stderr);
                 return 1;
             }
 
@@ -226,7 +242,7 @@ internal static class ApiPolicyCommandFactory
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
             {
-                stderr.WriteLine($"Error: Could not read {path}: {ex.Message}");
+                ErrorWriter.WriteMessage($"Could not read {path}: {ex.Message}", stderr);
                 return 1;
             }
         }
@@ -237,7 +253,7 @@ internal static class ApiPolicyCommandFactory
 
         if (!TryParseStatements(json, out var parsedStatements, out var parseError))
         {
-            stderr.WriteLine(parseError);
+            ErrorWriter.WriteMessage(parseError!, stderr);
             return 1;
         }
 
@@ -251,6 +267,78 @@ internal static class ApiPolicyCommandFactory
 
         return await RunAsync(client, UpdatePolicyPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
     }
+
+    #endregion
+
+    #region Terminal views
+
+    /// <summary>A policy: its version and when it changed, then a row per statement.</summary>
+    internal static IEnumerable<StatusRow> PolicyRows(JsonElement policy)
+    {
+        yield return StatusRow.Field(
+            "Version",
+            Text(policy, nameof(GetPolicyResponse.PolicyVersion)).In(StyleNames.GridValueSubject),
+            TerminalValues.Read(policy, nameof(GetPolicyResponse.LastUpdated)) is { ValueKind: JsonValueKind.String } updated
+                ? Line.Plain("updated ").Then(TerminalValues.Time(updated))
+                : null);
+
+        foreach (var row in StatementRows(policy, nameof(GetPolicyResponse.Statements)))
+        {
+            yield return row;
+        }
+    }
+
+    private static IEnumerable<StatusRow> UpdatedRows(JsonElement response)
+    {
+        foreach (var row in StatementRows(response, nameof(UpdatePolicyResponse.Statements)))
+        {
+            yield return row;
+        }
+
+        if (TerminalValues.Read(response, nameof(UpdatePolicyResponse.Warnings)) is { ValueKind: JsonValueKind.Array } warnings)
+        {
+            foreach (var warning in warnings.EnumerateArray())
+            {
+                yield return StatusRow.Warning("Warning", TerminalValues.Text(warning));
+            }
+        }
+    }
+
+    // A statement as "Allow   pfrn:api--*   action * · principal * · comment".
+    private static IEnumerable<StatusRow> StatementRows(JsonElement response, string property)
+    {
+        if (TerminalValues.Read(response, property) is not { ValueKind: JsonValueKind.Array } statements)
+        {
+            yield break;
+        }
+
+        foreach (var statement in statements.EnumerateArray())
+        {
+            yield return StatusRow.Field(
+                TerminalValues.Read(statement, nameof(PermissionStatement.Effect))?.ToString() ?? "-",
+                Text(statement, nameof(PermissionStatement.Resource)),
+                Line.Join([
+                    Labeled("action", statement, nameof(PermissionStatement.Action)),
+                    Labeled("principal", statement, nameof(PermissionStatement.Principal)),
+                    TerminalValues.Read(statement, nameof(PermissionStatement.ApiConditions)) is { ValueKind: JsonValueKind.Object }
+                        ? Line.Plain("conditional")
+                        : null,
+                    TerminalValues.Read(statement, nameof(PermissionStatement.Comment)) is { ValueKind: JsonValueKind.String } comment
+                        ? TerminalValues.Text(comment)
+                        : null,
+                ]));
+        }
+    }
+
+    private static Line? Labeled(string label, JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value
+            ? Line.Plain(label + " ").Then(TerminalValues.Text(value))
+            : null;
+
+    private static Line Text(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
 
     #endregion
 

@@ -23,7 +23,7 @@ with `xbox auth login` instead.
 | `playfab service-principal list` | `/Studio/ListServicePrincipals` | List the service principals registered in a studio. |
 | `playfab service-principal get` | `/Studio/GetServicePrincipalAccess` | Show one service principal's grants. |
 | `playfab service-principal set` | `/Studio/SetServicePrincipalAccess` | Register a service principal if needed, and **replace** all of its grants. |
-| `playfab service-principal revoke` | `/Studio/DeleteServicePrincipalAccess` | Remove a service principal and all of its grants from a studio. Asks first; see [Safety and destructive operations](../../safety.md). |
+| `playfab service-principal revoke` | `/Studio/DeleteServicePrincipalAccess` | Remove a service principal and all of its grants from a studio. Refuses without `--confirm`, even in a terminal; see [Safety and destructive operations](../../safety.md). |
 
 | Command | Options |
 | --- | --- |
@@ -55,15 +55,15 @@ more exist, the response's `ContinuationToken` is set, and running `list` again 
 > `set` replaces all of the service principal's grants with the contents of
 > `--grants-file`, and removes any studio permission or title the file leaves out.
 
-Start from the current grants rather than writing a file from scratch. Save the output of
-`get`, edit its `StudioPermissions` and `TitleGrants`, and pass it to `set`, with its
+Start from the current grants rather than writing a file from scratch. Save the JSON output
+of `get`, edit its `StudioPermissions` and `TitleGrants`, and pass it to `set`, with its
 `Version` as `--expected-version`:
 
 ```bash
-xbox playfab service-principal get --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 > grants.json
+xbox playfab service-principal get --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 --output json > grants.json
 ```
 
-A grants file can be the whole output of `get`, its `data`, the `ServicePrincipal` object
+A grants file can be the whole JSON output of `get`, its `data`, the `ServicePrincipal` object
 inside it, or only the grants:
 
 ```json
@@ -103,7 +103,7 @@ regardless, remove `Version` from the file and leave out `--expected-version`.
 
 A failure doesn't say whether the grants changed, so don't run `set` again with the old
 version. Run `get`, check its grants and `Version`, and if they aren't what you meant to
-set, edit that output and pass it to `set` with its `Version` as `--expected-version`.
+set, edit its JSON output and pass it to `set` with its `Version` as `--expected-version`.
 
 ## Examples
 

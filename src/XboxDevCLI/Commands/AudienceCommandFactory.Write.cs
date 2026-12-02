@@ -5,11 +5,13 @@ using System.CommandLine;
 using System.Globalization;
 using System.Net.Mail;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -69,7 +71,7 @@ internal static partial class AudienceCommandFactory
                     var members = result.GetValue(membersFile) is { } path ? ReadMembersFile(path) : [];
                     if (!await PlaytestCommandFactory.ConfirmAsync(
                         IsConfirmed(result, confirm),
-                        dependencies,
+                        dependencies.Prompt,
                         $"Creating the known-user audience '{XboxPartnerCommandSupport.ForTerminal(audienceName)}' "
                             + $"with {CountMembers(members.Count)} under seller {XboxPartnerCommandSupport.ForTerminal(sellerId)}.",
                         "Create this audience?",
@@ -102,14 +104,14 @@ internal static partial class AudienceCommandFactory
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
             Scope: "Creates an audience under the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The created audience as a JSON object as the service returns it, such as name, id, members, "
-                + "dnaTags, sellerId, groupType, and groupUsage. Table output has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
+            Output: "The created audience's name, how many members it has, its type, and its ID. --output json writes "
+                + "the created audience as a JSON object as the service returns it, such as name, id, members, "
+                + "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
                 + "with a row per member, where MEMBERS is the number of members returned. An audience with no "
                 + "members has one row, with 0 under MEMBERS and '-' under MEMBER. "
                 + "Nothing is written to stdout when the create fails or its outcome is unknown.",
             SafetyDetails: "Creates an audience in Partner Center. The CLI can't delete audiences. Requires "
-                + "--confirm (--yes, -y) or terminal confirmation. The request is sent once and never retried. "
-                + "Agent approval is still required.",
+                + "--confirm (--yes, -y) or terminal confirmation. The request is sent once and never retried.",
             Examples:
             [
                 "xbox audience create --name \"Nod Arena testers\" --members-file testers.txt --confirm",
@@ -124,7 +126,8 @@ internal static partial class AudienceCommandFactory
                 "After exit 3, don't create the audience again until you've checked whether it exists: stderr "
                     + "shows an 'xbox audience list' command to look for it.",
             ],
-            Table: XboxPartnerCommandSupport.AudienceDetailTableView));
+            Table: XboxPartnerCommandSupport.AudienceDetailTableView,
+            Terminal: Changed("Created")));
     }
 
     private static Command CreateUpdateCommand(
@@ -139,7 +142,7 @@ internal static partial class AudienceCommandFactory
         var confirm = CreateConfirmOption("Confirm changing the audience without prompting.");
         var dryRun = new Option<bool>("--dry-run")
         {
-            Description = "Show the changes the update would make as JSON, without making them.",
+            Description = "Show the changes the update would make, without making them.",
         };
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
@@ -159,7 +162,9 @@ internal static partial class AudienceCommandFactory
             var preview = result.GetValue(dryRun);
             if (preview && OutputOptions.From(result).IsTable)
             {
-                Console.Error.WriteLine("--dry-run writes JSON only. Omit --output table, or pass --output json.");
+                ErrorWriter.WriteMessage(
+                    "--dry-run can't write a table. Omit --output table, or pass --output json.",
+                    Console.Error);
                 return Task.FromResult(1);
             }
 
@@ -171,13 +176,14 @@ internal static partial class AudienceCommandFactory
                     var newName = result.GetValue(name);
                     var members = result.GetValue(membersFile) is { } path ? ReadMembersFile(path) : null;
                     var confirmed = IsConfirmed(result, confirm);
+                    var prompt = dependencies.Prompt;
                     var target = $"audience {XboxPartnerCommandSupport.ForTerminal(id)} under seller "
                         + XboxPartnerCommandSupport.ForTerminal(sellerId);
                     string summary;
 
                     // Only a dry run or a terminal prompt reads the audience, so members are shown
                     // only where they were asked for, never in a script's stderr.
-                    if (preview || (!confirmed && dependencies.IsInteractive()))
+                    if (preview || (!confirmed && prompt.IsInteractive))
                     {
                         Program.WriteVerbose(result.GetValue(Program.VerboseOption),
                             () => $"Reading {target} to preview the update.");
@@ -190,8 +196,8 @@ internal static partial class AudienceCommandFactory
                         var changes = UpdatePreview.From(id, current, newName, members);
                         if (preview)
                         {
-                            Write(changes.ToJson(), OutputOptions.From(result));
-                            Console.Error.WriteLine($"Dry run: {target} wasn't changed.");
+                            Write(changes.ToJson(), OutputOptions.From(result) with { Terminal = DryRunView });
+                            StepLog.Start().Note($"Dry run: {target} wasn't changed.");
                             return 0;
                         }
 
@@ -204,7 +210,7 @@ internal static partial class AudienceCommandFactory
 
                     if (!await PlaytestCommandFactory.ConfirmAsync(
                         confirmed,
-                        dependencies,
+                        prompt,
                         summary,
                         "Change this audience?",
                         "Audience update canceled.",
@@ -236,19 +242,21 @@ internal static partial class AudienceCommandFactory
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
             Scope: "One audience of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The updated audience as a JSON object as the service returns it, such as name, id, members, "
-                + "dnaTags, sellerId, groupType, and groupUsage. Table output has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
+            Output: "The updated audience's name, how many members it has, its type, and its ID. --output json writes "
+                + "the updated audience as a JSON object as the service returns it, such as name, id, members, "
+                + "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
                 + "with a row per member, where MEMBERS is the number of members returned. An audience with no "
                 + "members has one row, with 0 under MEMBERS and '-' under MEMBER. "
-                + "Nothing is written to stdout when the update fails or its outcome is unknown. --dry-run writes "
-                + "JSON only: the id, name (current and new) with --name, and members (current and new counts, "
+                + "Nothing is written to stdout when the update fails or its outcome is unknown. --dry-run shows "
+                + "the rename and the members added and removed, and refuses --output table; with --output json, it "
+                + "writes the id, name (current and new) with --name, and members (current and new counts, "
                 + "added, and removed) with --members-file.",
             SafetyDetails: "Renames the audience, replaces its complete member list in Partner Center, or both. With "
                 + "--members-file, members not in the file are removed, and an empty file removes every member. "
                 + "The type isn't changed. Requires --confirm (--yes, -y) or terminal confirmation. In a terminal "
                 + "without --confirm, it reads the audience first and shows the rename and the members added and "
-                + "removed before it asks. The request is sent once and never retried. Agent approval is still "
-                + "required. --dry-run only reads the audience and never changes it.",
+                + "removed before it asks. The request is sent once and never retried. "
+                + "--dry-run only reads the audience and never changes it.",
             Examples:
             [
                 "xbox audience update 1152921504606846976 --members-file testers.txt --dry-run",
@@ -268,7 +276,8 @@ internal static partial class AudienceCommandFactory
                 ExitCodesNote,
                 "--dry-run exits 0 when it has shown the changes. The service doesn't check the update.",
             ],
-            Table: XboxPartnerCommandSupport.AudienceDetailTableView));
+            Table: XboxPartnerCommandSupport.AudienceDetailTableView,
+            Terminal: Changed("Updated")));
     }
 
     private static string DescribeUpdateWithoutReading(string target, string? newName, IReadOnlyList<string>? members)
@@ -288,6 +297,36 @@ internal static partial class AudienceCommandFactory
 
         return $"Changing {target}: {string.Join(" and ", changes)}.";
     }
+
+    /// <summary>What <c>audience update --dry-run</c> would change: the rename, and the members added and removed.</summary>
+    private static TerminalView DryRunView { get; } = TerminalView.Rows(context =>
+    {
+        var preview = context.Payload;
+        List<StatusRow> rows = [StatusRow.Field("Audience ID", Text(preview, "id"))];
+        if (TerminalValues.Read(preview, "name") is { ValueKind: JsonValueKind.Object })
+        {
+            rows.Add(StatusRow.Field("Name", Line.Range(Text(preview, "name.current"), Text(preview, "name.new"))));
+        }
+
+        if (TerminalValues.Read(preview, "members") is { ValueKind: JsonValueKind.Object })
+        {
+            var added = Members(preview, "members.added");
+            var removed = Members(preview, "members.removed");
+            rows.Add(StatusRow.Field(
+                "Members",
+                Line.Range(Text(preview, "members.currentCount"), Text(preview, "members.newCount")),
+                Line.Join([Line.Plain($"{added.Count} added"), Line.Plain($"{removed.Count} removed")])));
+            rows.AddRange(added.Select((member, index) => StatusRow.Field(index == 0 ? "Added" : string.Empty, member)));
+            rows.AddRange(removed.Select((member, index) => StatusRow.Field(index == 0 ? "Removed" : string.Empty, member)));
+        }
+
+        return rows;
+    });
+
+    private static List<Line> Members(JsonElement preview, string path) =>
+        TerminalValues.Read(preview, path) is { ValueKind: JsonValueKind.Array } members
+            ? [.. members.EnumerateArray().Select(TerminalValues.Text)]
+            : [];
 
     /// <summary>What an update changes, compared with the audience as it was read.</summary>
     private sealed record UpdatePreview(
@@ -402,19 +441,18 @@ internal static partial class AudienceCommandFactory
         }
         catch (OperationCanceledException) when (!sent && cancellationToken.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"Canceled before the request was sent, so the audience wasn't {done}.");
+            StepLog.Start().Note($"Canceled before the request was sent, so the audience wasn't {done}.");
             return 1;
         }
         catch (XboxPartnerApiException exception) when (DescribeNotWritten(exception, done) is { } diagnosis)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(exception.CorrelationId ?? correlationId, Console.Error);
-            XboxPartnerCommandSupport.WriteGatewayError(exception, result, diagnosis);
+            XboxPartnerCommandSupport.WriteGatewayError(exception, result, diagnosis, exception.CorrelationId ?? correlationId);
             return 1;
         }
         catch (Exception exception) when (sent && XboxPartnerCommandSupport.IsUncertainSubmission(exception))
         {
-            Console.Error.WriteLine(unknownOutcome);
-            Console.Error.WriteLine(recovery);
+            ErrorWriter.WriteWarning(unknownOutcome, Console.Error);
+            StepLog.Start().Note(recovery);
             WriteUnknownOutcomeError(exception, result, cancellationToken, correlationId);
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
@@ -461,12 +499,12 @@ internal static partial class AudienceCommandFactory
         switch (exception)
         {
             case XboxPartnerApiException api:
-                XboxPartnerCommandSupport.WriteCorrelationId(api.CorrelationId ?? correlationId, Console.Error);
-                XboxPartnerCommandSupport.WriteGatewayError(api, result);
+                XboxPartnerCommandSupport.WriteGatewayError(api, result, correlationId: api.CorrelationId ?? correlationId);
                 break;
             case XboxPartnerResponseException response:
-                XboxPartnerCommandSupport.WriteCorrelationId(response.CorrelationId ?? correlationId, Console.Error);
-                Console.Error.WriteLine($"The response could not be read: {TerminalText.SingleLine(response.Message)}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"The response could not be read: {TerminalText.SingleLine(response.Message)}",
+                    response.CorrelationId ?? correlationId);
                 break;
             default:
                 XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken, correlationId);

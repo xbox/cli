@@ -4,10 +4,12 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -33,7 +35,7 @@ public class TestAccountCommandTests
         """;
 
     [Fact]
-    public async Task BatchList_SendsFiltersAndPrintsJsonByDefault()
+    public async Task BatchList_SendsFiltersAndPrintsJson()
     {
         var handler = Respond(HttpStatusCode.OK, BatchesResponse);
 
@@ -46,6 +48,7 @@ public class TestAccountCommandTests
                 "--tag", "nightly",
                 "--state", "complete",
                 "--limit", "5",
+                "--output", "json",
             ],
             handler);
 
@@ -89,7 +92,7 @@ public class TestAccountCommandTests
         Assert.DoesNotContain("Returned", result.Stdout, StringComparison.Ordinal);
         Assert.Equal(
             ["Returned 1 batches.", IncludeSandboxesNote],
-            result.Stderr.TrimEnd().Split(Environment.NewLine));
+            result.Stderr.TrimEnd().Split(Environment.NewLine).Select(line => line.Trim()));
     }
 
     [Theory]
@@ -104,7 +107,7 @@ public class TestAccountCommandTests
         var handler = Respond(HttpStatusCode.OK, BatchesResponse);
 
         Invocation result = await InvokeAsync(
-            ["test-account", "batch", "list", "--seller-id", "1234567", .. options],
+            ["test-account", "batch", "list", "--seller-id", "1234567", .. options, "--output", "json"],
             handler);
 
         Assert.Equal(0, result.ExitCode);
@@ -113,7 +116,7 @@ public class TestAccountCommandTests
             Assert.Single(handler.Requests).RequestUri?.Query);
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal(1, output.RootElement.GetProperty("batches").GetArrayLength());
-        Assert.Equal(expectedStderr, result.Stderr.TrimEnd());
+        Assert.Equal(expectedStderr, result.Stderr.Trim());
     }
 
     [Fact]
@@ -124,7 +127,7 @@ public class TestAccountCommandTests
             Response(HttpStatusCode.GatewayTimeout, """{"title":"Gateway Timeout","code":"downstream_timeout"}"""));
 
         Invocation result = await InvokeAsync(
-            ["test-account", "batch", "list", "--seller-id", "1234567"],
+            ["test-account", "batch", "list", "--seller-id", "1234567", "--output", "json"],
             handler);
 
         Assert.Equal(1, result.ExitCode);
@@ -157,6 +160,31 @@ public class TestAccountCommandTests
         Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
+
+    [Fact]
+    public async Task BatchGet_ShowsTheBatchAndEachAccountByDefault()
+    {
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        Invocation result = await InvokeAsync(
+            ["test-account", "batch", "get", "42", "--seller-id", "1234567"], Respond(HttpStatusCode.OK, BatchResponse));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "Batch ID    42",
+                "Template    ABCDEF-smoke",
+                "State       complete",
+                "Accounts    1 account",
+                "Sandboxes   ABCDEF.0",
+                "Tags        -",
+                "Expires     -",
+                "Account     a@example.com   Alpha · 2814600000000001"),
+            result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task BatchGet_TableShowsAccountsAndSummarizesBatchOnStderr()
@@ -219,7 +247,7 @@ public class TestAccountCommandTests
             """{"title":"Gateway failure","detail":"Upstream said no.","stackTrace":null}""");
 
         Invocation result = await InvokeAsync(
-            ["test-account", "batch", "get", "42", "--seller-id", "1234567"],
+            ["test-account", "batch", "get", "42", "--seller-id", "1234567", "--output", "json"],
             handler);
 
         Assert.Equal(1, result.ExitCode);
@@ -246,7 +274,7 @@ public class TestAccountCommandTests
             """{"title":"Forbidden","detail":"Seller access denied.","code":"xbox_seller_not_authorized"}""");
 
         Invocation result = await InvokeAsync(
-            ["test-account", "batch", "get", "42", "--seller-id", "1234567"],
+            ["test-account", "batch", "get", "42", "--seller-id", "1234567", "--output", "json"],
             handler);
 
         Assert.Equal(1, result.ExitCode);
@@ -274,7 +302,7 @@ public class TestAccountCommandTests
         AssertCorrelationIdWrittenOnce(
             result.Stderr,
             Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"]));
-        Assert.StartsWith("The test account request failed with HTTP 502", result.Stderr, StringComparison.Ordinal);
+        Assert.StartsWith("✗ Error       The test account request failed with HTTP 502", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Retry first.", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("<html>", result.Stderr, StringComparison.Ordinal);
     }
@@ -304,7 +332,7 @@ public class TestAccountCommandTests
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout.ToString());
-        Assert.StartsWith("Request failed: boom", stderr.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("✗ Error       Request failed: boom", stderr.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -313,7 +341,7 @@ public class TestAccountCommandTests
         var handler = Respond(HttpStatusCode.NotFound, """{"title":"Not Found"}""");
 
         Invocation result = await InvokeAsync(
-            ["test-account", "batch", "list", "--seller-id", "1234567"],
+            ["test-account", "batch", "list", "--seller-id", "1234567", "--output", "json"],
             handler);
 
         Assert.Equal(1, result.ExitCode);
@@ -336,8 +364,8 @@ public class TestAccountCommandTests
         Assert.Empty(result.Stdout);
         Assert.Equal(
             [
-                $"x-ms-correlation-id: {Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"])}",
-                "Request failed: The test account batch list response was not valid JSON.",
+                "✗ Error           Request failed: The test account batch list response was not valid JSON.",
+                $"  Correlation ID  {Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"])}",
             ],
             result.Stderr.TrimEnd().Split(Environment.NewLine));
     }
@@ -430,7 +458,6 @@ public class TestAccountCommandTests
     [InlineData("test-account", "job", "get", "job-1", "--batch-id", "42")]
     [InlineData("test-account", "batch", "update", "42", "--tag", "nightly", "--confirm", "--no-wait")]
     [InlineData("test-account", "batch", "delete", "42", "--confirm", "--no-wait")]
-    [InlineData("xbl", "config", "status", "--scope", "title", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")]
     public async Task Throttled_ReportsTheWaitWithoutRetrying(params string[] args)
     {
         foreach (string body in new[] { """{"code":"rate_limited"}""", """{"code":"downstream_throttled"}""", """{"code":"another_code"}""", "" })
@@ -440,7 +467,7 @@ public class TestAccountCommandTests
             response.Headers.Add("x-ms-correlation-id", "throttle-correlation");
             var handler = new XboxPartnerHttpMessageHandler(response);
 
-            Invocation result = await InvokeAsync([.. args, "--seller-id", "1234567"], handler);
+            Invocation result = await InvokeAsync([.. args, "--seller-id", "1234567", "--output", "json"], handler);
 
             Assert.Equal(1, result.ExitCode);
             Assert.Empty(result.Stdout);
@@ -449,16 +476,54 @@ public class TestAccountCommandTests
             JsonElement error = document.RootElement;
             Assert.Equal(429, error.GetProperty("status").GetInt32());
             Assert.Equal(45, error.GetProperty("retryAfterSeconds").GetInt64());
-            Assert.DoesNotContain("x-ms-correlation-id", error.GetProperty("detail").GetString(), StringComparison.Ordinal);
+            string detail = error.GetProperty("detail").GetString()!;
+            Assert.DoesNotContain("x-ms-correlation-id", detail, StringComparison.Ordinal);
             if (body.Length == 0)
             {
                 Assert.Equal("throttle-correlation", error.GetProperty("correlationId").GetString());
             }
-            Assert.EndsWith("Try again in 45 seconds.", error.GetProperty("detail").GetString(), StringComparison.Ordinal);
-            Assert.DoesNotContain("XboxPartner", error.GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith("Try again in 45 seconds.", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("XboxPartner", detail, StringComparison.OrdinalIgnoreCase);
             if (body.Contains("rate_limited", StringComparison.Ordinal))
             {
-                string detail = error.GetProperty("detail").GetString()!;
+                int first = detail.IndexOf(XboxPartnerErrorGuidance.RateLimitedHint, StringComparison.Ordinal);
+                Assert.True(first >= 0, detail);
+                Assert.Equal(-1, detail.IndexOf(XboxPartnerErrorGuidance.RateLimitedHint, first + 1, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    // XBOX services configuration commands report the service's wait the same way.
+    [Fact]
+    public async Task Throttled_XblConfigStatus_ReportsTheWaitWithoutRetrying()
+    {
+        string[] args = ["xbl", "config", "status", "--scope", "title", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"];
+        foreach (string body in new[] { """{"code":"rate_limited"}""", """{"code":"downstream_throttled"}""", """{"code":"another_code"}""", "" })
+        {
+            HttpResponseMessage response = Response(HttpStatusCode.TooManyRequests, body);
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(45));
+            response.Headers.Add("x-ms-correlation-id", "throttle-correlation");
+            var handler = new XboxPartnerHttpMessageHandler(response);
+
+            Invocation result = await InvokeAsync([.. args, "--seller-id", "1234567", "--output", "json"], handler);
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Empty(result.Stdout);
+            Assert.Single(handler.Requests);
+            using JsonDocument document = JsonDocument.Parse(result.Stderr[result.Stderr.IndexOf('{', StringComparison.Ordinal)..]);
+            JsonElement error = document.RootElement;
+            Assert.Equal(429, error.GetProperty("status").GetInt32());
+            Assert.Equal(45, error.GetProperty("retryAfterSeconds").GetInt64());
+            string detail = error.GetProperty("detail").GetString()!;
+            Assert.DoesNotContain("x-ms-correlation-id", detail, StringComparison.Ordinal);
+            if (body.Length == 0)
+            {
+                Assert.Equal("throttle-correlation", error.GetProperty("correlationId").GetString());
+            }
+            Assert.EndsWith("Try again in 45 seconds.", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("XboxPartner", detail, StringComparison.OrdinalIgnoreCase);
+            if (body.Contains("rate_limited", StringComparison.Ordinal))
+            {
                 int first = detail.IndexOf(XboxPartnerErrorGuidance.RateLimitedHint, StringComparison.Ordinal);
                 Assert.True(first >= 0, detail);
                 Assert.Equal(-1, detail.IndexOf(XboxPartnerErrorGuidance.RateLimitedHint, first + 1, StringComparison.Ordinal));
@@ -468,6 +533,14 @@ public class TestAccountCommandTests
 
     private static XboxPartnerHttpMessageHandler Respond(HttpStatusCode statusCode, string body) =>
         new(Response(statusCode, body));
+
+    // The value of the error row labeled label.
+    internal static string Row(string stderr, string label) =>
+        Assert.Single(Rows(stderr, label));
+
+    /// <summary>The values of the rows in <paramref name="stderr"/> labeled <paramref name="label"/>, in order.</summary>
+    internal static string[] Rows(string stderr, string label) =>
+        [.. Regex.Matches(stderr, $@"(?m)^. {Regex.Escape(label)} +(.*?)\s*$").Select(match => match.Groups[1].Value)];
 
     internal static void AssertCorrelationIdWrittenOnce(string stderr, string correlationId)
     {
@@ -530,7 +603,7 @@ public class TestAccountCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("nodpublishers.com", Assert.Single(handler.Requests).RequestUri?.Host);
-        Assert.Contains("Warning: the service endpoint is overridden to 'https://nodpublishers.com'", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("! The service endpoint is overridden to 'https://nodpublishers.com'", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("XboxPartner:BaseUrl", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Requests and your access token will be sent to that host", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("XBOX_XBOXPARTNER__BASEURL", result.Stderr, StringComparison.Ordinal);
@@ -606,7 +679,7 @@ public class TestAccountCommandTests
             HttpStatusCode.BadRequest,
             """{"title":"XboxPartner title","detail":"XboxPartner detail","code":"invalid_request","errors":{"name":["XboxPartner validation"]}}""");
 
-        Invocation result = await InvokeAsync(["test-account", "batch", "get", "42"], handler);
+        Invocation result = await InvokeAsync(["test-account", "batch", "get", "42", "--output", "json"], handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);

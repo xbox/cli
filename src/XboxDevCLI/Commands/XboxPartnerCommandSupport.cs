@@ -12,6 +12,7 @@ using XboxDevCLI.Output;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -19,19 +20,6 @@ internal static class XboxPartnerCommandSupport
 {
     /// <summary>Exit code when a write was sent but its outcome is unknown.</summary>
     internal const int OutcomeUnknownExitCode = 3;
-
-    /// <summary>True when a person can answer a prompt: stdin and stderr are both a terminal.</summary>
-    public static bool IsInteractiveTerminal() =>
-        Environment.UserInteractive && !Console.IsInputRedirected && !Console.IsErrorRedirected;
-
-    /// <summary>Writes the gateway's correlation ID to stderr, with layout breaking characters removed.</summary>
-    public static void WriteCorrelationId(string? value, TextWriter stderr)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            stderr.WriteLine($"{XboxPartnerClient.CorrelationIdHeader}: {XboxPartnerTableFormatter.NormalizeCell(value)}");
-        }
-    }
 
     /// <summary>
     /// Reads a string property from a gateway object, returning an empty string when it is
@@ -152,6 +140,30 @@ internal static class XboxPartnerCommandSupport
     }
 
     /// <summary>
+    /// The <c>--title-id</c> option: an XBOX title ID, and a context value wherever
+    /// <paramref name="applies"/> holds, such as without <c>--scid</c>. Every command makes it here,
+    /// so a saved title passes or fails the same check for all of them.
+    /// </summary>
+    public static Option<string?> CreateTitleIdOption(string description, Func<ParseResult, bool> applies)
+    {
+        var option = new Option<string?>("--title-id") { Description = description }
+            .AsContextValue(ContextEndpoint.XboxPartner, applies);
+        option.Validators.Add(result =>
+        {
+            // XBOX title IDs run from 00000001 through 7FFFFFFF.
+            if (result.Tokens.Count > 0
+                && !(XboxTitleId.TryNormalize(result.Tokens[0].Value, out var normalized)
+                    && XboxPartnerClient.IsSupportedConfigurationTitle(normalized)))
+            {
+                result.AddError(
+                    "--title-id must be a hexadecimal XBOX title ID from 00000001 through 7FFFFFFF, with an optional "
+                    + "0x prefix.");
+            }
+        });
+        return option;
+    }
+
+    /// <summary>
     /// The seller the command acts on. It resolves nothing: <see cref="ContextResolver"/> has
     /// already filled in <c>--seller-id</c> from <c>XBOX_SELLER_ID</c> or saved context, before the
     /// command ran. Without one, this fails saying how to supply it.
@@ -172,7 +184,7 @@ internal static class XboxPartnerCommandSupport
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public static void WriteSellerOutput(string json, ParseResult parseResult) =>
-        WriteOutput(json, parseResult, XboxPartnerTableFormatter.FormatSellers, "seller");
+        WriteOutput(json, parseResult, XboxPartnerTableFormatter.FormatSellers, "seller", validateView: ValidateSellers);
 
     public static void WriteGameOutput(
         string json,
@@ -182,41 +194,19 @@ internal static class XboxPartnerCommandSupport
     {
         if (parseResult.GetValue(detailsOption))
         {
-            var details = XboxPartnerGameDetailsFormatter.Format(json);
-            Console.WriteLine(details.Text);
-            WriteResultCount(details.ResultCount, elapsed);
+            XboxPartnerGameDetailsFormatter.Write(json, Console.Out);
             return;
         }
 
-        WriteOutput(
-            json,
-            parseResult,
-            XboxPartnerTableFormatter.FormatGamesWithCount,
-            "game",
-            elapsed,
-            ValidateGames);
-    }
-
-    private static void WriteOutput(
-        string json,
-        ParseResult parseResult,
-        Func<string, XboxPartnerTableFormatter.TableFormatResult> tableFormatter,
-        string resource,
-        TimeSpan elapsed,
-        Action<JsonElement>? validateRoot = null)
-    {
-        if (string.Equals(
-                parseResult.GetValue(Program.OutputOption),
-                "table",
-                StringComparison.OrdinalIgnoreCase))
+        if (OutputOptions.From(parseResult).IsTable)
         {
-            var table = tableFormatter(json);
+            var table = XboxPartnerTableFormatter.FormatGamesWithCount(json);
             Console.WriteLine(table.Text);
             WriteResultCount(table.ResultCount, elapsed);
             return;
         }
 
-        WriteJsonOutput(json, parseResult, resource, validateRoot);
+        WriteJsonOutput(json, parseResult, "game", ValidateGames);
     }
 
     private static void WriteResultCount(int resultCount, TimeSpan elapsed) =>
@@ -224,35 +214,39 @@ internal static class XboxPartnerCommandSupport
             FormattableString.Invariant(
                 $"{resultCount} {(resultCount == 1 ? "result" : "results")} found in {elapsed.TotalSeconds:F3}s"));
 
+    /// <summary>
+    /// Writes a Partner Center response in the format asked for: the table
+    /// <paramref name="tableFormatter"/> makes for <c>--output table</c>, and otherwise the
+    /// response as JSON or as the command's terminal view, once it's checked to be what
+    /// <paramref name="validateRoot"/> expects.
+    /// </summary>
     private static void WriteOutput(
         string json,
         ParseResult parseResult,
         Func<string, string> tableFormatter,
         string resource,
-        Action<JsonElement>? validateRoot = null)
+        Action<JsonElement>? validateRoot = null,
+        Action<JsonElement>? validateView = null)
     {
-        if (string.Equals(
-                parseResult.GetValue(Program.OutputOption),
-                "table",
-                StringComparison.OrdinalIgnoreCase))
+        if (OutputOptions.From(parseResult).IsTable)
         {
             Console.WriteLine(tableFormatter(json));
             return;
         }
 
-        WriteJsonOutput(json, parseResult, resource, validateRoot);
+        WriteJsonOutput(json, parseResult, resource, validateRoot, validateView);
     }
 
+    // validateView checks what only the terminal view reads, so JSON is written as before.
     private static void WriteJsonOutput(
         string json,
         ParseResult parseResult,
         string resource,
-        Action<JsonElement>? validateRoot)
+        Action<JsonElement>? validateRoot,
+        Action<JsonElement>? validateView = null)
     {
-        var compact = string.Equals(
-            parseResult.GetValue(Program.OutputOption),
-            "json-compact",
-            StringComparison.OrdinalIgnoreCase);
+        var output = OutputOptions.From(parseResult);
+        var compact = output.IsCompact;
 
         // Program.FormatOutput returns unparseable input unchanged, so an HTML or truncated
         // 2xx body would otherwise reach stdout with a success exit code.
@@ -260,6 +254,10 @@ internal static class XboxPartnerCommandSupport
         {
             using var document = JsonDocument.Parse(json);
             validateRoot?.Invoke(document.RootElement);
+            if (!output.IsJson)
+            {
+                validateView?.Invoke(document.RootElement);
+            }
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
@@ -268,7 +266,23 @@ internal static class XboxPartnerCommandSupport
                 exception);
         }
 
-        Console.WriteLine(Program.FormatOutput(json, compact, dataOnly: false));
+        if (output.IsJson)
+        {
+            Console.WriteLine(Program.FormatOutput(json, compact, dataOnly: false));
+            return;
+        }
+
+        ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
+    }
+
+    private static void ValidateSellers(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("sellers", out var sellers)
+            || sellers.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("The seller response must contain a sellers array.");
+        }
     }
 
     internal static JsonDocument ParseGameResponse(string response)
@@ -321,47 +335,194 @@ internal static class XboxPartnerCommandSupport
     /// A command's own explanation of the failure, written with the HTTP status in place of the
     /// general guidance and the service's detail. Null keeps the general guidance.
     /// </param>
+    /// <param name="correlationId">
+    /// The request's correlation ID to write with the failure, or null to leave it out, such as
+    /// when the caller has written it already.
+    /// </param>
+    /// <remarks>
+    /// The failure is a row naming it, with a row for each detail, whatever the output format.
+    /// </remarks>
     public static void WriteGatewayError(
         XboxPartnerApiException exception,
         ParseResult parseResult,
-        string? diagnosis = null)
+        string? diagnosis = null,
+        string? correlationId = null)
     {
         TelemetryRecorder.RecordError(exception);
-        Console.Error.WriteLine(diagnosis is null
-            ? XboxPartnerErrorGuidance.Describe(
-                exception, Program.GetInvocation(parseResult).IsAutomationSelected)
-            : $"{diagnosis}{Environment.NewLine}HTTP {(int)exception.StatusCode}.");
-        if (parseResult.GetValue(Program.VerboseOption)
-            && !string.IsNullOrWhiteSpace(exception.ResponseBody))
+        var isAutomation = Program.GetInvocation(parseResult).IsAutomationSelected;
+        var verbose = parseResult.GetValue(Program.VerboseOption) && !string.IsNullOrWhiteSpace(exception.ResponseBody);
+        List<StatusRow> rows = [];
+        if (diagnosis is null)
         {
-            var compact = string.Equals(
-                parseResult.GetValue(Program.OutputOption),
-                "json-compact",
-                StringComparison.OrdinalIgnoreCase);
-            Console.Error.WriteLine(TerminalText.MultiLine(FormatIfJson(exception.ResponseBody, compact)));
+            var parts = XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation);
+            rows.AddRange(ErrorWriter.MessageRows(parts.Diagnosis));
+            rows.Add(StatusRow.Field("Status", parts.Status));
+            if (parts.BodyReadFailure is { } bodyReadFailure)
+            {
+                rows.Add(StatusRow.Field("Response", bodyReadFailure));
+            }
+
+            if (parts.Detail is { } detail)
+            {
+                rows.Add(StatusRow.Field("Detail", detail));
+            }
         }
+        else
+        {
+            rows.AddRange(ErrorWriter.MessageRows(diagnosis));
+            rows.Add(StatusRow.Field("Status", $"HTTP {(int)exception.StatusCode}"));
+        }
+
+        rows.AddRange(CorrelationRow(correlationId));
+        if (verbose)
+        {
+            rows.AddRange(TextRows("Response", FormatIfJson(exception.ResponseBody)));
+        }
+
+        ErrorWriter.WriteRows(rows, Console.Error);
     }
 
     /// <summary>
-    /// Writes a local or transport failure to stderr, after the correlation ID of a request that failed
-    /// without a readable response, or <paramref name="sentCorrelationId"/> when the failure carries none.
+    /// Writes a local or transport failure to stderr as a row naming it, with the correlation ID of
+    /// the request it failed under it, from the failure or <paramref name="sentCorrelationId"/>.
     /// </summary>
     public static int WriteLocalError(Exception exception, string? sentCorrelationId = null)
     {
         TelemetryRecorder.RecordError(exception);
-        WriteCorrelationId(exception, Console.Error, sentCorrelationId);
-        Console.Error.WriteLine(TerminalText.MultiLine(exception.Message));
+        WriteError(exception.Message, CorrelationIdOf(exception, sentCorrelationId));
         return 1;
     }
 
+    /// <summary>Writes <paramref name="value"/>, a request's correlation ID, to stderr as a row.</summary>
+    public static void WriteCorrelationRow(string? value, TextWriter? stderr = null)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            ErrorWriter.WriteRows([StatusRow.Info("Correlation ID", value)], stderr ?? Console.Error);
+        }
+    }
+
     /// <summary>
-    /// Writes the correlation ID of a request that failed without a readable response, or
-    /// <paramref name="sentCorrelationId"/> when <paramref name="exception"/> carries none and could
-    /// have reached the service.
+    /// Writes a failure's <paramref name="message"/> to stderr as a row naming the failure, with the
+    /// request's <paramref name="correlationId"/> under it.
     /// </summary>
-    public static void WriteCorrelationId(Exception exception, TextWriter stderr, string? sentCorrelationId = null) =>
-        WriteCorrelationId(
-            XboxPartnerClient.TransportCorrelationId(exception) ?? Traceable(exception, sentCorrelationId), stderr);
+    public static void WriteError(string message, string? correlationId = null, TextWriter? stderr = null)
+    {
+        ErrorWriter.WriteRows([.. ErrorWriter.MessageRows(message), .. CorrelationRow(correlationId)], stderr ?? Console.Error);
+    }
+
+    /// <summary>
+    /// Writes a refusal <see cref="XboxPartnerCommandErrorFormatter"/> described, <paramref name="formatted"/>,
+    /// to <paramref name="stderr"/>: as its JSON error for JSON output (<see cref="ProblemJson"/>), and
+    /// otherwise as rows (<see cref="ProblemRows"/>).
+    /// </summary>
+    public static void WriteProblem(string formatted, TextWriter stderr)
+    {
+        if (!ErrorWriter.TryWriteJson(stderr, compact => ProblemJson(formatted, compact)))
+        {
+            ErrorWriter.WriteRows(ProblemRows(formatted), stderr);
+        }
+    }
+
+    /// <summary>
+    /// A refusal <see cref="XboxPartnerCommandErrorFormatter"/> described as a JSON error, with
+    /// <c>status</c>, <c>title</c>, <c>detail</c>, and, when known, <c>code</c>, <c>correlationId</c>,
+    /// <c>errors</c>, <c>retryAfterSeconds</c>, and <c>validation</c>. <c>null</c> when it was described
+    /// as text, such as a body that couldn't be read.
+    /// </summary>
+    internal static string? ProblemJson(string formatted, bool compact)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(formatted);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? PlayFabApiClient.FormatJson(formatted, compact)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The rows of a refusal <see cref="XboxPartnerCommandErrorFormatter"/> described: its title, then its
+    /// detail, HTTP status, code, rejected fields, failed checks, wait before retrying, and correlation ID.
+    /// Text that isn't a JSON object, such as a body that couldn't be read, is its message.
+    /// </summary>
+    internal static IEnumerable<StatusRow> ProblemRows(string formatted)
+    {
+        JsonElement problem;
+        try
+        {
+            using var document = JsonDocument.Parse(formatted);
+            problem = document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return ErrorWriter.MessageRows(formatted);
+        }
+
+        if (problem.ValueKind != JsonValueKind.Object)
+        {
+            return ErrorWriter.MessageRows(formatted);
+        }
+
+        string? Text(string name) =>
+            problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        string? Number(string name) =>
+            problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : null;
+
+        List<StatusRow> rows = [.. ErrorWriter.MessageRows(Text("title") ?? "Request failed")];
+        if (Text("detail") is { } detail)
+        {
+            rows.Add(StatusRow.Field("Detail", detail));
+        }
+
+        if (Number("status") is { } status)
+        {
+            rows.Add(StatusRow.Field("Status", $"HTTP {status}"));
+        }
+
+        if (Text("code") is { } code)
+        {
+            rows.Add(StatusRow.Field("Code", code));
+        }
+
+        if (problem.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object)
+        {
+            rows.AddRange(errors.EnumerateObject()
+                .SelectMany(field => field.Value.EnumerateArray().Select(message => (field.Name, Message: message.ToString())))
+                .Select(error => StatusRow.Field(
+                    "Field", error.Name.Length == 0 ? error.Message : $"{error.Name}: {error.Message}")));
+        }
+
+        if (problem.TryGetProperty("validation", out var validation) && validation.ValueKind == JsonValueKind.Array)
+        {
+            rows.AddRange(XboxLiveValidationMessages.Read(validation)
+                .Select(message => StatusRow.Field("Check", XboxLiveValidationMessages.Format(message))));
+        }
+
+        if (Number("retryAfterSeconds") is { } seconds)
+        {
+            rows.Add(StatusRow.Field("Retry after", $"{seconds} {(seconds == "1" ? "second" : "seconds")}"));
+        }
+
+        rows.AddRange(CorrelationRow(Text("correlationId")));
+        return rows;
+    }
+
+    internal static string? CorrelationIdOf(Exception exception, string? sentCorrelationId = null) =>
+        XboxPartnerClient.TransportCorrelationId(exception) ?? Traceable(exception, sentCorrelationId);
+
+    // The row a failure's correlation ID goes in, when it has one.
+    internal static StatusRow[] CorrelationRow(string? correlationId) =>
+        string.IsNullOrWhiteSpace(correlationId) ? [] : [StatusRow.Field("Correlation ID", correlationId)];
+
+    // Text of several lines, such as a response body, labeled on its first line.
+    private static IEnumerable<StatusRow> TextRows(string label, string text) =>
+        TerminalText.MultiLine(text).ReplaceLineEndings("\n").Split('\n')
+            .Select((line, index) => StatusRow.Field(index == 0 ? label : string.Empty, line));
 
     // A request that failed name resolution or TLS never reached the service, so its ID can't be traced.
     private static string? Traceable(Exception exception, string? sentCorrelationId) =>
@@ -396,35 +557,37 @@ internal static class XboxPartnerCommandSupport
             || api.StatusCode == HttpStatusCode.RequestTimeout;
 
     /// <summary>
-    /// Writes what interrupted a write whose outcome is unknown: the gateway's status and error,
+    /// Writes what interrupted a write whose outcome is unknown, as rows: the gateway's refusal,
     /// "Request timed out.", or the failure's message. The caller's own cancellation writes only the
     /// correlation ID the request was sent with, <paramref name="sentCorrelationId"/>.
     /// </summary>
     public static void WriteUncertainCause(
-        Exception exception, bool compact, TextWriter stderr, CancellationToken cancellationToken,
-        string? sentCorrelationId = null)
+        Exception exception, TextWriter stderr, CancellationToken cancellationToken, string? sentCorrelationId = null)
     {
         switch (exception)
         {
             case XboxPartnerApiException api:
-                stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(api, compact));
+                WriteProblem(XboxPartnerCommandErrorFormatter.Format(api, compact: true), stderr);
                 break;
             case XboxPartnerResponseException response:
-                WriteCorrelationId(response.CorrelationId, stderr);
-                stderr.WriteLine(response.InnerException is OperationCanceledException
-                    ? "Request timed out."
-                    : $"Request failed: {TerminalText.SingleLine(response.Message)}");
+                WriteError(
+                    response.InnerException is OperationCanceledException
+                        ? "Request timed out."
+                        : $"Request failed: {TerminalText.SingleLine(response.Message)}",
+                    response.CorrelationId,
+                    stderr);
                 break;
             case OperationCanceledException when cancellationToken.IsCancellationRequested:
-                WriteCorrelationId(sentCorrelationId, stderr);
+                WriteCorrelationRow(sentCorrelationId, stderr);
                 break;
             case OperationCanceledException:
-                WriteCorrelationId(exception, stderr, sentCorrelationId);
-                stderr.WriteLine("Request timed out.");
+                WriteError("Request timed out.", CorrelationIdOf(exception, sentCorrelationId), stderr);
                 break;
             default:
-                WriteCorrelationId(exception, stderr, sentCorrelationId);
-                stderr.WriteLine($"Request failed: {TerminalText.SingleLine(exception.Message)}");
+                WriteError(
+                    $"Request failed: {TerminalText.SingleLine(exception.Message)}",
+                    CorrelationIdOf(exception, sentCorrelationId),
+                    stderr);
                 break;
         }
     }
@@ -461,17 +624,22 @@ internal static class XboxPartnerCommandSupport
         switch (exception)
         {
             case XboxPartnerApiException api:
-                WriteCorrelationId(Either(api.CorrelationId, sentCorrelationId), Console.Error);
-                WriteGatewayError(api, result);
+                WriteGatewayError(api, result, correlationId: Either(api.CorrelationId, sentCorrelationId));
                 break;
             case XboxPartnerResponseException response:
                 TelemetryRecorder.RecordError(response);
-                WriteCorrelationId(Either(response.CorrelationId, sentCorrelationId), Console.Error);
-                Console.Error.WriteLine($"Request failed: {TerminalText.SingleLine(response.Message)}");
-                Console.Error.WriteLine(TerminalText.MultiLine(Program.FormatOutput(
+                var body = TerminalText.MultiLine(Program.FormatOutput(
                     response.RawResponse,
-                    string.Equals(result.GetValue(Program.OutputOption), "json-compact", StringComparison.OrdinalIgnoreCase),
-                    dataOnly: false)));
+                    OutputOptions.From(result).IsCompact,
+                    dataOnly: false));
+                ErrorWriter.WriteRows(
+                    [
+                        .. ErrorWriter.MessageRows($"Request failed: {TerminalText.SingleLine(response.Message)}"),
+                        .. CorrelationRow(Either(response.CorrelationId, sentCorrelationId)),
+                        .. TextRows("Response", body),
+                    ],
+                    Console.Error);
+
                 break;
             // Stopping a request nobody needs to trace isn't an error to report.
             case OperationCanceledException when cancellationToken.IsCancellationRequested && sentCorrelationId is null:
@@ -479,9 +647,11 @@ internal static class XboxPartnerCommandSupport
             case OperationCanceledException:
                 TelemetryRecorder.RecordError(cancellationToken.IsCancellationRequested
                     ? TelemetryErrorTypes.Cancelled : TelemetryErrorTypes.Transport);
-                WriteCorrelationId(exception, Console.Error, sentCorrelationId);
-                Console.Error.WriteLine(cancellationToken.IsCancellationRequested
-                    ? "Request canceled." : "Request timed out.");
+                var message = cancellationToken.IsCancellationRequested ? "Request canceled." : "Request timed out.";
+                ErrorWriter.WriteRows(
+                    [.. ErrorWriter.MessageRows(message), .. CorrelationRow(CorrelationIdOf(exception, sentCorrelationId))],
+                    Console.Error);
+
                 break;
             default:
                 WriteLocalError(exception, sentCorrelationId);
@@ -502,15 +672,14 @@ internal static class XboxPartnerCommandSupport
     /// </summary>
     public static string BuildRecoveryCommand(ParseResult result, string command, string sellerId)
     {
-        var arguments = RecoveryCommandArguments.Create(result);
-        arguments.Add(command);
+        var arguments = new List<string> { command };
         arguments.Add($"--seller-id {ShellQuoting.Quote(sellerId)}");
         if (GetBaseUrlOptionValue(result) is { } baseUrl)
         {
             arguments.Add($"--base-url {ShellQuoting.Quote(baseUrl)}");
         }
 
-        return string.Join(' ', arguments);
+        return RecoveryCommandArguments.Build(result, arguments);
     }
 
     public static T DeserializeResponse<T>(string response, string resource, string? serviceName = null)
@@ -540,6 +709,21 @@ internal static class XboxPartnerCommandSupport
             new CommandLine.TableColumn("SELLER ID", "sellerId", 24),
             new CommandLine.TableColumn("NAME", "name", 60),
         ]);
+
+    /// <summary>The sellers of <c>seller list</c>, a row each.</summary>
+    public static TerminalView SellerTerminalView { get; } = TerminalView.Collection(
+        "sellers",
+        "seller",
+        TerminalColumn.Of("NAME", "name", 48),
+        TerminalColumn.Of("SELLER ID", "sellerId", 24));
+
+    /// <summary>The games of <c>game list</c> and <c>game get</c>, a row each.</summary>
+    public static TerminalView GameTerminalView { get; } = TerminalView.Collection(
+        "games",
+        "game",
+        TerminalColumn.Of("NAME", "name", 40),
+        TerminalColumn.Of("TITLE ID", "xboxTitleId", 10),
+        TerminalColumn.Of("STORE ID", "storeId", 14));
 
     /// <summary>The bounded table view for grouped game associations.</summary>
     public static TableView GameTableView { get; } = new(
@@ -934,21 +1118,23 @@ internal static class XboxPartnerCommandSupport
         string output,
         IReadOnlyList<string> examples,
         TableView? table = null,
-        IReadOnlyList<string>? learnMore = null) =>
+        IReadOnlyList<string>? learnMore = null,
+        TerminalView? terminal = null) =>
         new(
             Safety: CommandSafety.ReadOnly,
             Scope: scope,
             Output: output,
             Examples: examples,
             LearnMore: learnMore ?? [],
-            Table: table);
+            Table: table,
+            Terminal: terminal);
 
-    private static string FormatIfJson(string value, bool compact)
+    private static string FormatIfJson(string value)
     {
         try
         {
             using var document = JsonDocument.Parse(value);
-            return Program.FormatOutput(value, compact, dataOnly: false);
+            return Program.FormatOutput(value, compact: false, dataOnly: false);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
         {

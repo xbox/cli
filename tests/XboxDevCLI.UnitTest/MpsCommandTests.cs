@@ -144,7 +144,7 @@ public class MpsCommandTests
     }
 
     [Fact]
-    public void AssetUpload_RequiresFileAndAssetName()
+    public void AssetUpload_RequiresFileButNotAssetName()
     {
         var upload = GetLeaf("asset", "upload");
 
@@ -155,7 +155,7 @@ public class MpsCommandTests
             .ToHashSet();
 
         Assert.Contains("--file", requiredOptions);
-        Assert.Contains("--asset-name", requiredOptions);
+        Assert.DoesNotContain("--asset-name", requiredOptions);
     }
 
     [Fact]

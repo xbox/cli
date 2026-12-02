@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.Identity.Client;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -76,7 +77,7 @@ public class GameCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("x-ms-correlation-id: listing-correlation", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Correlation ID  listing-correlation", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("timed out", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("within two minutes", result.Stderr, StringComparison.Ordinal);
         Assert.Single(client.Requests);
@@ -97,7 +98,7 @@ public class GameCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("x-ms-correlation-id: listing-correlation", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Correlation ID  listing-correlation", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("repeated a continuation token", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -132,7 +133,7 @@ public class GameCommandTests
     }
 
     [Fact]
-    public async Task GameList_DetailsShowsNumberedProductsWithinATitle()
+    public async Task GameList_DetailsShowsEachGameAndCountsThem()
     {
         var client = new FakeXboxPartnerClient
         {
@@ -150,11 +151,36 @@ public class GameCommandTests
         var result = await InvokeAsync(client, "game", "list", "--details");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("TITLE ID: 12345678", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("1. Nod Arena", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("2. Nod Rally", result.Stdout, StringComparison.Ordinal);
-        Assert.Matches(@"2 results found in \d+\.\d{3}s\r?\n?$", result.Stderr);
+        Assert.Contains("Name           Nod Arena", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Name           Nod Rally", result.Stdout, StringComparison.Ordinal);
+        Assert.EndsWith($"{Environment.NewLine}2 games{Environment.NewLine}", result.Stdout, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task GameList_ShowsEachGameByDefault()
+    {
+        var client = new FakeXboxPartnerClient
+        {
+            GamesResponse =
+                """{"games":[{"productId":"abc","storeId":"9N0000000000","name":"Nod Arena","xboxTitleId":"12345678"},{"productId":"def","storeId":"9N0000000001","name":"Nod Rally","xboxTitleId":null}]}""",
+        };
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(client, "game", "list");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "NAME       TITLE ID  STORE ID",
+                "Nod Arena  12345678  9N0000000000",
+                "Nod Rally  -         9N0000000001",
+                string.Empty,
+                "2 games"),
+            result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task GameGet_ForwardsStoreIdWithoutCatalogScan()
@@ -181,7 +207,7 @@ public class GameCommandTests
     }
 
     [Fact]
-    public async Task GameGet_DetailsShortAliasOmitsNumberingForOneProduct()
+    public async Task GameGet_DetailsShortAliasShowsEveryField()
     {
         var client = new FakeXboxPartnerClient
         {
@@ -192,12 +218,11 @@ public class GameCommandTests
         var result = await InvokeAsync(client, "game", "get", "12345678", "-d");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("TITLE ID: 12345678", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains(
-            $"{Environment.NewLine}Nod Arena{Environment.NewLine}   Store ID: 9N0000000042",
+        Assert.StartsWith(
+            $"Name           Nod Arena{Environment.NewLine}Title ID       12345678{Environment.NewLine}Store ID       9N0000000042",
             result.Stdout,
             StringComparison.Ordinal);
-        Assert.DoesNotContain("1. Nod Arena", result.Stdout, StringComparison.Ordinal);
+        Assert.EndsWith($"MSA app ID     -{Environment.NewLine}", result.Stdout, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -763,11 +788,10 @@ public class GameCommandTests
         Assert.Empty(result.Stdout);
         Assert.Equal(2, handler.Requests.Count);
         var correlationId = Assert.Single(handler.Requests[1].Headers["x-ms-correlation-id"]);
-        Assert.Contains($"x-ms-correlation-id: {correlationId}", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains(
-            "Error detail: 'titleId' 305441741 and 'storeId' '9N0000000000' do not identify the same game.",
-            result.Stderr,
-            StringComparison.Ordinal);
+        Assert.Contains($"Correlation ID  {correlationId}", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(
+            "Detail +'titleId' 305441741 and 'storeId' '9N0000000000' do not identify the same game.",
+            result.Stderr);
     }
 
     [Theory]

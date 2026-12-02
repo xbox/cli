@@ -24,7 +24,7 @@ and how each goes live.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |
-| `config` | `list`, `status`, `diff`, `history`, `download`, `save`, `publish` | See what's in each configuration draft and what's published, and who changed what, download and save configuration documents, and publish a draft. |
+| `config` | `list`, `status`, `diff`, `history`, `download`, `save`, `restore`, `publish` | See what's in each configuration draft and what's published, and who changed what, download and save configuration documents, restore an earlier version, and publish a draft. |
 | `schema` | `list`, `get`, `download` | List configuration schema types and versions, get one version, or download XSDs. |
 | [`achievement-image`](xbl/achievement-image.md) | `upload`, `get`, `list`, `download` | Register, inspect, or download achievement images. |
 | [`binding`](xbl/binding.md) | `get`, `create`, `delete` | Get, create, or delete the binding that makes a game use another game's configuration. |
@@ -42,7 +42,7 @@ and how each goes live.
 | Scope | Configuration | Needs |
 | --- | --- | --- |
 | `sandbox` | One sandbox's, which goes live when that sandbox publishes. | A title and `--sandbox-id` |
-| `title` | The title-wide configuration every sandbox uses, such as the embargo in `productdeveloper.xml`. | A title |
+| `title` | The title-wide configuration every sandbox uses, such as title names in `productdeveloper.xml`. | A title |
 | `account` | The seller account's, such as relying parties. | Only the seller |
 
 Stats system (`dataplatformconfig.xml`), privilege (`titlepriv.xml`), and single sign-on
@@ -58,9 +58,10 @@ The title-wide draft is kept in the sandbox `ALL`, and goes live through a publi
 - `config status` and `config diff` with `ALL` or `HIDDEN` do what `--scope title` does. See
   [`config list` and `config status`](#config-list-and-config-status).
 - `config history` works on a sandbox only: XBOX services keep no history of the title configuration.
+- `config restore` refuses `ALL`, `HIDDEN`, and `HISTORY`: use `--scope title`.
 - Other uses work on that sandbox as named. For example, XBOX services refuse a publish to `ALL`.
 
-`--scope account` works only with `config diff`, `config download`, `config publish`, `config save`, and `config status`. In `config list`,
+`--scope account` works only with `config diff`, `config download`, `config publish`, `config restore`, `config save`, and `config status`. In `config list`,
 `--scope` shows only that scope's rows.
 
 Commands with `--scope account` need a Partner Center permission for the account:
@@ -69,6 +70,7 @@ Commands with `--scope account` need a Partner Center permission for the account
 | --- | --- |
 | `config status`, `config diff`, `config download` | **Relying parties** or **Business partners**, Read or Write |
 | `config save` | **Relying parties** Write, or **Business partners** Write to save only `businesspartner.xml` |
+| `config restore` | As for `config save`, for the documents it restores |
 | `config publish` | **Relying parties** or **Business partners** Write, or Read with `--validate-only` |
 
 Without it, the command fails with HTTP 403 and the code `xbox_permission_denied`, which names the
@@ -81,33 +83,36 @@ Every command except the `schema` commands takes `--seller-id`. Without it, a co
 `XBOX_SELLER_ID` or the seller saved with [`xbox context set`](context.md), and then your only
 seller; if you have several, pass `--seller-id`.
 
-With `--scope sandbox`, `config status`, `config diff`, `config history`, `config download`, `config save`, and
-`config publish` take `--sandbox-id` from `XBOX_SANDBOX_ID` or the saved `sandbox-id` when you leave it
-out. `config save` and `config publish` say on stderr which sandbox they filled in. The other scopes
+With `--scope sandbox`, `config status`, `config diff`, `config history`, `config download`, `config save`,
+`config restore`, and `config publish` take `--sandbox-id` from `XBOX_SANDBOX_ID` or the saved `sandbox-id`
+when you leave it out. `config save`, `config restore`, and `config publish` say on stderr which sandbox
+they filled in. The other scopes
 don't take `--sandbox-id`. The `global-storage` commands take it the same way, and `upload` and
 `delete` say which sandbox they filled in. `web-service certificate create` doesn't: without
 `--sandbox-id`, its certificate works in every sandbox.
 
 ### Title targeting
 
-`config list`, and `config status`, `config diff`, `config history`, `config download`, `config save`, and `config publish` with
-`--scope sandbox` or `--scope title`, and the [`global-storage`](xbl/global-storage.md) commands,
-take the title's service configuration identifier (SCID)
+`config list`, and `config status`, `config diff`, `config history`, `config download`, `config save`, `config restore`,
+and `config publish` with `--scope sandbox` or `--scope title`, the
+[`achievement-image`](xbl/achievement-image.md) `get`, `list`, and `download` commands, and the
+[`global-storage`](xbl/global-storage.md) commands, take the title's service configuration
+identifier (SCID)
 with `--scid`, or its XBOX title ID with `--title-id`, but not both. With neither, they use
 `XBOX_TITLE_ID` or the saved `title-id`; see [Context](context.md). `--scid` ignores both.
 
 - `--title-id` is hexadecimal, as [`game get`](game.md) shows it: `00000001` through
-  `7FFFFFFF`, with an optional `0x` prefix. For other title IDs, pass the SCID.
+  `7FFFFFFF`, with an optional `0x` prefix.
 - Reads of a title bound to another title's configuration use the primary title's SCID.
-- `config save` and `config publish` by a bound title's ID are refused, even with
+- `config save`, `config restore`, and `config publish` by a bound title's ID are refused, even with
   `--validate-only` (`bound_title_requires_scid`). The error names the primary title and
   SCID; rerun with that `--scid`. So are `global-storage upload` and `delete`, whose error
   names the SCID to pass.
-- Saving or publishing by `--title-id` to configuration that other titles are bound to
+- Saving, restoring, or publishing by `--title-id` to configuration that other titles are bound to
   changes it for all of them. At a terminal, the CLI lists the bound titles and asks first;
   without one, it fails. `--allow-shared-configuration` skips the question. A write by
   `--scid` doesn't ask.
-- `config save` and `config publish` write the seller and SCID they used to stderr, and so do
+- `config save`, `config restore`, and `config publish` write the seller and SCID they used to stderr, and so do
   `global-storage upload` and `delete` by `--title-id`. Read commands do with `--verbose`.
 
 These commands save a title ID, then use it to read, download, and validate that title's
@@ -124,19 +129,37 @@ xbox xbl config status --title-id 1234ABCD --sandbox-id XDKS.1
 
 ### Output
 
-Every `xbl` command accepts `--output table` as well as `json` (the default) and
-`json-compact`, except `global-storage download`, `upload`, and `delete`, which write files. Each
-command's options table lists its table columns.
+By default, each `xbl` command shows its result for reading: a list's rows, a record's fields, or
+what a change did, in a layout that can change in any release. `--output json` writes the response
+as JSON, and `json-compact` writes it on one line. Every
+`xbl` command also accepts `--output table`, except `global-storage download`, `upload`, and
+`delete`, which write files. Each command's options table lists its table columns.
 
 ### Errors
 
-A failed request writes an error to stderr: a JSON error when the service returns one, and text
-otherwise. Other lines, such as the command to check with, can come before or after it. The exit
-codes are in the tables below. A 429 error includes `retryAfterSeconds`; see
-[Rate limits](../cli-for-agents.md#rate-limits).
+A failed request writes its error to stderr, as [Exit codes](../commands.md#exit-codes)
+describes. When the service returns an error, stderr gets a row each for its title, its `Detail`,
+its HTTP `Status`, its `Code` when the response includes one, and its `Correlation ID`. With
+`--output json` or `json-compact`, it gets a JSON error instead, with `status`, `title`, `detail`,
+`code` when the response includes one, and `correlationId`. Other failures write their message
+as rows, with the correlation ID when the request was sent, whatever `--output` is. Other lines,
+such as the command to check with, can come before or after the error. The exit codes are in the
+tables below. A 429 error says how long to wait, in a `Retry after` row or `retryAfterSeconds`;
+see [Rate limits](../cli-for-agents.md#rate-limits).
 
-When XBOX services validation rejects the configuration, the error lists each message under
-`validation`:
+When XBOX services validation rejects the configuration, the error lists each message in a `Check`
+row:
+
+```text
+✗ Error           Validation failed.
+  Detail          The configuration failed XBOX services validation. See validation for each message. MS-CV: ...
+  Status          HTTP 409
+  Code            validation_failed
+  Check           Error: achievements2017.xml: XblLimited products do not support achievements or stats2013/stats2015 configuration. Please remove the unsupported configuration. Document failing validation: achievements2017.xml.
+  Correlation ID  11111111-2222-3333-4444-555555555555
+```
+
+With `--output json`, the JSON error lists each message under `validation`:
 
 ```json
 {
@@ -144,6 +167,7 @@ When XBOX services validation rejects the configuration, the error lists each me
   "title": "Validation failed.",
   "detail": "The configuration failed XBOX services validation. See validation for each message. MS-CV: ...",
   "code": "validation_failed",
+  "correlationId": "11111111-2222-3333-4444-555555555555",
   "validation": [
     {
       "severity": "Error",
@@ -160,12 +184,12 @@ HTTP 409 and one of these codes. See
 
 | `code` | Cause |
 | --- | --- |
-| `stats_system_change_not_allowed` | `config save --scope title` set a stats system Partner Center doesn't offer the title. `detail` names the ones it can use. |
-| `stats_system_locked` | RETAIL has published achievements, which locks the stats system, and the save or publish would change it. `detail` names RETAIL's stats system. |
+| `stats_system_change_not_allowed` | `config save --scope title` set a stats system Partner Center doesn't offer the title. The error's detail names the ones it can use. |
+| `stats_system_locked` | RETAIL has published achievements, which locks the stats system, and the save or publish would change it. The error's detail names RETAIL's stats system. |
 | `stats_system_check_failed` | The service couldn't read RETAIL's published stats system, so it couldn't check the change. Try again later. |
 
-`config save` and `config publish` without `--validate-only` say whether a failed change
-could have been applied:
+`config save`, `config restore`, and `config publish` without `--validate-only` say whether a
+failed change could have been applied:
 
 | Exit code | Meaning |
 | --- | --- |
@@ -173,7 +197,8 @@ could have been applied:
 | 3 | The outcome is unknown: Ctrl+C, a timeout, or a lost connection after the request was sent, any other error status, or a success response the CLI can't read. |
 
 On exit 3, don't resubmit. For a save, stderr prints a read-only command to check with:
-`config download --view draft`, to compare with the files you saved. For a publish, it prints
+`config download --view draft`, to compare with the files you saved. For a restore, it prints
+`config status` for the same draft. For a publish, it prints
 `config status`, with `--scope title` for a title-wide publish, or `--scope account` for an account
 publish, which is safe to run again; see [Account publishing](#account-publishing).
 
@@ -196,6 +221,7 @@ and the seller account's.
 | `config history` | List a sandbox's saves, publishes, and copies, newest first, and what each changed. |
 | `config download` | Download and extract a document set. |
 | `config save` | Validate documents, or save them to a draft. |
+| `config restore` | Put an earlier version back in the draft. |
 | `config publish` | Validate one configuration set, or publish it and wait for the publish to finish. |
 
 ### `config list` and `config status`
@@ -253,8 +279,10 @@ out saves that publish didn't include, and still say `ready`. See [Known issues]
 
 #### `config status` output
 
-`config status` returns one JSON object. This excerpt shows one changed document; a real
-response lists every document:
+By default, `config status` shows the published and draft versions, the last publish, and each
+document whose draft differs from what's published, with what changed. With `--output json`, it
+returns one JSON object. This excerpt shows one changed document; a real response lists every
+document:
 
 ```json
 {
@@ -342,11 +370,12 @@ has no `lastPublish`; see [Account publishing](#account-publishing).
 
 #### `config list` output
 
-`config list` returns a JSON array with one object for each sandbox the developer can reach,
-then the title, then the seller account. Each object is that set's `config status` without
-its documents: `scope`, `sandbox` (null for the title and the account), `draft`, `published`,
-`lastPublish`, and `hasChanges`. The title's `hasChanges` covers only what a publish to `HIDDEN`
-makes live. With `--output table`:
+`config list` shows a row for each sandbox the developer can reach, then the title, then the
+seller account, with its draft and published versions, its last publish, and whether it has changes
+that aren't published. With `--output json`, it returns a JSON array with an object for each.
+Each object is that set's `config status` without its documents: `scope`, `sandbox` (null for
+the title and the account), `draft`, `published`, `lastPublish`, and `hasChanges`. The title's
+`hasChanges` covers only what a publish to `HIDDEN` makes live. With `--output table`:
 
 ```text
 SCOPE    SANDBOX  CHANGES  DRAFT  PUBLISHED  PUBLISHED AT           LAST PUBLISH
@@ -359,8 +388,8 @@ account           No       7      6          2026-09-01 08:00:00 Z
 `config list` reads the sandboxes, then each sandbox's last publish and the title's and the account's status. If a request fails, it prints nothing on stdout. The one exception is the account:
 when the account's configuration can't be read (HTTP 403), such as without the
 [permission](#scope) to read it, its row is left out and stderr
-says so. When a request fails, including one that times out or loses its connection, stderr also gets the
-`x-ms-correlation-id` of the request.
+says so. When a request fails, including one that times out or loses its connection, the error
+names the request's correlation ID.
 
 #### `config list` options
 
@@ -370,7 +399,7 @@ says so. When a request fails, including one that times out or loses its connect
 | `--title-id <hex-id>` | Or SCID | XBOX title ID. See [Title targeting](#title-targeting). |
 | `--scope <sandbox\|title>` | No | Show only each sandbox's rows, or only the title's row. Defaults to every row, including the seller account's. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 #### `config status` options
 
@@ -381,19 +410,19 @@ says so. When a request fails, including one that times out or loses its connect
 | `--title-id <hex-id>` | Or SCID, for `sandbox` and `title` | XBOX title ID. See [Title targeting](#title-targeting). Not allowed with `--scope account`. |
 | `--sandbox-id <id>` | For `sandbox` | Case-sensitive sandbox ID. Defaults to `XBOX_SANDBOX_ID`, then the saved sandbox ID. `ALL` and `HIDDEN` are the same as `--scope title`. For `HISTORY`, use `--scope title`. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 #### `config list` and `config status` examples
 
 ```bash
 # Which configuration sets have changes that aren't published
-xbox xbl config list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table
+xbox xbl config list --output table
 
 # What's in one sandbox's draft, and what's published
-xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --output table
+xbox xbl config status --sandbox-id XDKS.1 --output table
 
 # Every title document, where each goes live, and what a publish to HIDDEN would change
-xbox xbl config status --scope title --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table
+xbox xbl config status --scope title --output table
 
 # The seller account's configuration, as compact JSON
 xbox xbl config status --scope account --output json-compact
@@ -425,8 +454,8 @@ title or account. A version number names one of that set's draft or published ve
 another sandbox's versions, name it in both steps:
 
 ```bash
-xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id CERT
-xbox xbl config diff 52 --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id CERT
+xbox xbl config status --sandbox-id CERT
+xbox xbl config diff 52 --sandbox-id CERT
 ```
 
 A version that isn't the set's exits 1 and says how to find its version numbers.
@@ -450,8 +479,9 @@ The draft compared with the published version also says what each change is, wit
 
 #### `config diff` output
 
-`config diff` returns one JSON object. This excerpt, from `config diff 48 --lines`, shows one
-changed document:
+By default, `config diff` shows the two sides and each document that differs, with its state and
+what changed, followed by the line diffs with `--lines`. With `--output json`, it returns one JSON
+object. This excerpt, from `config diff 48 --lines --output json`, shows one changed document:
 
 ```json
 {
@@ -516,16 +546,16 @@ sandbox  Set definitions  sets.xml              added
 | `--feature <name>` | No | Compare only this feature: its name as the output shows it, a document name, or a document type such as `achievements2017`. Ignores case; repeat for more. |
 | `--lines` | No | Add each differing document's line diff. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 #### Examples
 
 ```bash
 # What publishing would change
-xbox xbl config diff --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --output table
+xbox xbl config diff --sandbox-id XDKS.1 --output table
 
 # Your edited files against the draft, with line diffs, before you save them
-xbox xbl config diff --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file "xbox-config/*.xml" --lines
+xbox xbl config diff --sandbox-id XDKS.1 --file "xbox-config/*.xml" --lines
 ```
 
 ### `config history`
@@ -552,7 +582,9 @@ less than five minutes old and isn't in the history yet, stderr says so; run `co
 
 #### `config history` output
 
-`config history` returns one JSON object. This excerpt shows two entries:
+By default, `config history` shows a row for each entry, newest first, with its version,
+action, time, author, and what it changed. The author is the name, or the ID when the name is null. With `--output json`, it returns one JSON object. This
+excerpt shows two entries:
 
 ```json
 {
@@ -607,7 +639,8 @@ less than five minutes old and isn't in the history yet, stderr says so; run `co
 
 With `--output table`, stdout has a row for each feature an entry describes, or one row for an
 entry that describes none, with the columns `VERSION`, `ACTION`, `SANDBOX`, `TIME`, `AUTHOR`,
-`FEATURE`, and `CHANGE`. Messages are only in the JSON.
+`FEATURE`, and `CHANGE`. `AUTHOR` shows the author's name, or their ID when the name is null.
+Messages are only in the JSON.
 
 ```text
 VERSION  ACTION   SANDBOX  TIME                   AUTHOR             FEATURE       CHANGE
@@ -631,19 +664,19 @@ If a request fails, `config history` prints nothing on stdout.
 | `--feature <name>` | No | List only entries about this feature: its name as the output shows it, a document name, or a document type such as `achievements2017`. Ignores case; repeat for more. Entries keep only the matching features. A feature XBOX services don't describe matches nothing, and stderr says so. A publish matches when the feature is in what it published, even if the publish didn't change it. Partner Center's history of a feature lists only the saves that changed it; to list the same entries, add `--action save`. |
 | `--limit <count>` | No | List at most this many of the newest matching entries. Defaults to every entry. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 #### `config history` examples
 
 ```bash
 # The last 10 saves, publishes, and copies in one sandbox
-xbox xbl config history --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --limit 10 --output table
+xbox xbl config history --sandbox-id XDKS.1 --limit 10 --output table
 
 # Who changed achievements, and when
-xbox xbl config history --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --action save --feature achievements2017 --output table
+xbox xbl config history --sandbox-id XDKS.1 --action save --feature achievements2017 --output table
 
 # Who published, and when
-xbox xbl config history --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --action publish
+xbox xbl config history --sandbox-id XDKS.1 --action publish
 ```
 
 To see exactly what a save changed, compare its version with the same sandbox's previous save or
@@ -651,7 +684,7 @@ copy. Skip publishes: a publish's version holds the draft it published, which ca
 table above, that's save 54 before save 55:
 
 ```bash
-xbox xbl config diff 54 55 --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --lines
+xbox xbl config diff 54 55 --sandbox-id XDKS.1 --lines
 ```
 
 ### `config download` and `config save`
@@ -683,7 +716,7 @@ fails; pass `--force` to save over those changes, or `--etag` to supply an ETag 
 | `--version <number>` | No | Positive historical document-set version. Defaults to the latest version. |
 | `--document <filename>` | No | Document filename to download. Repeat for more. Defaults to all documents. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table` with `SCOPE`, `SANDBOX`, `VIEW`, `VERSION`, `FILES`, and `DESTINATION` columns. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `SCOPE`, `SANDBOX`, `VIEW`, `VERSION`, `FILES`, and `DESTINATION` columns. |
 
 #### `config save` options
 
@@ -700,14 +733,14 @@ fails; pass `--force` to save over those changes, or `--etag` to supply an ETag 
 | `--force` | No | Save over changes made since the saved ETag. |
 | `--message <text>` | No | Save message. |
 | `--seller-id <id>` | No | Partner Center seller ID. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table` with `SCOPE`, `SANDBOX`, `VALIDATE ONLY`, `CAN COMMIT`, `COMMITTED`, `FILES`, and `ETAG FILE` columns. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `SCOPE`, `SANDBOX`, `VALIDATE ONLY`, `CAN COMMIT`, `COMMITTED`, `FILES`, and `ETAG FILE` columns. |
 
 A save puts the documents in the draft. Players and test accounts see them only after
 [`config publish`](#config-publish). After a save, stderr says where the documents went and
 what to run next:
 
 ```text
-Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1' to publish it.
+Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1' to publish it.
 ```
 
 The suggested command keeps the save's seller and its sign-in and profile options, such as
@@ -716,12 +749,13 @@ document and where it goes live, and says to check `dataplatformconfig`, `titlep
 each sandbox, because each sandbox's own publish makes them live.
 
 When XBOX services can't save the documents (`CanCommit` false with `--validate-only`,
-otherwise `Committed` false), the command still writes the result to stdout, writes each
+otherwise `Committed` false), the command still writes the result to stdout, which by default
+says nothing was saved, writes each
 validation message to stderr, leaves the ETag file unchanged, and exits 1:
 
 ```text
-XBOX services can't save these documents:
-Error: achievements2017.xml: The root namespace doesn't match the document type. (NamespaceDocTypeMismatch)
+✗ Validation  Rejected                    XBOX services can't save these documents
+              Error: achievements2017.xml: The root namespace doesn't match the document type. (NamespaceDocTypeMismatch)
 ```
 
 Documents that match the latest draft aren't a failure: nothing is saved,
@@ -735,7 +769,7 @@ these codes, even with `--validate-only`:
 | --- | --- |
 | `relying_party_change_not_allowed` | A relying party document isn't one of the account's relying parties, or it changes the relying party's name or business partner. The account ID and the default business partner's ID count as the same business partner. |
 | `business_partner_not_found` | A relying party document names a business partner the account doesn't have. |
-| `business_partner_change_not_allowed` | `businesspartner.xml` changes more than business partners' names, such as adding or removing one, or the account has no business partners yet. `detail` names the rule. |
+| `business_partner_change_not_allowed` | `businesspartner.xml` changes more than business partners' names, such as adding or removing one, or the account has no business partners yet. The error's detail names the rule. |
 
 To add relying parties and business partners, use [`relying-party create`](xbl/relying-party.md)
 and [`business-partner create`](xbl/business-partner.md).
@@ -745,27 +779,27 @@ and [`business-partner create`](xbl/business-partner.md).
 Download the latest draft sandbox documents into `xbox-config`:
 
 ```bash
-xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --view draft --dest xbox-config
+xbox xbl config download --sandbox-id SANDBOX1 --view draft --dest xbox-config
 ```
 
 After you edit the documents, validate them all, or only the two you changed:
 
 ```bash
-xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --validate-only
+xbox xbl config save --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --validate-only
 
-xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml --validate-only
+xbox xbl config save --sandbox-id SANDBOX1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml --validate-only
 ```
 
 Save them with a message:
 
 ```bash
-xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --message "Update achievements"
+xbox xbl config save --title-id 1234ABCD --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --message "Update achievements"
 ```
 
 Download one document as it was in published version 7:
 
 ```bash
-xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --view published --version 7 --document achievements.xml --dest xbox-config
+xbox xbl config download --sandbox-id SANDBOX1 --view published --version 7 --document achievements.xml --dest xbox-config
 ```
 
 Download the account's draft documents:
@@ -777,13 +811,121 @@ xbox xbl config download --scope account --view draft --dest xbox-config-account
 Download the title-wide draft:
 
 ```bash
-xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --view draft --dest xbox-config-title
+xbox xbl config download --scope title --view draft --dest xbox-config-title
 ```
 
 After you edit the embargo in `productdeveloper.xml`, validate it:
 
 ```bash
-xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --file xbox-config-title/productdeveloper.xml --validate-only
+xbox xbl config save --scope title --file xbox-config-title/productdeveloper.xml --validate-only
+```
+
+### `config restore`
+
+`config restore` puts an earlier version back in the draft: it saves that version's documents
+as a new save. Run [`config publish`](#config-publish) afterwards
+to publish it. Like `config save`, it doesn't ask before it saves, and `--confirm` doesn't
+apply to it. Run it with `--validate-only` first.
+
+```text
+xbox xbl config restore --version <number> [--feature <name>]... [--message <text>] [--validate-only]
+```
+
+[`config status`](#config-list-and-config-status) shows the draft and published version numbers, and
+`config restore --version <number> --validate-only` shows what restoring that version would change. Restore puts back the
+scope's own versions: for the sandbox scope, a draft or published version of `--sandbox-id`.
+
+A save can't remove a document, so documents added after the restored version stay in the
+draft. Restore lists them as kept, on stderr and in `kept`:
+
+```text
+! Kept in the draft: sets.xml. Version 52 doesn't have it, and a save can't remove a document.
+```
+
+The title documents `dataplatformconfig`, `titlepriv`, and `nsal` are saved in the title's draft
+and go live with each sandbox's own publish. `--scope title` restores them with the rest of the
+title's documents, so the next publish of each sandbox makes them live there. Restoring a sandbox
+leaves them alone, and stderr names any that differ.
+
+Restore saves only the documents that differ from the draft. It saves with the draft's ETag, so
+if someone saves to the draft first, the save fails and nothing changes; run the command again.
+After a save, stderr says where the documents went, and ends with the command that undoes the
+restore:
+
+```text
+                Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --seller-id 1234567' to publish it.
+                Undo: xbox xbl config restore --version 55 --seller-id 1234567 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017.xml
+```
+
+A document the restore adds, because the draft doesn't have it, can't be undone: a save can't
+remove it. Stderr names any such document, with `--validate-only` too, and the undo covers the rest.
+
+With `--validate-only`, restore lists what it would change and asks XBOX services to validate
+it, and saves nothing. When nothing differs, it saves nothing and exits 0. When XBOX services
+reject the documents, it writes each validation message to stderr and exits 1, as
+[`config save`](#config-save-options) does.
+
+#### `config restore` output
+
+By default, `config restore` says whether it restored the version, or with `--validate-only`
+validated it, and lists the documents restored and kept and the command that undoes the restore.
+With `--output json`, it returns one JSON object. This excerpt restores version 48, and leaves out
+`changes`:
+
+```json
+{
+  "version": 48,
+  "validateOnly": false,
+  "restored": ["achievements2017.xml"],
+  "kept": ["sets.xml"],
+  "result": { "ValidationInfo": [], "CanCommit": true, "Committed": true, "ETag": "\"etag\"" },
+  "undo": "xbox xbl config restore --version 55 --seller-id 1234567 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017.xml"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | The version put back in the draft. |
+| `restored` | The documents saved as the version has them. With `--validate-only`, the ones that would be. |
+| `kept` | The documents the version doesn't have, which stay in the draft. |
+| `changes` | The draft (`old`) compared with the version (`new`), as [`config diff`](#config-diff-output) returns it. |
+| `result` | The save's result, as `config save` returns it. Absent when nothing differs. |
+| `undo` | The command that undoes the restore. Absent unless the restore changed a document the draft already had. |
+
+#### `config restore` options
+
+| Option | Required | Description |
+| --- | --- | --- |
+| `--version <number>` | Yes | The version to put back in the draft. |
+| `--scope <sandbox\|title\|account>` | No | Whose draft. Defaults to `sandbox`. |
+| `--scid <guid>` | Or title for `sandbox` and `title` | SCID of the title's configuration. |
+| `--title-id <hex-id>` | Or SCID for `sandbox` and `title` | XBOX title ID. See [Title targeting](#title-targeting). |
+| `--sandbox-id <id>` | For `sandbox` | Case-sensitive sandbox ID whose draft is restored. Defaults to `XBOX_SANDBOX_ID`, then the saved sandbox ID. `ALL`, `HIDDEN`, and `HISTORY` hold the title's configuration: use `--scope title` for it. |
+| `--feature <name>` | No | Restore only this feature: a document name such as `achievements2017.xml`, or a document type such as `achievements2017`. Ignores case. Repeat for more. When a value matches no document, nothing is saved and the command exits 1. |
+| `--message <text>` | No | Save message. Defaults to `Restore version <number>`. |
+| `--validate-only` | No | List what would change and validate it, without saving. |
+| `--allow-shared-configuration` | No | Restore by `--title-id` to configuration other titles are bound to, without asking. See [Title targeting](#title-targeting). |
+| `--seller-id <id>` | No | Authorized seller ID override. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `FEATURE`, `DOCUMENT`, and `ACTION` (`restore` or `keep`) columns, one row for each document restored or kept. |
+
+#### `config restore` examples
+
+See what restoring version 52 would change, and validate it without saving:
+
+```bash
+xbox xbl config restore --version 52 --sandbox-id XDKS.1 --validate-only --output table
+```
+
+Put version 52's achievements back in the draft:
+
+```bash
+xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017 --message "Roll back achievements"
+```
+
+Then publish the draft:
+
+```bash
+xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1
 ```
 
 ### `config publish`
@@ -809,7 +951,7 @@ live there. A cross-sandbox publish without `--configset` then warns, and names 
 that's live:
 
 ```text
-Warning: XDKS.1 has unpublished changes. This publish uses its latest working version, 53; what's live in XDKS.1 is working version 52. To publish that instead, add --configset 52.
+! XDKS.1 has unpublished changes. This publish uses its latest working version, 53; what's live in XDKS.1 is working version 52. To publish that instead, add --configset 52.
 ```
 
 To promote exactly what's live in the source, run with `--validate-only` first and add the
@@ -831,12 +973,12 @@ published sandboxes don't have the latest of those changes yet, and writes the p
 for each of them on stderr:
 
 ```text
-Single sign-on changes in this publish go live in each sandbox only when that sandbox publishes.
-Next: xbox xbl config publish --title-id 1234ABCD --seller-id 1234567 --sandbox-id XDKS.1
-Next: xbox xbl config publish --title-id 1234ABCD --seller-id 1234567 --sandbox-id RETAIL
+! Single sign-on changes in this publish go live in each sandbox only when that sandbox publishes.
+  Next: xbox xbl config publish --title-id 1234ABCD --seller-id 1234567 --sandbox-id XDKS.1
+  Next: xbox xbl config publish --title-id 1234ABCD --seller-id 1234567 --sandbox-id RETAIL
 ```
 
-If the CLI can't check, it writes one line without the commands: `Stats system, privilege, and
+If the CLI can't check, it writes the warning without the commands: `Stats system, privilege, and
 single sign-on changes in this publish go live in each sandbox only when that sandbox publishes.` A publish to RETAIL asks
 first, as described in [Confirmation](#confirmation).
 
@@ -856,7 +998,8 @@ published version, `published.version` in
 [`config status --scope account`](#config-list-and-config-status), every 10 seconds, until it's
 greater than `previousPublishedVersion`, the published version before the publish. Any publish of
 the account raises it, so the rise means only that this publish or another one, such as a
-teammate's, committed. The command then exits 0, adds `publishedVersion`, the new version, to the
+teammate's, committed. The command then exits 0, and shows the account configuration as published
+with the new version. With `--output json`, it adds `publishedVersion`, the new version, to the
 result, and leaves `status` at `Running`:
 
 ```json
@@ -879,9 +1022,10 @@ how to tell whether the draft is live, and that running the publish again is saf
 publishes only what isn't live yet:
 
 ```text
-Publish job 11111111-2222-3333-4444-555555555555 didn't land within 5 minutes. It might still be running, or it might have failed; XBOX services don't report which.
-Check with: xbox xbl config status --scope account --seller-id 1234567
-The draft is live if hasChanges is false. If not, running the publish again is safe, because it publishes only what isn't live yet.
+! Publish     Not landed                  Job 11111111-2222-3333-4444-555555555555 didn't land within 5 minutes
+              It might still be running, or it might have failed; XBOX services don't report which.
+              Check with: xbox xbl config status --scope account --seller-id 1234567
+              The draft is live if hasChanges is false. If not, running the publish again is safe, because it publishes only what isn't live yet.
 ```
 
 A save since the publish keeps `hasChanges` `true`, and running the publish again then publishes
@@ -908,14 +1052,14 @@ Before it asks about a RETAIL publish, it validates the publish and lists the
 the working version it validated, so what goes live is what was listed:
 
 ```console
-$ xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id CERT --sandbox-id RETAIL
-This publish adds 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements can't be removed, and their unlock rules and gamerscore can't change.
-This publishes working version 52 of CERT's configuration to RETAIL for SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.
-RETAIL is live: players see the change when the publish finishes.
-Publishing from CERT first replaces RETAIL's working documents that have the same names.
-Warning: publishing from CERT to RETAIL replaces RETAIL's global title storage files with CERT's. Files with the same path are overwritten, files only CERT holds are added, and files only RETAIL holds are deleted. Deleted files can't be recovered.
-
-Publish to RETAIL? [y/N]:
+$ xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox-id RETAIL
+· Target      SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  seller 1234567 (only authorized seller) · title 1234ABCD
+! This publish adds 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements can't be removed, and their unlock rules and gamerscore can't change.
+· Publish     CERT → RETAIL               working version 52 · title 1234ABCD
+! RETAIL is live: players see the change when the publish finishes.
+! Publishing from CERT first replaces RETAIL's working documents that have the same names.
+! Publishing from CERT to RETAIL replaces RETAIL's global title storage files with CERT's. Files with the same path are overwritten, files only CERT holds are added, and files only RETAIL holds are deleted. Deleted files can't be recovered.
+? Confirm     Publish to RETAIL?          [y/N]
 ```
 
 When that validation fails, it publishes nothing and doesn't ask. So at a terminal, a RETAIL
@@ -935,8 +1079,10 @@ doesn't have yet:
   in [Confirmation](#confirmation).
 
 ```console
-$ xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id CERT --sandbox-id RETAIL --validate-only
-This publish would add 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements can't be removed, and their unlock rules and gamerscore can't change.
+$ xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox-id RETAIL --validate-only
+! Publishing from CERT to RETAIL replaces RETAIL's global title storage files with CERT's. Files with the same path are overwritten, files only CERT holds are added, and files only RETAIL holds are deleted. Deleted files can't be recovered.
+· Target      SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  seller 1234567 (only authorized seller) · title 1234ABCD
+! This publish would add 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements can't be removed, and their unlock rules and gamerscore can't change.
 ```
 
 A publish that adds none says so. Other sandboxes don't list achievements.
@@ -959,15 +1105,15 @@ working documents with that sandbox's.
 #### Diagnostics
 
 Validation diagnostics from XBOX services, such as the warning for a first RETAIL publish
-without an embargo, go to stderr, one per line. The JSON output keeps them in
+without an embargo, go to stderr, a row each. The JSON output keeps them in
 `ValidationResult`, or in `validation` for an account publish.
 
 ```text
-XBOX services warning (FirstRetailPublishWithoutEffectiveEmbargo): This is the first time these Xbox Gameplay Settings will be published to RETAIL, and no embargo is configured.
+! Validation  Warning: This is the first time these Xbox Gameplay Settings will be published to RETAIL, and no embargo is configured. (FirstRetailPublishWithoutEffectiveEmbargo)
 ```
 
-When validation fails, `config publish` exits 1 and lists each message under `validation`, as
-shown in [Errors](#errors).
+When validation fails, `config publish` exits 1 and lists each message in a `Check` row, or
+under `validation` with `--output json`, as shown in [Errors](#errors).
 
 #### Cross-sandbox publishing replaces global title storage files
 
@@ -993,23 +1139,26 @@ Every cross-sandbox publish writes this warning to stderr, including with `--val
 and includes it in the [confirmation](#confirmation) question:
 
 ```text
-Warning: publishing from SANDBOX1 to SANDBOX2 replaces SANDBOX2's global title storage files with SANDBOX1's. Files with the same path are overwritten, files only SANDBOX1 holds are added, and files only SANDBOX2 holds are deleted. Deleted files can't be recovered.
+! Publishing from SANDBOX1 to SANDBOX2 replaces SANDBOX2's global title storage files with SANDBOX1's. Files with the same path are overwritten, files only SANDBOX1 holds are added, and files only SANDBOX2 holds are deleted. Deleted files can't be recovered.
 ```
 
 #### Waiting and exit codes
 
 Once the publish starts, the command writes its job ID to stderr, and checks the destination's
 last publish, as [`config status`](#config-list-and-config-status) reports it, every 10 seconds
-until the job finishes. When it finishes, stdout is the publish result with `Status` set to
+until the job finishes. When it finishes, stdout says how the publish ended, the source and its
+version, and the job ID. With `--output json`, stdout is the publish result with `Status` set to
 `Success` or `Failed`, and `StatusMessage` set to the service's message about it.
 
 `--timeout` sets how long to wait: 5 minutes unless you pass it, and at most 7 days. Ctrl+C
 stops waiting, and the publish continues on the service. With `--no-wait`, the command writes
-the result as soon as the publish starts, with `Status` set to `Running`. Either way, stderr
+the result as soon as the publish starts, which says the publish started, or with
+`--output json` has `Status` set to `Running`. Either way, stderr
 gives the `config status` command that checks the publish:
 
 ```text
-Publish job 11111111-2222-3333-4444-555555555555 didn't finish within 5 minutes. Publishing continues on the service. Check it with: xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1
+! Publish     Still running               Job 11111111-2222-3333-4444-555555555555 didn't finish within 5 minutes
+              Publishing continues on the service. Check it with: xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1
 ```
 
 | Exit code | Meaning |
@@ -1039,52 +1188,52 @@ On exit 3 or 4, stdout is empty.
 | `--no-wait` | — | No | Return as soon as the publish starts. Not allowed with `--timeout` or `--validate-only`. |
 | `--timeout <duration>` | — | No | How long to wait for the publish to finish, such as `90s`, `10m`, `2h`, or `1d`. Defaults to `5m`; at most `7d`. Not allowed with `--validate-only`. |
 | `--seller-id <id>` | — | No | Partner Center seller ID. |
-| `--output <format>` | `-o` | No | `json` (default), `json-compact`, or `table` with `STATUS`, `SOURCE`, `DESTINATION`, `VALIDATE ONLY`, and `SOURCE VERSION` columns. |
+| `--output <format>` | `-o` | No | `terminal` (default), `json`, `json-compact`, or `table` with `STATUS`, `SOURCE`, `DESTINATION`, `VALIDATE ONLY`, and `SOURCE VERSION` columns. |
 
 #### `config publish` examples
 
 Validate a publish to SANDBOX1 without publishing:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --validate-only
+xbox xbl config publish --sandbox-id SANDBOX1 --validate-only
 ```
 
 Publish SANDBOX1's latest working configuration, so it's live in SANDBOX1:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1
+xbox xbl config publish --title-id 1234ABCD --sandbox-id SANDBOX1
 ```
 
 Publish SANDBOX1's latest working version to SANDBOX2. This also replaces SANDBOX2's global
 title storage files with SANDBOX1's:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2
+xbox xbl config publish --title-id 1234ABCD --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2
 ```
 
 Publish working version 42 of SANDBOX1 to SANDBOX2:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2 --configset 42
+xbox xbl config publish --title-id 1234ABCD --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2 --configset 42
 ```
 
 Validate a publish from CERT to RETAIL, which lists the achievements it adds:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id CERT --sandbox-id RETAIL --validate-only
+xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox-id RETAIL --validate-only
 ```
 
 Then pass the output's `SourceVersion` as `--configset` to publish the version you validated,
 without a prompt:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id CERT --sandbox-id RETAIL --configset 52 --confirm
+xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox-id RETAIL --configset 52 --confirm
 ```
 
 Validate a title-wide publish without publishing:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --validate-only
+xbox xbl config publish --scope title --validate-only
 ```
 
 Validate a publish of the seller account's configuration without publishing:
@@ -1102,14 +1251,14 @@ xbox xbl config publish --scope account --seller-id 1234567
 Publish SANDBOX1 again although nothing changed:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --republish
+xbox xbl config publish --title-id 1234ABCD --sandbox-id SANDBOX1 --republish
 ```
 
 Start a publish to SANDBOX2 without waiting, then check it:
 
 ```bash
-xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2 --no-wait
-xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX2 --output table
+xbox xbl config publish --title-id 1234ABCD --source-sandbox-id SANDBOX1 --sandbox-id SANDBOX2 --no-wait
+xbox xbl config status --sandbox-id SANDBOX2 --output table
 ```
 
 ---
@@ -1131,7 +1280,7 @@ Discover and download XBOX services configuration document schemas.
 | Option | Required | Description |
 | --- | --- | --- |
 | `--type <type>` | No | Schema type whose versions to list. Omit it to list all types. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table` with `TYPE`, `VERSION`, `NAMESPACE`, `PATH`, and `BYTES` columns. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `TYPE`, `VERSION`, `NAMESPACE`, `PATH`, and `BYTES` columns. |
 
 ### `schema get` options
 
@@ -1139,9 +1288,10 @@ Discover and download XBOX services configuration document schemas.
 | --- | --- | --- |
 | `--type <type>` | Yes | Schema type. |
 | `--version <number>` | No | Positive schema version. Defaults to the type's latest version. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table` with `TYPE`, `VERSION`, and `NAMESPACE` columns. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `TYPE`, `VERSION`, and `NAMESPACE` columns. |
 
-`schema get` writes one JSON object:
+By default, `schema get` shows the schema's type, version, and namespace. With `--output json`, it
+writes one JSON object:
 
 ```json
 {
@@ -1158,11 +1308,11 @@ Discover and download XBOX services configuration document schemas.
 | `--dest <directory>` | Yes | Directory for saved XSD files, or `-` to write one XSD to stdout. `-` requires both `--type` and `--version`. |
 | `--type <type>` | No | Schema type. Omit it to download every type. |
 | `--version <number>` | No | Positive schema version. Requires `--type`. Omit it to download every version. |
-| `--output <format>` | No | `json` (default), `json-compact`, or `table` with `TYPE`, `VERSION`, `NAMESPACE`, `PATH`, and `BYTES` columns. |
+| `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `TYPE`, `VERSION`, `NAMESPACE`, `PATH`, and `BYTES` columns. |
 
-Each schema is saved as `<type>_<version>.xsd`, with the type in lowercase, and the command
-prints the saved paths. With `--dest -`, it writes the raw XSD to stdout instead, and
-`--output` doesn't apply.
+Each schema is saved as `<type>_<version>.xsd`, with the type in lowercase. By default, the
+command says how many schemas it saved and where; with `--output json`, it writes the saved
+paths. With `--dest -`, it writes the raw XSD to stdout instead, and `--output` doesn't apply.
 
 ### `schema` examples
 
@@ -1193,38 +1343,44 @@ xbox xbl schema download --dest schemas
 
 ## A typical configuration round trip
 
-1. Find the sandboxes you can reach:
+1. Save the title you're working on as the default:
+
+   ```bash
+   xbox context set title-id 1234ABCD
+   ```
+
+2. Find the sandboxes you can reach:
 
    ```bash
    xbox sandbox list --output table
    ```
 
-2. See which drafts have changes that aren't published:
+3. See which drafts have changes that aren't published:
 
    ```bash
-   xbox xbl config list --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table
+   xbox xbl config list --output table
    ```
 
-3. Download the draft document set, which also saves `SANDBOX1.etag`:
+4. Download the draft document set, which also saves `SANDBOX1.etag`:
 
    ```bash
-   xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --view draft --dest xbox-config
+   xbox xbl config download --sandbox-id SANDBOX1 --view draft --dest xbox-config
    ```
 
-4. Edit the documents in `xbox-config`, then validate them:
+5. Edit the documents in `xbox-config`, then validate them:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --validate-only
+   xbox xbl config save --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --validate-only
    ```
 
-5. Save them:
+6. Save them:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --message "Update configuration"
+   xbox xbl config save --title-id 1234ABCD --sandbox-id SANDBOX1 --file "xbox-config/*.xml" --message "Update configuration"
    ```
 
-6. Publish them in SANDBOX1. The command waits until the publish finishes:
+7. Publish them in SANDBOX1. The command waits until the publish finishes:
 
    ```bash
-   xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id SANDBOX1
+   xbox xbl config publish --title-id 1234ABCD --sandbox-id SANDBOX1
    ```

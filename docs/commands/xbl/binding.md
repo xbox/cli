@@ -29,7 +29,7 @@ or be removed. See [Experimental commands](../../cli-command-lifecycle.md).
 
 > [!WARNING]
 > Before you bind a game, check both games for title-wide changes that were saved but not
-> published, such as an embargo in `productdeveloper.xml`. `binding create` publishes both games'
+> published, such as title names in `productdeveloper.xml`. `binding create` publishes both games'
 > title-wide configuration, as a [title-wide publish](../xbl.md#title-wide-publishing) does, so those
 > changes go live in every sandbox, RETAIL included, and unbinding doesn't undo that.
 > `binding delete` publishes the game's own title-wide configuration the same way.
@@ -64,7 +64,7 @@ xbox xbl config status --scope title --title-id 1234ABCD --output table
 | `--timeout <duration>` | `create`, `delete` | No | How long to wait, such as `90s`, `10m`, or `2h`. Defaults to `5m`; at most `7d`. |
 | `--confirm` (`--yes`, `-y`) | `create`, `delete` | No | Bind or unbind without asking first. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 ## Examples
 
@@ -88,7 +88,10 @@ xbox xbl binding delete --store-id 9N0000000000
 
 ## Output
 
-Each command writes the game's binding. A bound game's looks like this:
+By default, `get` shows the game's binding: its own XBOX title ID, the title it's bound to, the
+games bound to it, and the status of its last bind or unbind. `create` and `delete` first say
+whether the game is bound or unbound, then show the same. With `--output json`, each command writes
+the game's binding. A bound game's looks like this:
 
 ```json
 {
@@ -129,11 +132,12 @@ writes the binding as soon as the bind or unbind starts; check it later with `bi
 | `2` | The bind or unbind failed. `statusMessage` says why. For `create`, it can also mean that the game isn't bound to the primary game when the wait ends, maybe because of another change to its binding. Check it with the `binding get` command that stderr shows before you run `create` again. |
 | `3` | The request was sent, but its outcome is unknown. Before you run the command again, check the game with the `binding get` command that stderr shows. |
 | `4` | The bind or unbind started, but the wait ended before it finished. Check it with the `binding get` command that stderr shows. |
+| `130` | You pressed Ctrl+C at the confirmation prompt. Nothing changed. |
 
 ## Errors
 
-A refused request exits `1` and writes a JSON error to stderr, as [Errors](../xbl.md#errors)
-describes. Its `detail` says why. The service refuses to bind a game to itself, to bind a game
+A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)
+describes. Its detail says why. The service refuses to bind a game to itself, to bind a game
 that other games are bound to, and to bind a game that's already bound to a different primary
 game; unbind it first. It also refuses games that binding doesn't support, such as games without
 XBOX services or games in different Partner Center accounts, and a bind or unbind while another

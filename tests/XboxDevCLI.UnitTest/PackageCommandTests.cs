@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -49,6 +50,33 @@ public sealed class PackageCommandTests : IDisposable
             _ => RoutingHttpHandler.Json("""{"title":"Not found","status":404,"code":"package_not_found"}""", HttpStatusCode.NotFound),
         };
     }
+
+    [Fact]
+    public async Task List_ShowsWhetherEachPackageIsReadyForAPlaytest()
+    {
+        PackageSets = """{"packageSets":[{"id":"ps-1","isMain":true,"marketGroups":[{"id":"default","packageIds":["p1","p2"]}]}],"mainPackageSetId":"ps-1"}""";
+        Gateway = request => request.Path.EndsWith("/p1", StringComparison.Ordinal)
+            ? RoutingHttpHandler.Json("""{"id":"p1","version":"1.0.0.0","platform":"PC","processingState":"Processed","isAvailableForPlaytest":true,"validationItems":[]}""")
+            : request.Path.EndsWith("/p2", StringComparison.Ordinal)
+                ? RoutingHttpHandler.Json("""{"id":"p2","version":"1.0.0.1","platform":"PC","processingState":"Processed","isAvailableForPlaytest":true,"validationItems":[{"severity":"Error"}]}""")
+                : null;
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var (_, result) = await InvokeAsync(["package", "list", "--store-id", StoreId]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "PLATFORM  VERSION  STATE      PLAYTEST  PACKAGE ID",
+                "PC        1.0.0.0  Processed  Ready     p1",
+                "PC        1.0.0.1  Processed  1 error   p2",
+                string.Empty,
+                "2 packages"),
+            result.Stdout);
+    }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task List_ReadsEveryPackageOnMain()
@@ -287,7 +315,7 @@ public sealed class PackageCommandTests : IDisposable
     [Fact]
     public async Task List_FindsTheGameByTitleId()
     {
-        var (handler, result) = await InvokeAsync(["package", "list", "--xbox-title-id", "0x1234abcd"]);
+        var (handler, result) = await InvokeAsync(["package", "list", "--title-id", "0x1234abcd"]);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("?titleId=1234ABCD&pageSize=100", handler.Requests[0].Uri.Query);
@@ -298,7 +326,7 @@ public sealed class PackageCommandTests : IDisposable
     [Fact]
     public async Task Get_ReadsOnePackage()
     {
-        var (handler, result) = await InvokeAsync(["package", "get", PackageId, "--store-id", StoreId]);
+        var (handler, result) = await InvokeAsync(["package", "get", PackageId, "--store-id", StoreId, "--output", "json"]);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(PackagePath, Assert.Single(handler.Requests).Path);
@@ -317,7 +345,8 @@ public sealed class PackageCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData(new[] { "package", "list" }, "Pass exactly one of --store-id or --xbox-title-id.")]
+    [InlineData(new[] { "package", "list" }, "No title-id is set. Pass --title-id, set XBOX_TITLE_ID, or run 'xbox context set title-id <value>'.")]
+    [InlineData(new[] { "package", "list", "--store-id", "9N0000000000", "--title-id", "1234ABCD" }, "--store-id and --title-id cannot be combined.")]
     [InlineData(new[] { "package", "get", " ", "--store-id", "9N0000000000" }, "The package ID cannot be empty.")]
     [InlineData(new[] { "package", "get", ".", "--store-id", "9N0000000000" }, "The package ID can't be '.' or '..'.")]
     [InlineData(new[] { "package", "get", "..", "--store-id", "9N0000000000" }, "The package ID can't be '.' or '..'.")]
@@ -335,7 +364,7 @@ public sealed class PackageCommandTests : IDisposable
     [Fact]
     public async Task TitleId_NeedsASeller()
     {
-        var (handler, result) = await InvokeAsync(["package", "list", "--xbox-title-id", "1234ABCD"], sellerId: null);
+        var (handler, result) = await InvokeAsync(["package", "list", "--title-id", "1234ABCD"], sellerId: null);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("needs a seller", result.Stderr, StringComparison.Ordinal);

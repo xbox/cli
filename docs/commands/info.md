@@ -12,8 +12,8 @@ xbox info
 ```
 
 Use it to check an installation or an update. `info` writes text for people, whatever
-`--output` is, and refuses `--output table`. For a version check a script can read, use
-[`xbox upgrade`](upgrade.md).
+`--output` is, and refuses `--output table`. [`xbox upgrade`](upgrade.md) reports the running
+version in JSON.
 
 ## First run and terminal output
 

@@ -9,7 +9,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -26,7 +28,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
     // What 'delete' writes to stderr about the web service before it asks.
     private const string Named =
-        $"Web service {Id} (Nod Arena matchmaker) acts for business partner 22222222-3333-4444-5555-666666666666.";
+        $"· Web service | Nod Arena matchmaker | {Id} · acts for business partner 22222222-3333-4444-5555-666666666666";
 
     private static readonly string[] Seller = ["--seller-id", "1234567"];
 
@@ -91,6 +93,35 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ListAndCreate_ByDefault_ShowTheWebServicesAndWhatWasCreated()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+
+        var list = await InvokeAsync(
+            new RoutingHttpHandler(_ => RoutingHttpHandler.Json($$"""{"webServices":[{{Service}}]}""")), ["list", .. Seller]);
+        var create = await InvokeAsync(
+            new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service, HttpStatusCode.Created)),
+            ["create", "--name", "Nod Arena matchmaker", .. Seller]);
+
+        Assert.Equal(0, list.ExitCode);
+        Assert.Equal(
+            Lines(
+                "NAME                  WEB SERVICE ID                        TELEMETRY  APP CHANNELS",
+                "Nod Arena matchmaker  11111111-2222-3333-4444-555555555555  No         No",
+                string.Empty,
+                "1 web service"),
+            list.Stdout);
+        Assert.Equal(0, create.ExitCode);
+        Assert.Equal(
+            Lines(
+                "✓ Created           Nod Arena matchmaker        11111111-2222-3333-4444-555555555555",
+                "  Business partner  22222222-3333-4444-5555-666666666666",
+                "  Telemetry         No",
+                "  App channels      No"),
+            create.Stdout);
+    }
+
+    [Fact]
     public async Task Update_SendsOnlyTheChangesPassed()
     {
         var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service));
@@ -112,7 +143,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
         Assert.Equal(1, run.ExitCode);
         Assert.Empty(run.Stdout);
-        Assert.Contains(Named, run.Stderr, StringComparison.Ordinal);
+        Assert.Contains(Named, StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
         Assert.Contains(
             $"This deletes web service {Id} of seller 1234567, which can't be undone.", run.Stderr, StringComparison.Ordinal);
         Assert.Contains(
@@ -146,7 +177,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(Service, run.Stdout.Trim());
-        Assert.Contains(Named, beforeDeleting, StringComparison.Ordinal);
+        Assert.Contains(Named, StepRowText.Flat(beforeDeleting!), StringComparison.Ordinal);
         Assert.Contains($"Deleted web service {Id} (Nod Arena matchmaker).", run.Stderr, StringComparison.Ordinal);
         Assert.Equal([$"{Route}/get", $"{Route}/delete"], handler.Requests.Select(request => request.Path));
         Assert.Equal($$"""{"sellerId":1234567,"webServiceId":"{{Id}}"}""", handler.Requests[1].Text);
@@ -171,8 +202,90 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         }
 
         Assert.Equal(exitCode, run.ExitCode);
-        Assert.Contains($"Delete web service {Id} (Nod Arena matchmaker)? [y/N]:", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"Delete web service {Id} (Nod Arena matchmaker)?", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[y/N]", run.Stderr, StringComparison.Ordinal);
         Assert.Equal(requests, handler.Requests.Count);
+    }
+
+    /// <summary>--no-input turns the question off at a terminal: the delete is refused, and a waiting answer isn't read.</summary>
+    [Fact]
+    public async Task Delete_WithNoInput_RefusesWithoutAsking()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service));
+        TextReader originalIn = Console.In;
+        Console.SetIn(new StringReader("y" + Environment.NewLine));
+        Run run;
+        try
+        {
+            run = await InvokeAsync(handler, ["delete", Id, .. Seller, "--no-input"], interactive: true);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.DoesNotContain("[y/N]", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("--confirm", run.Stderr, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Delete_AtATerminal_CtrlCAtThePromptExitsQuietlyWith130AndDeletesNothing()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service));
+        TextReader originalIn = Console.In;
+        var reader = new CtrlCReader(cancellation);
+        Console.SetIn(reader);
+        Run run;
+        try
+        {
+            run = await InvokeAsync(
+                handler, ["delete", Id, .. Seller], interactive: true, cancellationToken: cancellation.Token);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+
+        Assert.Equal(130, run.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(run.Stdout);
+        Assert.EndsWith(
+            $"Delete web service {Id} (Nod Arena matchmaker)?  [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+        Assert.Equal([$"{Route}/get"], handler.Requests.Select(request => request.Path));
+    }
+
+    [Fact]
+    public async Task CertificateCreate_AtATerminal_CtrlCAtThePromptExitsQuietlyWith130AndSendsNothing()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service));
+        string destination = Path.Combine(_directory, "matchmaker.pem");
+        TextReader originalIn = Console.In;
+        var reader = new CtrlCReader(cancellation);
+        Console.SetIn(reader);
+        Run run;
+        try
+        {
+            run = await InvokeAsync(
+                handler,
+                ["certificate", "create", "--web-service-id", Id, .. Seller, "--dest", destination],
+                interactive: true,
+                cancellationToken: cancellation.Token);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+
+        Assert.Equal(130, run.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(run.Stdout);
+        Assert.EndsWith("? Confirm     Create the certificate?     [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+        Assert.False(File.Exists(destination));
     }
 
     [Fact]
@@ -237,7 +350,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         "Request failed: The connection failed. The request didn't reach the service, so no certificate was created.",
         "certificate", "create", "--web-service-id", Id, "--dest", "{pem}", "-y")]
     [InlineData(HttpRequestError.ConnectionError, 3,
-        $"It is unknown whether web service {Id} was deleted.",
+        $"! Request | Outcome unknown | It is unknown whether web service {Id} was deleted",
         "delete", Id, "--confirm")]
     public async Task ATransportFailure_LeavesTheOutcomeUnknown_UnlessTheRequestNeverReachedTheService(
         HttpRequestError error, int exitCode, string expected, params string[] arguments)
@@ -250,7 +363,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
         Assert.Equal(exitCode, run.ExitCode);
         Assert.Empty(run.Stdout);
-        Assert.Contains(expected, run.Stderr, StringComparison.Ordinal);
+        Assert.Contains(expected, StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
         Assert.Single(handler.Requests, IsAChange);
         Assert.False(File.Exists(file));
     }
@@ -270,7 +383,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         var run = await InvokeAsync(
             handler,
             ["certificate", "create", "--web-service-id", Id, "--dest", file, "--sandbox-id", "xdks.1",
-                "--password-file", password, "--confirm", .. Seller]);
+                "--password-file", password, "--confirm", "--output", "json", .. Seller]);
 
         Assert.Equal(0, run.ExitCode);
         var request = Assert.Single(handler.Requests);
@@ -312,7 +425,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         var handler = new RoutingHttpHandler(request => Issue(request, sandbox: null));
 
         var run = await InvokeAsync(
-            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", .. Seller]);
+            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", "--output", "json", .. Seller]);
 
         Assert.Equal(0, run.ExitCode);
         using X509Certificate2 saved = X509Certificate2.CreateFromPemFile(file);
@@ -389,7 +502,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(error, status));
 
         var run = await InvokeAsync(
-            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", .. Seller]);
+            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", "--output", "json", .. Seller]);
 
         Assert.Equal(exitCode, run.ExitCode);
         Assert.Empty(run.Stdout);
@@ -397,7 +510,8 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         Assert.Single(handler.Requests);
         Assert.Equal(
             exitCode == 3,
-            run.Stderr.Contains("It is unknown whether a certificate was created.", StringComparison.Ordinal));
+            StepRowText.Flat(run.Stderr).Contains(
+                "! Certificate | Outcome unknown | It is unknown whether a certificate was created", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -407,7 +521,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         var handler = new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected."));
 
         var run = await InvokeAsync(
-            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", .. Seller]);
+            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", "--output", "json", .. Seller]);
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains($"'{file}' already exists.", run.Stderr, StringComparison.Ordinal);
@@ -524,7 +638,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         var handler = new RoutingHttpHandler(request => Issue(request, sandbox: null));
 
         var run = await InvokeAsync(
-            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", .. Seller],
+            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "-y", "--output", "json", .. Seller],
             stdout: stdout);
 
         Assert.Null(stdout.Failure);
@@ -590,23 +704,43 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         return path;
     }
 
-    private static async Task<Run> InvokeAsync(
+    private static Task<Run> InvokeAsync(
         HttpMessageHandler handler, string[] arguments, TextReader? stdin = null, bool windows = false,
-        StringWriter? stdout = null, StringWriter? stderr = null, bool interactive = false)
+        StringWriter? stdout = null, StringWriter? stderr = null, bool interactive = false,
+        CancellationToken cancellationToken = default) =>
+        InvokeXblAsync(
+            handler,
+            [
+                XboxLiveWebServiceCommandFactory.Create(
+                    new TestAccountCommandDependencies(
+                        (_, _) => Task.CompletedTask,
+                        () => DateTimeOffset.UtcNow,
+                        new TerminalPrompt(
+                            () => interactive,
+                            Console.ReadLine,
+                            (_, _) => throw new InvalidOperationException("No prompt is expected.")),
+                        () => stdin ?? throw new InvalidOperationException("No stdin is expected."),
+                        () => stdin is not null),
+                    windows),
+            ],
+            ["web-service", .. arguments],
+            stdout,
+            stderr,
+            cancellationToken);
+
+    /// <summary>Runs <c>xbox xbl</c> with <paramref name="commands"/> in place of the ones of the same names.</summary>
+    internal static async Task<Run> InvokeXblAsync(
+        HttpMessageHandler handler, Command[] commands, string[] arguments, StringWriter? stdout = null,
+        StringWriter? stderr = null, CancellationToken cancellationToken = default)
     {
         RootCommand root = Program.BuildRootCommand();
         Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
-        xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "web-service"));
-        xbl.Subcommands.Add(XboxLiveWebServiceCommandFactory.Create(
-            new TestAccountCommandDependencies(
-                (_, _) => Task.CompletedTask,
-                () => DateTimeOffset.UtcNow,
-                () => interactive,
-                _ => throw new InvalidOperationException("No prompt is expected."),
-                () => throw new InvalidOperationException("No prompt is expected."),
-                () => stdin ?? throw new InvalidOperationException("No stdin is expected."),
-                () => stdin is not null),
-            windows));
+        foreach (Command command in commands)
+        {
+            xbl.Subcommands.Remove(xbl.Subcommands.Single(existing => existing.Name == command.Name));
+            xbl.Subcommands.Add(command);
+        }
+
         CommandErrorBoundary.Install(root);
 
         TextWriter originalOut = Console.Out;
@@ -624,7 +758,8 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
             () => Task.FromResult<string?>("caller-token"));
         try
         {
-            int exitCode = await root.Parse(["xbl", "web-service", .. arguments], Program.NoResponseFileConfig).InvokeAsync();
+            int exitCode = await root.Parse(["xbl", .. arguments], Program.NoResponseFileConfig)
+                .InvokeAsync(cancellationToken: cancellationToken);
             return new Run(exitCode, output.ToString(), error.ToString());
         }
         finally
@@ -635,7 +770,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         }
     }
 
-    private sealed record Run(int ExitCode, string Stdout, string Stderr);
+    internal sealed record Run(int ExitCode, string Stdout, string Stderr);
 
     /// <summary>Stdin that runs <paramref name="reading"/> when the command reads it.</summary>
     private sealed class ReadingStdin(string text, Action reading) : StringReader(text)
@@ -667,4 +802,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
             }
         }
     }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 }

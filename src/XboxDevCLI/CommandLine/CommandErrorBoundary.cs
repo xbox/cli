@@ -16,11 +16,13 @@ namespace XboxDevCLI.CommandLine;
 
 /// <summary>
 /// Reports the expected failures of preparing and running a command the same way for every
-/// command: a message on stderr, made safe for a terminal, and exit code 1. A request that may
-/// have reached the service but got no readable response, such as a dropped connection or a body
-/// that stopped arriving, is preceded by its <c>x-ms-correlation-id</c>. A command whose
-/// errors have their own shape, such as <c>auth status</c>'s JSON, declares a format with
-/// <see cref="FormatsErrors{TCommand}"/> rather than catching them itself.
+/// command: a row on stderr with the message, made safe for a terminal, and exit code 1. A request
+/// that may have reached the service but got no readable response, such as a dropped connection or
+/// a body that stopped arriving, adds a row with its correlation ID. A command that words its
+/// errors its own way, such as <c>auth login</c>, or writes them as JSON for JSON output, such as
+/// <c>auth status</c>, declares how with <see cref="FormatsErrors{TCommand}"/> rather than catching
+/// them itself. It also has <see cref="Terminal.ErrorWriter"/> write the command's own failures in
+/// the invocation's output format.
 /// </summary>
 /// <remarks>
 /// Only the failures a correct CLI can meet are reported here: missing or invalid files and
@@ -34,16 +36,24 @@ namespace XboxDevCLI.CommandLine;
 /// </remarks>
 internal static class CommandErrorBoundary
 {
-    private static readonly ConditionalWeakTable<Command, Func<ParseResult, string, string>> Formats = new();
+    private static readonly ConditionalWeakTable<Command, ErrorFormat> Formats = new();
+
+    private sealed record ErrorFormat(
+        Func<ParseResult, string, string> Format, Func<ParseResult, string, bool, string>? Json);
 
     /// <summary>
     /// Declares how <paramref name="command"/> writes a reported failure: <paramref name="format"/>
-    /// turns the invocation and the failure's message into what's written to stderr.
+    /// turns the invocation and the failure's message into the message written to stderr, and
+    /// <paramref name="json"/>, when given, turns them and whether the output is
+    /// <c>json-compact</c> into the JSON document written instead for JSON output.
     /// </summary>
-    internal static TCommand FormatsErrors<TCommand>(this TCommand command, Func<ParseResult, string, string> format)
+    internal static TCommand FormatsErrors<TCommand>(
+        this TCommand command,
+        Func<ParseResult, string, string> format,
+        Func<ParseResult, string, bool, string>? json = null)
         where TCommand : Command
     {
-        Formats.AddOrUpdate(command, format);
+        Formats.AddOrUpdate(command, new ErrorFormat(format, json));
         return command;
     }
 
@@ -60,21 +70,36 @@ internal static class CommandErrorBoundary
             or MsalCachePersistenceException
             or HttpRequestException;
 
-    /// <summary>Writes <paramref name="exception"/> in the command's format, and returns exit code 1.</summary>
+    /// <summary>
+    /// Writes <paramref name="exception"/> as the command declares, as rows or its JSON document,
+    /// and returns exit code 1.
+    /// </summary>
     internal static int Report(ParseResult parseResult, Exception exception)
     {
         TelemetryRecorder.RecordError(exception);
 
         // Line breaks are kept, written as the platform's, and any other control character removed.
         var message = TerminalText.Message(NetworkErrors.Describe(exception));
-        if (Formats.TryGetValue(parseResult.CommandResult.Command, out var format))
+        if (Formats.TryGetValue(parseResult.CommandResult.Command, out var declared))
         {
-            Console.Error.WriteLine(format(parseResult, message));
-            return 1;
+            if (declared.Json is { } json)
+            {
+                using var output = Terminal.ErrorWriter.UseFormat(OutputOptions.FormatOf(parseResult));
+                if (Terminal.ErrorWriter.TryWriteJson(Console.Error, compact => json(parseResult, message, compact)))
+                {
+                    return 1;
+                }
+            }
+
+            message = declared.Format(parseResult, message);
         }
 
-        Commands.XboxPartnerCommandSupport.WriteCorrelationId(exception, Console.Error);
-        Console.Error.WriteLine(message);
+        Terminal.ErrorWriter.WriteRows(
+            [
+                .. Terminal.ErrorWriter.MessageRows(message),
+                .. Commands.XboxPartnerCommandSupport.CorrelationRow(Commands.XboxPartnerCommandSupport.CorrelationIdOf(exception)),
+            ],
+            Console.Error);
         return 1;
     }
 
@@ -106,6 +131,7 @@ internal static class CommandErrorBoundary
         {
             try
             {
+                using var errors = Terminal.ErrorWriter.UseFormat(OutputOptions.FormatOf(parseResult));
                 Program.Prepare(parseResult);
                 var exitCode = inner switch
                 {

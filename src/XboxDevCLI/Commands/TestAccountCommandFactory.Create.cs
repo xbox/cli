@@ -10,6 +10,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using XboxDevCLI.Telemetry;
 
 namespace XboxDevCLI.Commands;
@@ -69,13 +70,12 @@ internal static partial class TestAccountCommandFactory
         countOption.Validators.Add(result => RequireAtLeast(result, "--count", 1));
         var sandboxOption = new Option<string[]>("--sandbox-id")
         {
-            Description = "Sandbox the accounts can access. Repeat for more sandboxes.",
+            Description = "Required. Sandbox the accounts can access. Repeat for more sandboxes.",
             HelpName = "id",
-            Required = true,
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
-        };
-        sandboxOption.Validators.Add(result => RequireNonBlankValues(result, "--sandbox-id"));
+        }.AsContextValue(ContextEndpoint.XboxPartner);
+        sandboxOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--sandbox-id"));
         var passwordFileOption = new Option<string?>("--password-file")
         {
             Description =
@@ -123,7 +123,7 @@ internal static partial class TestAccountCommandFactory
             Description = "Tag to store on the batch, shown as keywords in JSON output. Repeat for more tags.",
             AllowMultipleArgumentsPerToken = false,
         };
-        tagOption.Validators.Add(result => RequireNonBlankValues(result, "--tag"));
+        tagOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--tag"));
         var localeOption = CreateTextOption("--locale", "Locale for the accounts. Defaults to en-US.");
         var subscriptionOption = CreateTextOption(
             "--subscription",
@@ -153,16 +153,17 @@ internal static partial class TestAccountCommandFactory
                 "Creates test accounts for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'. " +
                 "With none of them, the service uses your only seller and refuses when you have more than one.",
             Output:
-                "The job as JSON: batchId, jobId, state, total, succeeded, failed, errorCode, errorMessage, " +
-                "and progress. The job may still be running with --no-wait or when --timeout passes first. " +
+                "The creation job's state and how many accounts it created, with its batch, job ID, progress, " +
+                "and error. --output json writes the job: batchId, jobId, state, total, succeeded, failed, " +
+                "errorCode, errorMessage, and progress. The job may still be running with --no-wait or when " +
+                "--timeout passes first. " +
                 "stdout is empty when the create was refused or never sent (exit 1), when the outcome is " +
-                "unknown (exit 3), and after Ctrl+C or a failed read while waiting (exit 4). Table output " +
+                "unknown (exit 3), and after Ctrl+C or a failed read while waiting (exit 4). --output table " +
                 "shows one row. Progress, recovery commands, and errors go to stderr.",
             SafetyDetails:
                 "Creates test accounts that count against the seller's test account limit until the batch " +
                 "is deleted with 'xbox test-account batch delete'. Requires --confirm (--yes, -y) or " +
-                "terminal confirmation. The create is never retried, because it is not idempotent. Agent " +
-                "approval is still required.",
+                "terminal confirmation. The create is never retried, because it is not idempotent.",
             LearnMore:
             [
                 "When --security-question and --security-answer-file are omitted, a terminal offers a " +
@@ -171,7 +172,7 @@ internal static partial class TestAccountCommandFactory
                 "The password and security answer are read from --password-file, --security-answer-file, " +
                 "piped stdin, or a prompt; never from an option value or an environment variable.",
                 TestAccountSecretReader.PasswordRequirements +
-                " The password must not exactly match the security answer.",
+                " The password and the security answer can't contain each other.",
                 "Waits up to 5 minutes by default, polling as the service's Retry-After asks. Exit codes: 0 " +
                 "succeeded or accepted with --no-wait; 1 nothing was created; 2 the job failed; 3 the " +
                 "outcome is unknown, so check before creating again; 4 the batch exists but the wait ended " +
@@ -184,7 +185,8 @@ internal static partial class TestAccountCommandFactory
                 "xbox test-account batch create --email-prefix ABCD-smoke --count 2 --sandbox-id ABCD.1 " +
                     "--subscription Silver --tag smoke --no-wait",
             ],
-            Table: XboxPartnerCommandSupport.TestAccountJobView));
+            Table: XboxPartnerCommandSupport.TestAccountJobView,
+            Terminal: TestAccountTerminalViews.Job("Created")));
         command.Options.Add(emailPrefixOption);
         command.Options.Add(countOption);
         command.Options.Add(sandboxOption);
@@ -219,6 +221,13 @@ internal static partial class TestAccountCommandFactory
         });
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (parseResult.GetValue(sandboxOption) is not { Length: > 0 } sandboxes)
+            {
+                TelemetryRecorder.RecordError(TelemetryErrorTypes.Context);
+                throw new InvalidOperationException(
+                    await ContextResolver.GetMissingMessageAsync(parseResult, sandboxOption));
+            }
+
             var dependencies = Dependencies;
             string? passwordFile = parseResult.GetValue(passwordFileOption);
             string? securityAnswerFile = parseResult.GetValue(securityAnswerFileOption);
@@ -231,7 +240,7 @@ internal static partial class TestAccountCommandFactory
                 TestAccountSecretReader.EnsureSource(passwordFile, "--password-file", "Password", dependencies);
                 TestAccountSecretReader.EnsureSource(
                     securityAnswerFile, "--security-answer-file", "Security answer", dependencies);
-                if (suppliedQuestion is null && securityAnswerFile is null && dependencies.IsInteractive())
+                if (suppliedQuestion is null && securityAnswerFile is null && dependencies.Prompt.IsInteractive)
                 {
                     securityQuestion = await SelectSecurityQuestionAsync(
                         dependencies, Console.Error, cancellationToken).ConfigureAwait(false);
@@ -239,17 +248,14 @@ internal static partial class TestAccountCommandFactory
             }
             catch (InvalidOperationException exception)
             {
-                Console.Error.WriteLine(exception.Message);
+                ErrorWriter.WriteMessage(exception.Message, Console.Error);
                 return 1;
             }
             catch (IOException exception)
             {
-                Console.Error.WriteLine($"Could not read a security question selection: {exception.Message}");
-                return 1;
-            }
-            catch (OperationCanceledException)
-            {
-                Console.Error.WriteLine("Test account creation canceled. Nothing was created.");
+                ErrorWriter.WriteMessage(
+                    $"Could not read a security question selection: {exception.Message}",
+                    Console.Error);
                 return 1;
             }
 
@@ -268,7 +274,7 @@ internal static partial class TestAccountCommandFactory
                     Password = string.Empty,
                     SecurityQuestion = securityQuestion,
                     SecurityAnswer = string.Empty,
-                    Sandboxes = [.. parseResult.GetValue(sandboxOption)!.Select(value => value.Trim())],
+                    Sandboxes = [.. sandboxes.Select(value => value.Trim())],
                     AlternateEmail = Trim(parseResult.GetValue(alternateEmailOption)),
                     AccessExpirationDate = parseResult.GetValue(accessExpirationOption) is { } expiration
                         ? ParseExpiration(expiration)
@@ -308,19 +314,21 @@ internal static partial class TestAccountCommandFactory
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        stderr.WriteLine("Security question for the accounts:");
+        var log = Steps(stderr);
+        log.Write(StatusRow.Info("Question", "Security question for the accounts:"));
         for (int index = 0; index < SecurityQuestionSuggestions.Length; index++)
         {
-            stderr.WriteLine(FormattableString.Invariant($"  {index + 1}. {SecurityQuestionSuggestions[index]}"));
+            log.Write(StatusRow.Field(string.Empty, FormattableString.Invariant($"{index + 1}. {SecurityQuestionSuggestions[index]}")));
         }
 
-        var readLineAsync = FeedbackDependencies.CancelableReadLine(dependencies.ReadConfirmation);
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ConfirmationPrompt.Write(stderr, FormattableString.Invariant($"Choose 1 to {SecurityQuestionSuggestions.Length} [1]: "));
-            string? answer = await readLineAsync(cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
+            string? answer = await dependencies.Prompt.AskAsync(
+                log,
+                FormattableString.Invariant($"Choose 1 to {SecurityQuestionSuggestions.Length}"),
+                "[1]",
+                cancellationToken,
+                "Choose").ConfigureAwait(false);
             if (answer is null)
             {
                 throw new InvalidOperationException("Test account creation canceled. Nothing was created.");
@@ -337,7 +345,7 @@ internal static partial class TestAccountCommandFactory
                 return SecurityQuestionSuggestions[choice - 1];
             }
 
-            stderr.WriteLine(FormattableString.Invariant(
+            log.Note(FormattableString.Invariant(
                 $"Enter a number from 1 to {SecurityQuestionSuggestions.Length}, or press Enter for 1."));
         }
     }
@@ -377,7 +385,8 @@ internal static partial class TestAccountCommandFactory
         TextWriter stderr = Console.Error;
         string emailPrefix = request.EmailPrefix;
         request.SellerId = sellerId;
-        if (!ConfirmCreate(confirmed, dependencies, request, stderr))
+        var log = Steps(stderr);
+        if (!await ConfirmCreateAsync(confirmed, dependencies, request, stderr, cancellationToken).ConfigureAwait(false))
         {
             return 1;
         }
@@ -388,54 +397,73 @@ internal static partial class TestAccountCommandFactory
         }
         catch (InvalidOperationException exception)
         {
-            stderr.WriteLine(exception.Message);
+            ErrorWriter.WriteMessage(exception.Message, stderr);
             return 1;
         }
         catch (OperationCanceledException)
         {
-            stderr.WriteLine("Canceled before the create was sent. Nothing was created.");
+            log.Note("Canceled before the create was sent. Nothing was created.");
             return 1;
         }
 
         var recovery = new RecoveryCommands(parseResult, sellerId);
         DateTimeOffset requestStarted = dependencies.GetUtcNow();
         Program.WriteVerbose(verbose, () => "Creating a test account batch using the signed in Entra ID token");
-        stderr.WriteLine("Submitting test account creation job...");
         string? sentCorrelationId = null;
         TestAccountJobResult accepted;
         try
         {
             // Sent once. Every failure that could follow the request leaving the process is
             // reported as an unknown outcome rather than retried.
-            accepted = await client.CreateTestAccountBatchAsync(request, cancellationToken, correlationId => sentCorrelationId = correlationId)
-                .ConfigureAwait(false);
+            accepted = await log.RunAsync(
+                "Submit",
+                "Submitting test account creation job",
+                () => client.CreateTestAccountBatchAsync(request, cancellationToken, correlationId => sentCorrelationId = correlationId),
+                result => StatusRow.Done(
+                    "Submit",
+                    FormattableString.Invariant($"Batch {result.Job.BatchId}"),
+                    Line.Join(
+                    [
+                        Line.Plain($"Job {Clean(result.Job.JobId)}"),
+                        string.IsNullOrWhiteSpace(result.CorrelationId)
+                            ? null
+                            : Line.Plain($"Correlation ID {Clean(result.CorrelationId)}"),
+                    ])),
+                outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception)).ConfigureAwait(false);
         }
         catch (Exception exception) when (sentCorrelationId is null)
         {
-            stderr.WriteLine(exception is OperationCanceledException
-                ? "Canceled before the create was sent. Nothing was created."
-                : $"Request failed: {exception.Message} The create was not sent.");
+            if (exception is OperationCanceledException)
+            {
+                log.Note("Canceled before the create was sent. Nothing was created.");
+            }
+            else
+            {
+                WriteFailure(stderr, $"Request failed: {exception.Message} The create was not sent.");
+            }
+
             return 1;
         }
         catch (XboxPartnerApiException exception) when (IsOutcomeUnknown(exception))
         {
-            stderr.WriteLine(FormatError(exception, output.IsCompact));
+            WriteFailure(stderr, FormatError(exception));
             WriteOutcomeUnknown(emailPrefix, requestStarted, recovery, stderr);
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
         catch (XboxPartnerApiException exception)
         {
-            stderr.WriteLine(FormatError(
+            WriteFailure(stderr, FormatError(
                 exception,
-                output.IsCompact,
                 DescribeFailure(exception.StatusCode, exception.ResponseBody, TestAccountRequest.Create),
                 includeValidationErrors: true));
             return 1;
         }
         catch (XboxPartnerResponseException exception)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(exception.CorrelationId, stderr);
-            stderr.WriteLine($"The service accepted the request, but its response could not be read: {exception.Message}");
+            WriteFailure(
+                stderr,
+                $"The service accepted the request, but its response could not be read: {exception.Message}",
+                correlationId: exception.CorrelationId);
             WriteOutcomeUnknown(emailPrefix, requestStarted, recovery, stderr);
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
@@ -444,13 +472,12 @@ internal static partial class TestAccountCommandFactory
         catch (HttpRequestException exception) when (exception.HttpRequestError is
             HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError)
         {
-            stderr.WriteLine($"Request failed: {exception.Message} The request did not reach the service.");
+            WriteFailure(stderr, $"Request failed: {exception.Message} The request did not reach the service.");
             return 1;
         }
         catch (Exception exception)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(exception, stderr, sentCorrelationId);
-            stderr.WriteLine(exception switch
+            WriteFailure(stderr, exception switch
             {
                 OperationCanceledException when cancellationToken.IsCancellationRequested =>
                     "Canceled while waiting for the service to answer the create.",
@@ -458,18 +485,15 @@ internal static partial class TestAccountCommandFactory
                 HttpRequestException or IOException =>
                     $"The connection failed while waiting for the service to answer the create: {exception.Message}",
                 _ => $"The create was sent, but failed before its answer could be read: {exception.Message}",
-            });
+            }, exception, sentCorrelationId: sentCorrelationId);
             WriteOutcomeUnknown(emailPrefix, requestStarted, recovery, stderr);
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
 
         TestAccountJob job = accepted.Job;
-        XboxPartnerCommandSupport.WriteCorrelationId(accepted.CorrelationId, stderr);
-        stderr.WriteLine(FormattableString.Invariant(
-            $"Test account creation job accepted: batch {job.BatchId}, job {Clean(job.JobId)}."));
         if (noWait || !job.IsRunning)
         {
-            return Finish(accepted, recovery, output, stdout, stderr, runningMessage: null);
+            return Finish(accepted, recovery, output, stdout, stderr, runningNote: null, afterSteps: true);
         }
 
         return await WaitAndFinishAsync(
@@ -491,6 +515,17 @@ internal static partial class TestAccountCommandFactory
         !(exception.StatusCode == HttpStatusCode.ServiceUnavailable &&
             ReadProblemString(exception.ResponseBody, "code") is "feature_disabled" or "service_configuration_invalid");
 
+    /// <summary>
+    /// Whether a failure of a create, update, or delete that was sent leaves its outcome unknown. Only
+    /// a refusal, or a connection that couldn't resolve the host or secure itself, shows nothing changed.
+    /// </summary>
+    private static bool IsOutcomeUnknownOnceSent(Exception exception) => exception switch
+    {
+        XboxPartnerApiException api => IsOutcomeUnknown(api),
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError } => false,
+        _ => true,
+    };
+
     private static void WriteOutcomeUnknown(
         string emailPrefix,
         DateTimeOffset requestStarted,
@@ -498,25 +533,29 @@ internal static partial class TestAccountCommandFactory
         TextWriter stderr)
     {
         string started = requestStarted.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
-        stderr.WriteLine(
+        ErrorWriter.WriteWarning(
             "The create may have reached the service, so it is unknown whether a batch was created. " +
-            "Do not run it again yet; the create is not safe to retry blindly.");
-        stderr.WriteLine("To find out:");
-        stderr.WriteLine("  1. Wait a few minutes; a batch still being created may not be listed yet.");
-        stderr.WriteLine($"  2. Run: {recovery.Build("batch", "list", "--mine", "--email-prefix", emailPrefix)}");
-        stderr.WriteLine($"     and look for a batch created at or after {started}.");
-        stderr.WriteLine("  3. If that batch's jobId is set, follow it: " + recovery.Template(
-            "job", "wait", RecoveryCommands.JobIdPlaceholder, "--batch-id", RecoveryCommands.BatchIdPlaceholder));
-        stderr.WriteLine("     If its jobId is null, the job has stopped; inspect it: " +
-            recovery.Template("batch", "get", RecoveryCommands.BatchIdPlaceholder));
-        stderr.WriteLine("  4. Create again only if no such batch exists.");
+            "Do not run it again yet; the create is not safe to retry blindly.",
+            stderr);
+        Steps(stderr).Note(string.Join(
+            Environment.NewLine,
+            "To find out:",
+            "1. Wait a few minutes; a batch still being created may not be listed yet.",
+            $"2. Run: {recovery.Build("batch", "list", "--mine", "--email-prefix", emailPrefix)}",
+            $"   and look for a batch created at or after {started}.",
+            "3. If that batch's jobId is set, follow it: " + recovery.Template(
+                "job", "wait", RecoveryCommands.JobIdPlaceholder, "--batch-id", RecoveryCommands.BatchIdPlaceholder),
+            "   If its jobId is null, the job has stopped; inspect it: " +
+                recovery.Template("batch", "get", RecoveryCommands.BatchIdPlaceholder),
+            "4. Create again only if no such batch exists."));
     }
 
-    internal static bool ConfirmCreate(
+    internal static async Task<bool> ConfirmCreateAsync(
         bool confirmed,
         TestAccountCommandDependencies dependencies,
         CreateTestAccountBatchRequest request,
-        TextWriter stderr)
+        TextWriter stderr,
+        CancellationToken cancellationToken)
     {
         if (confirmed)
         {
@@ -530,41 +569,39 @@ internal static partial class TestAccountCommandFactory
             ? $"seller {id.ToString(CultureInfo.InvariantCulture)}"
             : "your only seller (no seller was given, so the service uses your only one and refuses if " +
                 "you have several; pass --seller-id to choose)";
-        stderr.WriteLine(FormattableString.Invariant(
+        var log = Steps(stderr);
+        log.Write(StatusRow.Info("Change", FormattableString.Invariant(
             $"This creates {request.Count} test accounts{children} with email prefix {request.EmailPrefix} ") +
             $"in sandboxes {string.Join(", ", request.Sandboxes)} for {seller}. They count against " +
-            "the seller's test account limit until the batch is deleted.");
-        stderr.WriteLine($"  Security question: {request.SecurityQuestion}");
-        stderr.WriteLine($"  First name: {request.FirstName ?? "Test (service default)"}");
-        stderr.WriteLine($"  Last name: {request.LastName ?? "Account (service default)"}");
-        stderr.WriteLine($"  Subscription: {request.Subscription ?? "Gold (service default)"}");
-        stderr.WriteLine($"  Locale: {request.Locale ?? "en-US (service default)"}");
-        stderr.WriteLine($"  Alternate email: {request.AlternateEmail ?? "your developer email (service default)"}");
-        stderr.WriteLine("  Access expires: " + (request.AccessExpirationDate is { } expires
-            ? expires.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            : "three months from now (service default)"));
+            "the seller's test account limit until the batch is deleted."));
+        List<string> details =
+        [
+            $"Security question: {request.SecurityQuestion}",
+            $"First name: {request.FirstName ?? "Test (service default)"}",
+            $"Last name: {request.LastName ?? "Account (service default)"}",
+            $"Subscription: {request.Subscription ?? "Gold (service default)"}",
+            $"Locale: {request.Locale ?? "en-US (service default)"}",
+            $"Alternate email: {request.AlternateEmail ?? "your developer email (service default)"}",
+            "Access expires: " + (request.AccessExpirationDate is { } expires
+                ? expires.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : "three months from now (service default)"),
+        ];
         if (request.Keywords is { Count: > 0 } keywords)
         {
-            stderr.WriteLine($"  Tags: {string.Join(", ", keywords)}");
-        }
-        if (!dependencies.IsInteractive())
-        {
-            stderr.WriteLine("Run again with --confirm (--yes, -y) to proceed without an interactive prompt.");
-            TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
+            details.Add($"Tags: {string.Join(", ", keywords)}");
         }
 
-        ConfirmationPrompt.Write(stderr, "Create these test accounts? [y/N]: ");
-        string? answer = dependencies.ReadConfirmation()?.Trim();
-        if (string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+        foreach (var detail in details)
         {
-            return true;
+            log.Write(StatusRow.Field(string.Empty, detail));
         }
 
-        stderr.WriteLine("Test account creation canceled.");
-        TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-        return false;
+        return await log.ConfirmAsync(
+            confirmed: false,
+            dependencies.Prompt,
+            "Create these test accounts?",
+            cancellationToken,
+            "Nothing was created").ConfigureAwait(false);
     }
 
     private static string? Trim(string? value) => value?.Trim();
@@ -587,16 +624,6 @@ internal static partial class TestAccountCommandFactory
             result.AddError(minimum == 0
                 ? $"{name} must not be negative."
                 : FormattableString.Invariant($"{name} must be at least {minimum}."));
-        }
-    }
-
-    private static void RequireNonBlankValues(OptionResult result, string name)
-    {
-        // Collection arity applies across occurrences, so a bare repeat would otherwise pass.
-        if (result.Tokens.Count != result.IdentifierTokenCount ||
-            result.Tokens.Any(token => string.IsNullOrWhiteSpace(token.Value)))
-        {
-            result.AddError($"Each {name} requires a non-empty value.");
         }
     }
 
@@ -662,8 +689,7 @@ internal static partial class TestAccountCommandFactory
 
         private string Compose(bool keepPlaceholders, string[] arguments)
         {
-            var parts = RecoveryCommandArguments.Create(parseResult);
-            parts.Add("test-account");
+            var parts = new List<string> { "test-account" };
             parts.AddRange(arguments.Select(argument =>
                 keepPlaceholders && argument is JobIdPlaceholder or BatchIdPlaceholder
                     ? argument
@@ -674,13 +700,15 @@ internal static partial class TestAccountCommandFactory
                 parts.Add(id.ToString(CultureInfo.InvariantCulture));
             }
 
-            return string.Join(' ', parts);
+            return RecoveryCommandArguments.Build(parseResult, parts);
         }
 
         public string Wait(TestAccountJob job) =>
             Build("job", "wait", Clean(job.JobId), "--batch-id", job.BatchId.ToString(CultureInfo.InvariantCulture));
 
-        public string GetBatch(TestAccountJob job) =>
-            Build("batch", "get", job.BatchId.ToString(CultureInfo.InvariantCulture));
+        public string GetBatch(TestAccountJob job) => GetBatch(job.BatchId);
+
+        public string GetBatch(long batchId) =>
+            Build("batch", "get", batchId.ToString(CultureInfo.InvariantCulture));
     }
 }

@@ -265,6 +265,7 @@ internal static class XboxLiveConfigurationComparison
         string scopeName = XboxLiveConfigurationScopes.Name(scope);
         var notes = new List<string>();
         var notCompared = new List<string>();
+        var notComparedGroups = new List<(string[] Names, string Reason)>();
         var names = new SortedSet<string>(old.Documents.Keys.Concat(@new.Documents.Keys), StringComparer.Ordinal);
         foreach (XboxLiveConfigurationSnapshot files in new[] { old, @new }.Where(side => side.Origin == XboxLiveSnapshotOrigin.Files))
         {
@@ -274,32 +275,19 @@ internal static class XboxLiveConfigurationComparison
                 string[] internalFiles = [.. names.Where(XboxLiveDiffDocuments.IsInternal)];
                 names.ExceptWith(internalFiles);
                 notCompared.AddRange(internalFiles);
-                if (internalFiles.Length > 0)
-                {
-                    notes.Add($"Not compared: {string.Join(", ", internalFiles)}. XBOX services don't compare a sandbox's internal xms documents.");
-                }
+                notComparedGroups.Add((internalFiles, "XBOX services don't compare a sandbox's internal xms documents."));
 
                 string[] titleWide = [.. names.Where(XboxLiveDiffDocuments.PublishesThroughHidden)];
                 names.ExceptWith(titleWide);
                 notCompared.AddRange(titleWide);
-                if (titleWide.Length > 0)
-                {
-                    notes.Add(
-                        $"Not compared: {string.Join(", ", titleWide)}. They're title-wide documents, so compare them with " +
-                        "--scope title.");
-                }
+                notComparedGroups.Add((titleWide, "They're title-wide documents, so compare them with --scope title."));
             }
             else if (scope == XboxLiveScope.Title)
             {
                 string[] sandboxPublished = [.. names.Where(name => !XboxLiveDiffDocuments.PublishesThroughHidden(name))];
                 names.ExceptWith(sandboxPublished);
                 notCompared.AddRange(sandboxPublished);
-                if (sandboxPublished.Length > 0)
-                {
-                    notes.Add(
-                        $"Not compared: {string.Join(", ", sandboxPublished)}. They go live with each sandbox's own publish, " +
-                        "so compare them with --sandbox-id.");
-                }
+                notComparedGroups.Add((sandboxPublished, "They go live with each sandbox's own publish, so compare them with --sandbox-id."));
             }
         }
 
@@ -309,12 +297,7 @@ internal static class XboxLiveConfigurationComparison
             string[] skipped = [.. names.Where(name => ScopeOf(name, old, @new) == XboxLiveConfigurationScopes.Title)];
             names.ExceptWith(skipped);
             notCompared.AddRange(skipped);
-            if (skipped.Length > 0)
-            {
-                notes.Add(
-                    $"Not compared: {string.Join(", ", skipped)}. Title documents are saved in the title's draft, " +
-                    $"so {withoutTitle.Side.Describe(scopeName)} doesn't hold them.");
-            }
+            notComparedGroups.Add((skipped, $"Title documents are saved in the title's draft, so {withoutTitle.Side.Describe(scopeName)} doesn't hold them."));
         }
 
         var documents = new List<(string Feature, XboxLiveDocumentDiff Document)>();
@@ -344,15 +327,26 @@ internal static class XboxLiveConfigurationComparison
                 }));
         }
 
+        bool Selected(string name) =>
+            options.Features.Count == 0 || options.Features.Any(feature => Matches(feature, XboxLiveFeatureNames.NameOf(name), name));
+        foreach ((string[] groupNames, string reason) in notComparedGroups)
+        {
+            string[] shown = [.. groupNames.Where(Selected)];
+            if (shown.Length > 0)
+            {
+                notes.Add($"Not compared: {string.Join(", ", shown)}. {reason}");
+            }
+        }
+
         if (options.Features.Count > 0)
         {
             foreach (string feature in options.Features.Where(feature => !documents.Any(document => Matches(feature, document.Feature, document.Document.Name))))
             {
-                notes.Add($"--feature '{feature}' matches no compared document.");
+                notes.Add(NoMatchNote(feature));
             }
 
             documents.RemoveAll(document => !options.Features.Any(feature => Matches(feature, document.Feature, document.Document.Name)));
-            notCompared.RemoveAll(name => !options.Features.Any(feature => Matches(feature, XboxLiveFeatureNames.NameOf(name), name)));
+            notCompared.RemoveAll(name => !Selected(name));
         }
 
         documents.Sort((left, right) =>
@@ -450,12 +444,14 @@ internal static class XboxLiveConfigurationComparison
         _ => 2,
     };
 
-    private static bool Matches(string feature, string featureName, string documentName) =>
+    internal static string NoMatchNote(string feature) => $"--feature '{feature}' matches no compared document.";
+
+    internal static bool Matches(string feature, string featureName, string documentName) =>
         string.Equals(feature, featureName, StringComparison.OrdinalIgnoreCase)
         || string.Equals(feature, documentName, StringComparison.OrdinalIgnoreCase)
         || string.Equals(feature, XboxLiveFeatureNames.TypeOf(documentName), StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<IReadOnlyDictionary<string, byte[]>> ReadAsync(
+    internal static async Task<IReadOnlyDictionary<string, byte[]>> ReadAsync(
         XboxLiveConfigurationSnapshot side,
         IReadOnlyList<XboxLiveDocumentDiff> documents,
         string scopeName,
@@ -480,12 +476,8 @@ internal static class XboxLiveConfigurationComparison
 
         if (missing.Count > 0)
         {
-            if (side.ReadContentAsync is null)
-            {
-                throw new InvalidOperationException("The comparison can't read the documents' content.");
-            }
-
-            IReadOnlyDictionary<string, byte[]> read = await side.ReadContentAsync(missing, cancellationToken).ConfigureAwait(false);
+            // Every side whose documents don't hold their bytes can read them.
+            IReadOnlyDictionary<string, byte[]> read = await side.ReadContentAsync!(missing, cancellationToken).ConfigureAwait(false);
             foreach (XboxLiveSnapshotDocument document in missing)
             {
                 if (!read.TryGetValue(document.Name, out byte[]? bytes))
@@ -529,9 +521,6 @@ internal static class XboxLiveDiffDocuments
             .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool IsInternal(string name) => name.StartsWith(InternalPrefix, StringComparison.OrdinalIgnoreCase);
-
-    public static bool IsTitleOnly(string name) =>
-        XboxLiveConfigurationScopes.PublishesWithSandbox(name) || PublishesThroughHidden(name);
 
     /// <summary>Whether a title document goes live only through a title-wide publish to <c>HIDDEN</c>.</summary>
     public static bool PublishesThroughHidden(string name) => TitleOnlyTypes.Contains(XboxLiveFeatureNames.TypeOf(name));

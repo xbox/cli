@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using System.Globalization;
-using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
@@ -26,9 +25,6 @@ internal static class TitleWidePublishHint
         ("nsal.xml", "single sign-on"),
     ];
 
-    /// <summary>The prefix XBOX services give a working document's copy in a published set.</summary>
-    private const string PublishedCopyPrefix = "source-";
-
     /// <summary>How many sandboxes' copies the hint reads at once.</summary>
     private const int MaxConcurrentReads = 4;
 
@@ -47,7 +43,7 @@ internal static class TitleWidePublishHint
         long? sellerId,
         XboxLivePublishRequest request,
         XboxLiveResolvedConfigurationTarget? resolved,
-        string? recoveryPrefix,
+        string recoveryOptions,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
@@ -62,7 +58,7 @@ internal static class TitleWidePublishHint
         {
             using (RequestProgress.Start("Checking which sandboxes need a publish", stderr))
             {
-                hint = await FormatAsync(client, sellerId, request, resolved, recoveryPrefix, cancellationToken)
+                hint = await FormatAsync(client, sellerId, request, resolved, recoveryOptions, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -77,7 +73,7 @@ internal static class TitleWidePublishHint
 
         if (hint is not null)
         {
-            stderr.WriteLine(hint);
+            Terminal.ErrorWriter.WriteWarning(hint, stderr);
         }
     }
 
@@ -86,7 +82,7 @@ internal static class TitleWidePublishHint
         long? sellerId,
         XboxLivePublishRequest request,
         XboxLiveResolvedConfigurationTarget? resolved,
-        string? recoveryPrefix,
+        string recoveryOptions,
         CancellationToken cancellationToken)
     {
         // A sandbox publish takes the latest ALL draft of these documents, so comparing with the latest draft
@@ -117,7 +113,7 @@ internal static class TitleWidePublishHint
             {
                 return await ReadAsync(
                     client, readSeller, readScid, readTitle, sandbox, "published",
-                    [.. names.Select(name => PublishedCopyPrefix + name)], cancellationToken).ConfigureAwait(false);
+                    [.. names.Select(name => XboxLiveDiffDocuments.PublishedSourcePrefix + name)], cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -135,7 +131,7 @@ internal static class TitleWidePublishHint
             foreach ((string document, string feature) in PerSandboxDocuments)
             {
                 if (draft.TryGetValue(document, out byte[]? content) &&
-                    !(copies.TryGetValue(PublishedCopyPrefix + document, out byte[]? copy) &&
+                    !(copies.TryGetValue(XboxLiveDiffDocuments.PublishedSourcePrefix + document, out byte[]? copy) &&
                       content.AsSpan().SequenceEqual(copy)))
                 {
                     changed.Add(feature);
@@ -164,19 +160,18 @@ internal static class TitleWidePublishHint
         // Name the target the user gave. A publish by --title-id is checked for configuration other titles
         // share, and one by a bound title is refused; a publish by --scid is neither.
         string target = XboxPartnerCommandSupport.FormatConfigurationTarget(null, request.Scid, request.TitleId, readSeller);
-        string prefix = recoveryPrefix ?? CliIdentity.CommandName;
         return
             $"{char.ToUpperInvariant(listed[0])}{listed[1..]} changes in this publish go live in each sandbox only " +
             "when that sandbox publishes." + Environment.NewLine +
             string.Join(
                 Environment.NewLine,
                 behind.Select(sandbox =>
-                    $"Next: {prefix} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}"));
+                    $"Next: {CliIdentity.CommandName} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}{recoveryOptions}"));
     }
 
     /// <summary>
     /// The named documents of one set, by name, or none when the set doesn't exist. Fails, like
-    /// <c>config download</c>, when the documents expand beyond its limit.
+    /// <c>config download</c>, for an archive beyond its limits.
     /// </summary>
     private static async Task<Dictionary<string, byte[]>> ReadAsync(
         XboxPartnerClient client,
@@ -201,34 +196,7 @@ internal static class TitleWidePublishHint
             return [];
         }
 
-        var contents = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        long remaining = GetDocumentsCommandFactory.MaxExtractedArchiveBytes;
-        byte[] buffer = new byte[81920];
-        using var stream = new MemoryStream(archive.Content, writable: false);
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-        foreach (ZipArchiveEntry entry in zip.Entries)
-        {
-            using var content = new MemoryStream();
-            await using (Stream source = entry.Open())
-            {
-                int read;
-                while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    remaining -= read;
-                    if (remaining < 0)
-                    {
-                        throw new InvalidDataException(
-                            $"The document archive expands beyond {GetDocumentsCommandFactory.MaxExtractedArchiveBytes} bytes.");
-                    }
-
-                    content.Write(buffer, 0, read);
-                }
-            }
-
-            contents[entry.FullName] = content.ToArray();
-        }
-
-        return contents;
+        return new Dictionary<string, byte[]>(XboxLiveDocumentArchives.Read(archive.Content), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The sandboxes in a configuration list that have been published, other than HIDDEN and ALL.</summary>

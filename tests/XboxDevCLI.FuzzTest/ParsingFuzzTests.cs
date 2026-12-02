@@ -25,21 +25,6 @@ public class ParsingFuzzTests
     }
 
     [FuzzProperty]
-    public bool ParseCsv_NeverThrows_AndOmitsEmptyEntries(CsvLike csv)
-    {
-        var parsed = PlayFabCommandHelper.ParseCsv(csv.Value);
-
-        // Null/whitespace collapses to null; otherwise every produced entry is a
-        // non-empty, trimmed token (RemoveEmptyEntries + TrimEntries contract).
-        if (parsed is null)
-        {
-            return string.IsNullOrWhiteSpace(csv.Value);
-        }
-
-        return parsed.All(e => e.Length > 0 && e.Trim() == e);
-    }
-
-    [FuzzProperty]
     public bool TryParseEnum_NeverThrows_AndRoundTrips(AdversarialText text)
     {
         var ok = PlayFabCommandHelper.TryParseEnum<SampleEnum>(
@@ -53,6 +38,18 @@ public class ParsingFuzzTests
         }
 
         return result is null && !string.IsNullOrEmpty(error);
+    }
+
+    [FuzzProperty]
+    public bool EntityOptionsResolve_NeverThrows_AndReturnsAnEntityOrAnError(AdversarialText entity)
+    {
+        var resolution = EntityOptions.Resolve(
+            entity.Value, null, null, EntityRequirement.Required, () => "ABC123");
+
+        // A required entity always resolves to a usable entity or explains why it can't.
+        return resolution.Error is { Length: > 0 }
+            ? resolution.Entity is null
+            : resolution.Entity is { Type.Length: > 0, Id.Length: > 0 };
     }
 
     private enum SampleEnum

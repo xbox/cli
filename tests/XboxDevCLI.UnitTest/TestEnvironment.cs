@@ -2,7 +2,9 @@
 // Licensed under the MIT License.
 
 using System.Runtime.CompilerServices;
+using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.UnitTest;
 
@@ -24,6 +26,15 @@ internal static class TestEnvironment
     {
         // A developer who points the CLI at a real XblPCSandbox.exe must not point the tests at it.
         Environment.SetEnvironmentVariable("XBOX_XBLPCSANDBOX__PATH", null);
+        // A developer's default output format must not change what tests read.
+        Environment.SetEnvironmentVariable(OutputOptions.SettingVariable, null);
+        // Tests never ask the developer's terminal for its background, nor read COLORFGBG.
+        TerminalTheme.DetectBackground = () => TerminalBackground.Dark;
+
+        // Color tests compare 24-bit escape codes, which a terminal reporting fewer colors would lower.
+        TerminalStream.TrueColor = true;
+        // Glyph tests expect ✓ and ·, which a Windows test host's legacy code page would turn to ASCII.
+        TerminalStream.ConsoleEncoding = () => System.Text.Encoding.UTF8;
         Reset();
     }
 
@@ -63,9 +74,9 @@ internal static class TestEnvironment
         var inWarning = false;
         foreach (var line in stderr.Split(Environment.NewLine))
         {
-            inWarning = line.StartsWith("Warning: the ", StringComparison.Ordinal)
+            inWarning = line.StartsWith("! The ", StringComparison.Ordinal)
                 && line.Contains(" endpoint is overridden ", StringComparison.Ordinal)
-                || (inWarning && line.StartsWith("         ", StringComparison.Ordinal));
+                || (inWarning && line.StartsWith("  ", StringComparison.Ordinal));
             if (!inWarning)
             {
                 lines.Add(line);

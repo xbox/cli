@@ -8,7 +8,8 @@ namespace XboxDevCLI.Commands;
 
 /// <summary>
 /// Shows how far a list has got while the CLI reads it a page at a time, such as
-/// <c>Reading games... 1646 found, 17 pages, 61s</c>. The service reports no total, so it counts up.
+/// <c>⠋ Reading games...  1646 found · 17 pages  [1m 1s]</c>. The service reports no total, so it
+/// counts up.
 /// </summary>
 internal sealed class ListProgress : IDisposable
 {
@@ -18,12 +19,17 @@ internal sealed class ListProgress : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly string _activity;
     private readonly ProgressLine _line;
+    private readonly string _ellipsis;
+    private readonly string _separator;
     private int _found;
     private int _pages;
 
     public ListProgress(string activity, TextWriter stderr, bool enabled)
     {
         _activity = activity;
+        var unicode = Terminal.TerminalStream.For(stderr).Unicode;
+        _ellipsis = Terminal.Symbols.Ellipsis.Text(unicode);
+        _separator = Terminal.Symbols.Separator.Text(unicode);
         _line = new ProgressLine(stderr, enabled, Describe);
     }
 
@@ -39,11 +45,11 @@ internal sealed class ListProgress : IDisposable
     internal string Describe()
     {
         int pages = Volatile.Read(ref _pages);
-        int seconds = (int)_clock.Elapsed.TotalSeconds;
+        var elapsed = Terminal.StatusRow.FormatElapsed(_clock.Elapsed);
         return pages == 0
-            ? FormattableString.Invariant($"{_activity}... {seconds}s")
+            ? $"{_activity}{_ellipsis}  {elapsed}"
             : FormattableString.Invariant(
-                $"{_activity}... {Volatile.Read(ref _found)} found, {pages} {(pages == 1 ? "page" : "pages")}, {seconds}s");
+                $"{_activity}{_ellipsis}  {Volatile.Read(ref _found)} found {_separator} {pages} {(pages == 1 ? "page" : "pages")}  {elapsed}");
     }
 
     public void Dispose() => _line.Dispose();

@@ -7,14 +7,43 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class PlayFabFileCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task RunListAsync_Terminal_ShowsEachFilesNameSizeAndTime_OrThatThereAreNone()
+    {
+        const string Files = """
+            {"code":200,"status":"OK","data":{"Metadata":{"save.json":{"FileName":"save.json","Size":2048,"LastModified":"2026-12-04T14:30:00Z","DownloadUrl":"https://nodpublishers.blob.core.windows.net/d"}}}}
+            """;
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+        var output = TerminalOptions("playfab", "file", "list", "--entity-id", "E1", "--entity-type", "title");
+
+        using var client = PlayFabTestClient.Create(new MockHttpMessageHandler(Ok(Files)));
+        var stdout = new StringWriter();
+        Assert.Equal(0, await FileCommandFactory.RunListAsync(client, "E1", "title", output, stdout, new StringWriter(), CancellationToken.None));
+        Assert.Equal(
+            Lines("NAME       SIZE        MODIFIED", "save.json  2048 bytes  Dec 4, 2026 14:30 UTC", "", "1 file"),
+            stdout.ToString());
+
+        using var empty = PlayFabTestClient.Create(new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{}}""")));
+        stdout = new StringWriter();
+        Assert.Equal(0, await FileCommandFactory.RunListAsync(empty, "E1", "title", output, stdout, new StringWriter(), CancellationToken.None));
+        Assert.Equal(Lines("No files found."), stdout.ToString());
+    }
+
     private const string ListCommand =
-        "xbox --playfab-title-id ABC123 playfab file list --entity-id E1 --entity-type title";
+        "xbox playfab file list --entity-id E1 --entity-type title --playfab-title-id ABC123";
 
     #region Files Build Method Tests
 
@@ -112,7 +141,7 @@ public class PlayFabFileCommandTests
 
         Assert.Equal(1, exit);
         Assert.Equal(string.Empty, stdout.ToString());
-        Assert.NotEqual(string.Empty, stderr.ToString());
+        Assert.Matches(@"^. InvalidParams +bad entity +HTTP 400 · code 1000\r?\n$", stderr.ToString());
     }
 
     // ----- download -----
@@ -134,12 +163,12 @@ public class PlayFabFileCommandTests
             var stderr = new StringWriter();
 
             var exit = await FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "save.bin", outputPath, ListCommand, "json", stderr, default);
+                client, blobClient, "E1", "title", "save.bin", outputPath, ListCommand, stderr, default);
 
             Assert.Equal(0, exit);
             Assert.True(File.Exists(outputPath));
             Assert.Equal(content, await File.ReadAllTextAsync(outputPath));
-            Assert.Contains($"({content.Length} bytes)", stderr.ToString());
+            Assert.Matches($@"✓ Downloaded +save\.bin +{content.Length} bytes", stderr.ToString());
             Assert.Equal(blobUrl, blobHandler.Requests.Single().Uri.ToString());
         }
         finally
@@ -162,12 +191,12 @@ public class PlayFabFileCommandTests
             var stderr = new StringWriter();
 
             var exit = await FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "data.txt", null, ListCommand, "json", stderr, default);
+                client, blobClient, "E1", "title", "data.txt", null, ListCommand, stderr, default);
 
             Assert.Equal(0, exit);
             Assert.True(File.Exists(Path.Combine(tempDir, "data.txt")));
             // The working directory, not tempDir: macOS reports /var/... as /private/var/...
-            Assert.Contains($"to '{Path.Combine(Directory.GetCurrentDirectory(), "data.txt")}'", stderr.ToString());
+            Assert.Contains($"Saved to    {Path.Combine(Directory.GetCurrentDirectory(), "data.txt")}", stderr.ToString());
         }
         finally
         {
@@ -189,7 +218,7 @@ public class PlayFabFileCommandTests
             using var blobClient = new HttpClient(new RoutingHttpHandler(_ => Ok("payload")));
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "../nested/data.txt", null, ListCommand, "json", new StringWriter(), default));
+                client, blobClient, "E1", "title", "../nested/data.txt", null, ListCommand, new StringWriter(), default));
 
             Assert.Contains("is not a valid local file name", exception.Message);
             Assert.Contains("--dest", exception.Message);
@@ -214,7 +243,7 @@ public class PlayFabFileCommandTests
             var outputPath = Path.Combine(tempDir, "data.txt");
 
             var exit = await FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "../nested/data.txt", outputPath, ListCommand, "json", new StringWriter(), default);
+                client, blobClient, "E1", "title", "../nested/data.txt", outputPath, ListCommand, new StringWriter(), default);
 
             Assert.Equal(0, exit);
             Assert.True(File.Exists(outputPath));
@@ -256,7 +285,7 @@ public class PlayFabFileCommandTests
         using var blobClient = new HttpClient(new RoutingHttpHandler(_ => Ok("x")));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "-", ListCommand, "json", new StringWriter(), default));
+            client, blobClient, "E1", "title", "save.bin", "-", ListCommand, new StringWriter(), default));
 
         Assert.Equal(
             "Downloading to stdout with '--dest -' isn't implemented yet. Pass a file path to --dest.",
@@ -333,7 +362,7 @@ public class PlayFabFileCommandTests
             var outsidePath = Path.GetFullPath(Path.Combine(tempDir, "..", "escape.txt"));
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "data.txt", "../escape.txt", ListCommand, "json", new StringWriter(), default));
+                client, blobClient, "E1", "title", "data.txt", "../escape.txt", ListCommand, new StringWriter(), default));
 
             Assert.Contains("must stay within the expected directory", exception.Message);
             Assert.False(File.Exists(outsidePath));
@@ -358,11 +387,12 @@ public class PlayFabFileCommandTests
             var absolutePath = Path.Combine(tempDir, "escape.txt");
 
             var exit = await FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "data.txt", absolutePath, ListCommand, "json", stderr, default);
+                client, blobClient, "E1", "title", "data.txt", absolutePath, ListCommand, stderr, default);
 
             Assert.Equal(0, exit);
             Assert.Equal(
-                $"Downloaded 'data.txt' to '{absolutePath}' (7 bytes).{Environment.NewLine}",
+                $"✓ Downloaded  data.txt                    7 bytes{Environment.NewLine}" +
+                $"  Saved to    {absolutePath}{Environment.NewLine}",
                 stderr.ToString());
             Assert.True(File.Exists(absolutePath));
         }
@@ -381,7 +411,7 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", stderr, default);
+            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, stderr, default);
 
         Assert.Equal(1, exit);
         Assert.Contains("No files found", stderr.ToString());
@@ -396,12 +426,12 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "missing.bin", "out.bin", ListCommand, "json", stderr, default);
+            client, blobClient, "E1", "title", "missing.bin", "out.bin", ListCommand, stderr, default);
 
         Assert.Equal(1, exit);
         Assert.Equal(
-            "Error: File 'missing.bin' not found on this entity. To see its files, run:" + Environment.NewLine
-            + $"  {ListCommand}" + Environment.NewLine,
+            "✗ Error       File 'missing.bin' not found on this entity. To see its files, run:" + Environment.NewLine
+            + $"              {ListCommand}" + Environment.NewLine,
             stderr.ToString());
     }
 
@@ -409,12 +439,12 @@ public class PlayFabFileCommandTests
     public void BuildListCommandSuggestion_NamesTitleEntityAndProfile()
     {
         var parseResult = Program.BuildRootCommand().Parse(
-            ["--profile", "nod", "--playfab-title-id", "ABC123", "playfab", "file", "download",
-             "--entity-id", "PLAYER123", "--entity-type", "title_player_account", "--name", "save.json"],
+            ["playfab", "file", "download", "--entity-id", "PLAYER123", "--entity-type", "title_player_account",
+             "--name", "save.json", "--profile", "nod", "--playfab-title-id", "ABC123"],
             Program.NoResponseFileConfig);
 
         Assert.Equal(
-            "xbox --profile nod --playfab-title-id ABC123 playfab file list --entity-id PLAYER123 --entity-type title_player_account",
+            "xbox playfab file list --entity title_player_account/PLAYER123 --profile nod --playfab-title-id ABC123",
             FileCommandFactory.BuildListCommandSuggestion(parseResult, "PLAYER123", "title_player_account"));
     }
 
@@ -422,12 +452,12 @@ public class PlayFabFileCommandTests
     public void BuildListCommandSuggestion_QuotesArgumentsForTheShell()
     {
         var parseResult = Program.BuildRootCommand().Parse(
-            ["--playfab-title-id", "ABC123", "playfab", "file", "download",
-             "--entity-id", "a b", "--entity-type", "title", "--name", "save.json"],
+            ["playfab", "file", "download",
+             "--entity-id", "a b", "--entity-type", "title", "--name", "save.json", "--playfab-title-id", "ABC123"],
             Program.NoResponseFileConfig);
 
         Assert.EndsWith(
-            $"--entity-id {CommandLine.ShellQuoting.Quote("a b")} --entity-type title",
+            $"--entity {CommandLine.ShellQuoting.Quote("title/a b")} --playfab-title-id ABC123",
             FileCommandFactory.BuildListCommandSuggestion(parseResult, "a b", "title"));
     }
 
@@ -440,7 +470,7 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", stderr, default);
+            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, stderr, default);
 
         Assert.Equal(1, exit);
         Assert.Contains("No download URL", stderr.ToString());
@@ -459,7 +489,7 @@ public class PlayFabFileCommandTests
         try
         {
             var exit = await FileCommandFactory.RunDownloadAsync(
-                client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", stderr, default);
+                client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, stderr, default);
 
             Assert.Equal(1, exit);
             Assert.Contains("Download failed with HTTP 403", stderr.ToString());
@@ -504,7 +534,7 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var download = FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", stderr, cancellation.Token);
+            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, stderr, cancellation.Token);
 
         if (ctrlC)
         {
@@ -514,7 +544,7 @@ public class PlayFabFileCommandTests
         else
         {
             Assert.Equal(1, await download);
-            Assert.StartsWith("Download failed: ", stderr.ToString(), StringComparison.Ordinal);
+            Assert.StartsWith("✗ Error       Download failed: ", stderr.ToString(), StringComparison.Ordinal);
             Assert.Contains("HttpClient.Timeout", stderr.ToString(), StringComparison.Ordinal);
         }
     }
@@ -528,7 +558,7 @@ public class PlayFabFileCommandTests
         using var blobClient = new HttpClient(blobHandler);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", new StringWriter(), default));
+            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, new StringWriter(), default));
 
         Assert.Contains("Rejected download URL host", exception.Message);
         Assert.Empty(blobHandler.Requests);
@@ -545,7 +575,7 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDownloadAsync(
-            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, "json", stderr, default);
+            client, blobClient, "E1", "title", "save.bin", "out.bin", ListCommand, stderr, default);
 
         Assert.Equal(1, exit);
         Assert.NotEqual(string.Empty, stderr.ToString());
@@ -568,11 +598,11 @@ public class PlayFabFileCommandTests
             var stderr = new StringWriter();
 
             var exit = await FileCommandFactory.RunUploadAsync(
-                client, blobClient, "E1", "title", "-", "r.bin", "json", "xbox", stderr, default);
+                client, blobClient, "E1", "title", "-", "r.bin", "xbox", stderr, default);
 
             Assert.Equal(1, exit);
             Assert.Equal(
-                "Error: Uploading from stdin with '--file -' isn't implemented yet. Pass a file path to --file."
+                "✗ Error       Uploading from stdin with '--file -' isn't implemented yet. Pass a file path to --file."
                 + Environment.NewLine,
                 stderr.ToString());
             Assert.Null(handler.LastRequestUri);
@@ -593,7 +623,7 @@ public class PlayFabFileCommandTests
         var missing = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}.bin");
 
         var exit = await FileCommandFactory.RunUploadAsync(
-            client, blobClient, "E1", "title", missing, null, "json", "xbox", stderr, default);
+            client, blobClient, "E1", "title", missing, null, "xbox", stderr, default);
 
         Assert.Equal(1, exit);
         Assert.Contains("File not found", stderr.ToString());
@@ -621,11 +651,11 @@ public class PlayFabFileCommandTests
             var relativeSegmentPath = Path.Combine(Path.GetDirectoryName(tempFile)!, ".", Path.GetFileName(tempFile));
 
             var exit = await FileCommandFactory.RunUploadAsync(
-                client, blobClient, "E1", "title", relativeSegmentPath, "remote.bin", "json", "xbox", stderr, default);
+                client, blobClient, "E1", "title", relativeSegmentPath, "remote.bin", "xbox", stderr, default);
 
             Assert.Equal(0, exit);
-            Assert.Contains("Uploaded 'remote.bin'", stderr.ToString());
-            Assert.Contains($"Uploading source file: {Path.GetFullPath(relativeSegmentPath)}", stderr.ToString());
+            Assert.Matches(@"✓ Uploaded +remote\.bin +\d+ bytes", stderr.ToString());
+            Assert.Contains($"· Source      {Path.GetFullPath(relativeSegmentPath)}", stderr.ToString());
             Assert.Contains(apiHandler.Requests, r => r.Uri.ToString().Contains("InitiateFileUploads"));
             Assert.Contains(apiHandler.Requests, r => r.Uri.ToString().Contains("FinalizeFileUploads"));
             Assert.DoesNotContain(apiHandler.Requests, r => r.Uri.ToString().Contains("AbortFileUploads"));
@@ -658,10 +688,10 @@ public class PlayFabFileCommandTests
             var stderr = new StringWriter();
 
             var exit = await FileCommandFactory.RunUploadAsync(
-                client, blobClient, "E1", "title", tempFile, null, "json", "xbox", stderr, default);
+                client, blobClient, "E1", "title", tempFile, null, "xbox", stderr, default);
 
             Assert.Equal(0, exit);
-            Assert.Contains("Uploaded 'local-name.dat'", stderr.ToString());
+            Assert.Matches(@"✓ Uploaded +local-name\.dat +3 bytes", stderr.ToString());
             var initiateBody = apiHandler.Requests.First(r => r.Uri.ToString().Contains("Initiate")).Text;
             Assert.Contains("local-name.dat", initiateBody);
         }
@@ -729,8 +759,8 @@ public class PlayFabFileCommandTests
             var stderr = new StringWriter();
 
             var exit = await FileCommandFactory.RunUploadAsync(
-                client, blobClient, "PLAYER123", "title_player_account", tempFile, "r.bin", "json",
-                "xbox --playfab-title-id ABC123", stderr, cancellationToken);
+                client, blobClient, "PLAYER123", "title_player_account", tempFile, "r.bin",
+                " --playfab-title-id ABC123", stderr, cancellationToken);
 
             return new UploadRun(exit, stderr.ToString(), api, blob);
         }
@@ -876,7 +906,7 @@ public class PlayFabFileCommandTests
         Assert.Contains("Didn't cancel the upload of 'r.bin'", run.Stderr);
         Assert.Contains("most likely because the finalize applied", run.Stderr);
         Assert.Contains(
-            "xbox --playfab-title-id ABC123 playfab file list --entity-id PLAYER123 --entity-type title_player_account",
+            "xbox playfab file list --entity title_player_account/PLAYER123 --playfab-title-id ABC123",
             run.Stderr);
     }
 
@@ -903,7 +933,7 @@ public class PlayFabFileCommandTests
         Assert.Contains("EntityFileOperationPending", run.Stderr);
         var body = """{"Entity":{"Id":"PLAYER123","Type":"title_player_account"},"FileNames":["r.bin"]}""";
         Assert.Contains(
-            $"{ShellQuoting.PrintLine(body)} | xbox --playfab-title-id ABC123 playfab api /File/AbortFileUploads --body-file -",
+            $"{ShellQuoting.PrintLine(body)} | xbox playfab api /File/AbortFileUploads --body-file - --playfab-title-id ABC123",
             run.Stderr);
         Assert.DoesNotContain("finalize may have applied", run.Stderr);
     }
@@ -980,7 +1010,7 @@ public class PlayFabFileCommandTests
         using var client = PlayFabTestClient.Create(handler);
 
         var exit = await FileCommandFactory.RunDeleteAsync(
-            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: false, "json", new StringWriter(), cancellationToken: CancellationToken.None);
+            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: false, new StringWriter(), cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Null(handler.LastRequestUri);
@@ -994,11 +1024,11 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDeleteAsync(
-            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: true, "json", stderr, cancellationToken: CancellationToken.None);
+            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: true, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.Contains("/File/DeleteFiles", handler.LastRequestUri);
-        Assert.Contains("Deleted file: 'f.bin'", stderr.ToString());
+        Assert.Matches(@"✓ Deleted +f\.bin +1 file\r?$", stderr.ToString());
     }
 
     [Fact]
@@ -1009,10 +1039,10 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDeleteAsync(
-            client, "E1", "title", new[] { "a.bin", "b.bin" }, confirmedDestructive: true, "json", stderr, cancellationToken: CancellationToken.None);
+            client, "E1", "title", new[] { "a.bin", "b.bin" }, confirmedDestructive: true, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Contains("Deleted files: 'a.bin', 'b.bin'", stderr.ToString());
+        Assert.Matches(@"✓ Deleted +a\.bin · b\.bin +2 files", stderr.ToString());
         Assert.NotNull(handler.LastRequestBody);
         using var doc = JsonDocument.Parse(handler.LastRequestBody!);
         var fileNames = doc.RootElement.GetProperty("FileNames").EnumerateArray().Select(e => e.GetString()).ToList();
@@ -1029,7 +1059,7 @@ public class PlayFabFileCommandTests
         var stderr = new StringWriter();
 
         var exit = await FileCommandFactory.RunDeleteAsync(
-            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: true, "json", stderr, cancellationToken: CancellationToken.None);
+            client, "E1", "title", new[] { "f.bin" }, confirmedDestructive: true, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.NotEqual(string.Empty, stderr.ToString());

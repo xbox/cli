@@ -25,15 +25,15 @@ permission on the game, which the Developer role includes.
 | Argument or option | Applies to | Required | Description |
 | --- | --- | --- | --- |
 | `<package-id>` | `get` | Yes | Package ID, from `package list`. |
-| `--store-id <id>` | all | One of the two | Store ID of the game, such as `9N0000000000`. |
-| `--xbox-title-id <id>` | all | One of the two | XBOX title ID of the game, not its PlayFab title ID, such as `1234ABCD`. When the title ID has several games, the command asks for `--store-id`. |
+| `--store-id <id>` | all | One of the two, or a saved title | Store ID of the game, such as `9N0000000000`. |
+| `--title-id <id>` | all | One of the two, or a saved title | XBOX title ID of the game, not its PlayFab title ID, such as `1234ABCD`. Without `--store-id`, it defaults to your saved title; see [Context](context.md). When the title ID has several games, the error lists them by name and Store ID, so you can pass one with `--store-id`. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. |
 | `--base-url <url>` | all | No | Base URL for requests, overriding the `XboxPartner:BaseUrl` configuration key. |
-| `--output <format>` | all | No | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | No | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 The seller comes from `--seller-id` or your saved seller; see [Context](context.md). Without
 one, the commands use your only seller, and ask for `--seller-id` when you belong to several.
-`--xbox-title-id` always needs a seller.
+Finding a game by its XBOX title ID always needs a seller.
 
 ## Listing packages
 
@@ -41,8 +41,13 @@ one, the commands use your only seller, and ask for `--seller-id` when you belon
 xbox package list --store-id 9N0000000000 --output json-compact
 ```
 
-`package list` writes the ID of the game's Main branch and a `packages` array with every field
-the service returns. `package get` writes one package in the same shape. An excerpt:
+By default, `package list` shows each package's platform, version, processing state, whether
+it's ready for a playtest, and ID, a row each. `package get` shows one package, with how many
+validation errors and warnings it has.
+
+With `--output json`, `package list` writes the ID of the game's Main branch and a `packages` array
+with every field the service returns, and `package get` writes one package in the same shape. An
+excerpt:
 
 ```json
 {
@@ -71,10 +76,11 @@ A package is ready for a playtest when all of these are true:
   with severity `Error`.
 - `isAvailableForPlaytest` is `true`.
 
+By default, `PLAYTEST` shows `Ready` for a ready package, or the first of these it fails.
 `--output table` has `PACKAGE ID`, `VERSION`, `PLATFORM`, `STATE`, `ERRORS`, `PLAYTEST`, and
 `CREATED` columns. `ERRORS` is the number of `validationItems` with severity `Error`. A ready
 package has `Processed` in `STATE`, `0` in `ERRORS`, and `true` in `PLAYTEST`. To read the
-validation messages, run the command without `--output table`.
+validation messages, run the command with `--output json`.
 
 ## Uploading packages
 
@@ -87,8 +93,8 @@ Then run `package list` to check that the package is ready.
 
 ## Errors
 
-Errors go to stderr as text, whatever `--output` is, with the correlation ID. `--verbose` adds
-the response body. A failure exits `1`.
+Errors go to stderr: what to do, then the HTTP status and the correlation ID, a row each,
+whatever `--output` is. `--verbose` adds the response body. A failure exits `1`.
 
 | Error | What to do |
 | --- | --- |
@@ -102,6 +108,6 @@ the response body. A failure exits `1`.
 
 ```bash
 xbox package list --store-id 9N0000000000
-xbox package list --xbox-title-id 1234ABCD --seller-id 1234567 --output table
+xbox package list --title-id 1234ABCD --seller-id 1234567 --output table
 xbox package get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
 ```

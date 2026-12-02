@@ -5,7 +5,7 @@ using System.CommandLine;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
-using static XboxDevCLI.Commands.XboxLiveAccountCommandSupport;
+using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
 
@@ -67,28 +67,25 @@ internal static class BusinessPartnerCommandFactory
         var command = new Command("list", "List a seller account's business partners");
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, async (client, sellerId) =>
-            {
-                string businessPartners;
-                using (RequestProgress.Start("Reading business partners"))
-                {
-                    businessPartners = await client.ListBusinessPartnersAsync(sellerId, cancellationToken);
-                }
-
-                Write(result, businessPartners);
-                return 0;
-            }, cancellationToken));
+            ReadAsync(
+                result,
+                seller,
+                "Reading business partners",
+                (client, sellerId) => client.ListBusinessPartnersAsync(sellerId, cancellationToken),
+                cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "A JSON array of the business partners, the default one first, which is empty until the "
-                + "account has a relying party. Each has " + RecordOutput,
+            Output: "By default, a row per business partner with its name, type, whether it's the default, and its "
+                + "ID. With --output json, a JSON array of the business partners, the default one first, which is "
+                + "empty until the account has a relying party. Each has " + RecordOutput,
             Examples:
             [
                 "xbox xbl business-partner list",
                 "xbox xbl business-partner list --seller-id 1234567 --output table",
             ],
             LearnMore: [ReadPermission],
+            Terminal: XboxLiveTerminalViews.BusinessPartners,
             Table: ListTable));
     }
 
@@ -100,28 +97,25 @@ internal static class BusinessPartnerCommandFactory
         command.Arguments.Add(id);
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, async (client, sellerId) =>
-            {
-                XboxPartnerOperationResult<XboxLiveBusinessPartner> businessPartner;
-                using (RequestProgress.Start("Reading the business partner"))
-                {
-                    businessPartner = await client.GetBusinessPartnerAsync(
-                        sellerId, Guid.Parse(result.GetRequiredValue(id)), cancellationToken);
-                }
-
-                Write(result, businessPartner.Body);
-                return 0;
-            }, cancellationToken));
+            ReadAsync(
+                result,
+                seller,
+                "Reading the business partner",
+                async (client, sellerId) => (await client.GetBusinessPartnerAsync(
+                    sellerId, Guid.Parse(result.GetRequiredValue(id)), cancellationToken)).Body,
+                cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: Scope,
-            Output: "The business partner as a JSON object with " + RecordOutput,
+            Output: "By default, the business partner's name, ID, type, and whether it's the default. With --output "
+                + "json, a JSON object with " + RecordOutput,
             Examples:
             [
                 "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555",
                 "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555 --seller-id 1234567 --output table",
             ],
             LearnMore: [ReadPermission],
+            Terminal: XboxLiveTerminalViews.BusinessPartner,
             Table: RecordTable));
     }
 
@@ -165,7 +159,7 @@ internal static class BusinessPartnerCommandFactory
                     cancellationToken,
                     () => PlaytestCommandFactory.ConfirmAsync(
                         IsConfirmed(result, confirm),
-                        dependencies,
+                        dependencies.Prompt,
                         $"Creating business partner '{shown}'"
                             + (partnerType is null
                                 ? $"{ForSeller(sellerId)}. It gets the least privileged type the account's business "
@@ -184,11 +178,12 @@ internal static class BusinessPartnerCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "The created business partner, as 'xbox xbl business-partner get' writes it. Nothing is written "
-                + "to stdout when the create fails or its outcome is unknown.",
+            Output: "By default, the business partner it created, then its ID, type, and whether it's the default. "
+                + "With --output json, the business partner, as 'xbox xbl business-partner get' writes it. Nothing "
+                + "is written to stdout when the create fails or its outcome is unknown.",
             SafetyDetails: "Adds a business partner, with a new ID and anonymizing salt, to the account's draft. "
                 + "Nobody can delete it or change its type. Requires --confirm (--yes, -y) or terminal confirmation. "
-                + "The request is sent once and never retried. Agent approval is still required.",
+                + "The request is sent once and never retried.",
             Examples:
             [
                 "xbox xbl business-partner create --name \"Nod Arena services\" --seller-id 1234567",
@@ -203,6 +198,7 @@ internal static class BusinessPartnerCommandFactory
                     + "check with the 'xbox xbl business-partner list' command that stderr shows before you create it "
                     + "again.",
             ],
+            Terminal: XboxLiveTerminalViews.BusinessPartnerChanged("Created"),
             Table: RecordTable));
     }
 
@@ -238,11 +234,12 @@ internal static class BusinessPartnerCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: Scope,
-            Output: "The business partner, as 'xbox xbl business-partner get' writes it. Nothing is written to stdout "
-                + "when the save fails or its outcome is unknown.",
+            Output: "By default, the business partner it saved, then its ID, type, and whether it's the default. With "
+                + "--output json, the business partner, as 'xbox xbl business-partner get' writes it. Nothing is "
+                + "written to stdout when the save fails or its outcome is unknown.",
             SafetyDetails: "Renames the business partner in the account's draft, and keeps everything else. Nothing "
                 + "goes live until the account's configuration is published. The request is sent once and never "
-                + "retried. Agent approval is still required.",
+                + "retried.",
             Examples:
             [
                 "xbox xbl business-partner save 11111111-2222-3333-4444-555555555555 --name \"Nod Arena services\" --seller-id 1234567",
@@ -254,6 +251,7 @@ internal static class BusinessPartnerCommandFactory
                 "Exit codes: 0 saved; 1 not saved; 3 the request was sent, but its outcome is unknown. After 3, check "
                     + "with the 'xbox xbl business-partner get' command that stderr shows.",
             ],
+            Terminal: XboxLiveTerminalViews.BusinessPartnerChanged("Saved"),
             Table: RecordTable));
     }
 
@@ -264,14 +262,8 @@ internal static class BusinessPartnerCommandFactory
             Description = "The business partner's ID, as 'xbox xbl business-partner list' shows it, such as "
                 + "11111111-2222-3333-4444-555555555555.",
         };
-        id.Validators.Add(argument =>
-        {
-            if (argument.Tokens.Count > 0 && !Guid.TryParse(argument.Tokens[0].Value, out _))
-            {
-                argument.AddError($"Invalid business partner ID '{argument.Tokens[0].Value}': it must be a GUID, "
-                    + "such as 11111111-2222-3333-4444-555555555555.");
-            }
-        });
+        id.Validators.Add(ValidateGuid(value =>
+            $"Invalid business partner ID '{value}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));
         return id;
     }
 

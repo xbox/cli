@@ -69,12 +69,12 @@ public sealed class ContextProfilesTests : IDisposable
     }
 
     /// <summary>
-    /// <c>--profile</c> is global, so it parses before or after the command, and a command given
-    /// none uses the default profile.
+    /// <c>--profile</c> names the profile, in any case, and a command given none uses the default
+    /// profile.
     /// </summary>
     [Theory]
     [InlineData("default", "context", "get")]
-    [InlineData("test", "--profile", "Test", "context", "get")]
+    [InlineData("test", "context", "get", "--profile", "Test")]
     [InlineData("test", "context", "get", "--profile", "test")]
     public void From_IsTheNormalizedProfileOrTheDefault(string expected, params string[] args)
     {
@@ -91,8 +91,8 @@ public sealed class ContextProfilesTests : IDisposable
     [Theory]
     [InlineData(" Test ", "test", "context", "get")]
     [InlineData("   ", "default", "context", "get")]
-    [InlineData("test", "prod", "--profile", "prod", "context", "get")]
-    [InlineData("a_b", "prod", "--profile", "prod", "context", "get")]
+    [InlineData("test", "prod", "context", "get", "--profile", "prod")]
+    [InlineData("a_b", "prod", "context", "get", "--profile", "prod")]
     public void From_UsesTheVariableWhenNoOptionNamesAProfile(string variable, string expected, params string[] args)
     {
         Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, variable);
@@ -123,7 +123,7 @@ public sealed class ContextProfilesTests : IDisposable
     public void Option_RejectsAnInvalidNameAtParseTime(string name, string expected)
     {
         var parseResult = Program.BuildRootCommand().Parse(
-            ["--profile", name, "context", "get"],
+            ["context", "get", "--profile", name],
             Program.NoResponseFileConfig);
 
         Assert.Contains(parseResult.Errors, error => error.Message == expected);
@@ -134,7 +134,7 @@ public sealed class ContextProfilesTests : IDisposable
     {
         Assert.Equal(
             "No profile named 'test'. Run 'xbox context profile list' to see yours, or save a "
-            + "value to it with 'xbox --profile test context set <key> <value>'.",
+            + "value to it with 'xbox context set <key> <value> --profile test'.",
             ContextProfiles.NotFoundMessage("test"));
     }
 
@@ -144,13 +144,13 @@ public sealed class ContextProfilesTests : IDisposable
     /// instead. A named profile is always written out.
     /// </summary>
     [Theory]
-    [InlineData("default", null, "xbox context")]
-    [InlineData("default", "  ", "xbox context")]
-    [InlineData("default", "Default", "xbox context")]
-    [InlineData("default", "prod", "xbox --profile default context")]
-    [InlineData("default", "a_b", "xbox --profile default context")]
-    [InlineData("test", null, "xbox --profile test context")]
-    [InlineData("test", "test", "xbox --profile test context")]
+    [InlineData("default", null, "xbox context get")]
+    [InlineData("default", "  ", "xbox context get")]
+    [InlineData("default", "Default", "xbox context get")]
+    [InlineData("default", "prod", "xbox context get --profile default")]
+    [InlineData("default", "a_b", "xbox context get --profile default")]
+    [InlineData("test", null, "xbox context get --profile test")]
+    [InlineData("test", "test", "xbox context get --profile test")]
     public void ContextCommand_NamesTheProfileUnlessAnUnqualifiedCommandWouldSelectIt(
         string profile,
         string? variable,
@@ -158,6 +158,6 @@ public sealed class ContextProfilesTests : IDisposable
     {
         Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, variable);
 
-        Assert.Equal(expected, ContextProfiles.ContextCommand(profile));
+        Assert.Equal(expected, ContextProfiles.ContextCommand(profile, "get"));
     }
 }

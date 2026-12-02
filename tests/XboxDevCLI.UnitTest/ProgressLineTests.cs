@@ -24,7 +24,27 @@ public sealed class ProgressLineTests
         line.Draw();
 
         Assert.Equal(
-            "\rReading games... 12s\rShort" + new string(' ', 15) + "\r" + new string(' ', 5) + "\r",
+            "\r⠋ Reading games... 12s\r⠙ Short" + new string(' ', 15) + "\r" + new string(' ', 7) + "\r",
+            stderr.ToString());
+    }
+
+    [Fact]
+    public void WriteLineErasesTheDrawnLineAndTheNextDrawRedrawsIt()
+    {
+        using var stderr = new StringWriter();
+        var line = new ProgressLine(stderr, enabled: false, () => "Reading games... 1s", () => 0);
+
+        line.WriteLine("Before any draw");
+        line.Draw();
+        line.WriteLine("[verbose] Reading job");
+        line.Draw();
+        line.Dispose();
+        line.WriteLine("After");
+
+        string nl = Environment.NewLine;
+        Assert.Equal(
+            $"Before any draw{nl}\r⠋ Reading games... 1s\r{new string(' ', 21)}\r[verbose] Reading job{nl}" +
+            $"\r⠙ Reading games... 1s\r{new string(' ', 21)}\rAfter{nl}",
             stderr.ToString());
     }
 
@@ -39,7 +59,7 @@ public sealed class ProgressLineTests
         }
 
         Assert.Equal(
-            "\rReading configurations... 1646 found...\r" + new string(' ', 39) + "\r",
+            "\r⠋ Reading configurations... 1646 found…\r" + new string(' ', 39) + "\r",
             stderr.ToString());
     }
 
@@ -62,7 +82,7 @@ public sealed class ProgressLineTests
         Assert.Equal(1, draws);
 
         time.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.Equal("\rReading games... 1\rReading games... 2", stderr.ToString());
+        Assert.Equal("\r⠋ Reading games... 1\r⠙ Reading games... 2", stderr.ToString());
     }
 
     [Fact]
@@ -92,6 +112,6 @@ public sealed class ProgressLineTests
         }
 
         await stuck.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal("\rReading games... 1s", stderr.ToString());
+        Assert.Equal("\r⠋ Reading games... 1s", stderr.ToString());
     }
 }

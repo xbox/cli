@@ -28,7 +28,7 @@ public class PlayFabCommandActionTests
     [InlineData("Request failed: boom", "playfab", "mps", "build", "list")]
     [InlineData("Request failed: boom", "playfab", "title-data", "get")]
     [InlineData("Request failed: boom", "playfab", "title-data", "set", "--key", "level", "--value", "5")]
-    [InlineData("Request failed: boom", "playfab", "title-data", "delete", "--keys", "level")]
+    [InlineData("Request failed: boom", "playfab", "title-data", "delete", "--key", "level")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "get")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "create", "--file", "main.js")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "publish", "--version", "1", "--revision", "2")]
@@ -62,7 +62,7 @@ public class PlayFabCommandActionTests
 
         Assert.Equal(1, exitCode);
         Assert.Equal(string.Empty, stdout);
-        Assert.Equal(expectedError + Environment.NewLine, stderr);
+        Assert.Equal($"✗ Error       {expectedError}{Environment.NewLine}", stderr);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class PlayFabCommandActionTests
 
             Assert.Equal(1, exitCode);
             Assert.Equal(string.Empty, stdout);
-            Assert.Equal("Asset upload failed: boom" + Environment.NewLine, stderr);
+            Assert.Equal("✗ Error       Asset upload failed: boom" + Environment.NewLine, stderr);
         }
         finally
         {
@@ -86,9 +86,52 @@ public class PlayFabCommandActionTests
     }
 
     /// <summary>
-    /// An action writes a failure's message the way the error boundary does: line breaks are
-    /// kept, and any other control character is removed, so the message can't rewrite the
-    /// terminal. <c>{file}</c> stands for a file that exists.
+    /// Without <c>--asset-name</c>, the asset takes the file's name, which is written to stderr
+    /// before the request; a name that's given is sent as it is. The response has no upload URL,
+    /// so nothing is uploaded.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "gameserver.zip")]
+    [InlineData("nodarena.zip", "nodarena.zip")]
+    public async Task AnAssetUploadSendsTheAssetNameOrTheFilesName(string? assetName, string expectedName)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var file = Path.Combine(folder.FullName, "gameserver.zip");
+        await File.WriteAllBytesAsync(file, [1, 2, 3]);
+        var handler = new MockHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"code":200,"status":"OK","data":{}}"""),
+        });
+        string[] args = ["playfab", "mps", "asset", "upload", "--file", file];
+        try
+        {
+            var (exitCode, stdout, stderr) = await InvokeAsync(
+                _ => PlayFabTestClient.Create(handler),
+                assetName is null ? args : [.. args, "--asset-name", assetName]);
+
+            Assert.Equal(1, exitCode);
+            Assert.Equal(string.Empty, stdout);
+            Assert.Equal($$"""{"FileName":"{{expectedName}}"}""", handler.LastRequestBody);
+            if (assetName is null)
+            {
+                Assert.StartsWith(
+                    $"Using asset name \"gameserver.zip\", the file's name.{Environment.NewLine}", stderr, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.DoesNotContain("Using asset name", stderr, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// An action writes a failure's message as a row, the way the error boundary does: any further
+    /// line is indented under it, and any other control character is removed, so the message can't
+    /// rewrite the terminal. <c>{file}</c> stands for a file that exists.
     /// </summary>
     [Theory]
     [InlineData("Request failed: ", "playfab", "api", "/Admin/GetTitleData")]
@@ -117,7 +160,8 @@ public class PlayFabCommandActionTests
             Assert.Equal(1, exitCode);
             Assert.Equal(string.Empty, stdout);
             Assert.Equal(
-                $"{prefix}First line[2J{Environment.NewLine}Second line{Environment.NewLine}", stderr);
+                $"✗ Error       {prefix}First line[2J{Environment.NewLine}              Second line{Environment.NewLine}",
+                stderr);
         }
         finally
         {
@@ -139,7 +183,7 @@ public class PlayFabCommandActionTests
         Assert.Equal(1, exitCode);
         Assert.Equal(string.Empty, stdout);
         Assert.Equal(
-            "Download failed: Downloading to stdout with '--dest -' isn't implemented yet. Pass a file path to --dest." +
+            "✗ Error       Download failed: Downloading to stdout with '--dest -' isn't implemented yet. Pass a file path to --dest." +
                 Environment.NewLine,
             stderr);
         Assert.Null(handler.LastRequest);
@@ -184,7 +228,7 @@ public class PlayFabCommandActionTests
 
         Assert.Equal(1, exitCode);
         Assert.Equal(string.Empty, stdout);
-        Assert.StartsWith(reason, stderr, StringComparison.Ordinal);
+        Assert.StartsWith($"✗ Error       {reason}", stderr, StringComparison.Ordinal);
         Assert.Null(handler.LastRequest);
     }
 
@@ -203,12 +247,12 @@ public class PlayFabCommandActionTests
         {
             var (exitCode, stdout, stderr) = await InvokeAsync(
                 clientFactory: null,
-                ["--playfab-title-id", "ABC123", "--disable-telemetry", "playfab", "title-data", "get"]);
+                ["--disable-telemetry", "playfab", "title-data", "get", "--playfab-title-id", "ABC123"]);
 
             Assert.Equal(1, exitCode);
             Assert.Equal(string.Empty, stdout);
             Assert.StartsWith(
-                "Request failed: PlayFab:BaseUrlTemplate isn't a valid URL template: ", stderr, StringComparison.Ordinal);
+                "✗ Error       Request failed: PlayFab:BaseUrlTemplate isn't a valid URL template: ", stderr, StringComparison.Ordinal);
             Assert.EndsWith(
                 "Check XBOX_PLAYFAB__BASEURLTEMPLATE." + Environment.NewLine, stderr, StringComparison.Ordinal);
         }

@@ -30,8 +30,8 @@ don't count toward it.
 | --- | --- | --- |
 | Destructive-operation check | `Safety/DestructiveOperations.cs` | Never throws. `Delete*` and `Shutdown*` stay destructive despite path tricks such as backslashes, percent-encoding, Unicode, and query strings or fragments; `Get`, `List`, and `Search` never are. This is the check behind `--confirm`. |
 | Command parsing | `Program.BuildRootCommand().Parse(argv)` | Parsing any arguments never throws; errors come back in the `ParseResult`. |
-| Option-value parsing | `PlayFabCommandHelper.ParseCsv` and `TryParseEnum` | Never throw; entries are trimmed and non-empty; enum values round-trip. |
-| Output formatting | `PlayFabApiClient.FormatJson`, `Program.FormatOutput`, and `FormatErrorOutput` | Never throw on any input; invalid JSON comes back unchanged; formatting twice gives the same result. |
+| Option-value parsing | `PlayFabCommandHelper.TryParseEnum` | Never throw; enum values round-trip. |
+| Output formatting | `PlayFabApiClient.FormatJson`, `Program.FormatOutput`, and `ErrorWriter.Write` | Never throw on any input; invalid JSON comes back unchanged; formatting twice gives the same result. |
 | Configuration layering | `Program.LoadConfiguration` | Never throws; accepted command-line overrides reach the resolved configuration. |
 
 ## Run the fuzz tests

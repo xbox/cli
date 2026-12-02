@@ -74,13 +74,17 @@ The CLI looks for the tool in this order:
 | `--confirm`, `--yes`, `-y` | `set` | Switch without the confirmation prompt. Required outside an interactive terminal. |
 | `--no-apps` | `set` | Don't reopen the Microsoft Store and XBOX app, like the tool's `/noApps`. Run `launch-apps` later to reopen them. |
 | `--seller-id <id>` | `set` | The seller whose sandbox a [sandbox number](#sandbox-numbers) selects. Not used with a sandbox ID. |
-| `--output <format>` | all | `json` (default), `json-compact`, or `table`. |
+| `--output <format>` | all | `terminal` (default), `json`, `json-compact`, or `table`. |
 
 ## Output
 
-`get` and `launch-apps` return `{"sandbox": "ABCDEF.1"}`, and `set` returns
+By default, `get` shows the sandbox this PC uses, `set` shows the sandbox it switched to and the
+one the PC used before, and `launch-apps` shows the sandbox the apps reopened in. `set` and
+`launch-apps` write their steps, the confirmation, and the tool's own output to stderr.
+
+With `--output json`, `get` and `launch-apps` return `{"sandbox": "ABCDEF.1"}`, and `set` returns
 `{"sandbox": "ABCDEF.1", "previousSandbox": "RETAIL"}`. With `--output table`, the columns are
-`SANDBOX`, and `PREVIOUS SANDBOX` for `set`. The tool's own output goes to stderr.
+`SANDBOX`, and `PREVIOUS SANDBOX` for `set`.
 
 ## Errors
 
@@ -91,7 +95,8 @@ The CLI looks for the tool in this order:
 | The switch didn't take effect | The tool reported success, but the PC uses another sandbox. Run the switch again, then restart the PC if it still fails. |
 | The tool wasn't found | The error says where the CLI looked and how to install the tool. |
 | A sandbox number couldn't be resolved | The PC isn't changed. Check your sign-in and `--seller-id`, or pass the full sandbox ID. |
-| You pressed Ctrl+C | The CLI stops the tool. If you'd accepted the UAC prompt, the switch might still finish; check with `xbox pc sandbox get`. |
+| You pressed Ctrl+C at the confirmation prompt | The sandbox isn't changed, and the command exits `130`. |
+| You pressed Ctrl+C while the tool ran | The CLI stops the tool. If you'd accepted the UAC prompt, the switch might still finish; check with `xbox pc sandbox get`. |
 
 The tool's errors link to [Troubleshooting sandboxes](https://aka.ms/XboxLiveSandboxHelp) and
 suggest `XblPCSandbox /feedback` to report a problem.

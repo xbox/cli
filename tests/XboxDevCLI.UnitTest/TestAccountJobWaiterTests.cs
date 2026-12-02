@@ -3,6 +3,7 @@
 
 using System.Net;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -417,7 +418,7 @@ public class TestAccountSecretReaderTests
         });
 
         Assert.Equal("typed", await TestAccountSecretReader.ReadAsync(null, "--password-file", "Password", dependencies, CancellationToken.None));
-        Assert.Equal(["Password: ", "Confirm password: "], prompts);
+        Assert.Equal(["Password", "Confirm password"], prompts);
     }
 
     [Fact]
@@ -468,6 +469,23 @@ public class TestAccountSecretReaderTests
         Assert.Equal(1, prompts);
     }
 
+    [Fact]
+    public async Task Read_CtrlCAtThePromptStopsWithoutAskingAgain()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var prompts = new List<string>();
+        var dependencies = Dependencies(interactive: true, masked: prompt =>
+        {
+            prompts.Add(prompt);
+            cancellation.Cancel();
+            return "typed";
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            TestAccountSecretReader.ReadAsync(null, "--password-file", "Password", dependencies, cancellation.Token));
+        Assert.Equal(["Password"], prompts);
+    }
+
     internal static TestAccountCommandDependencies Dependencies(
         bool interactive = false,
         Func<string, string?>? masked = null,
@@ -483,9 +501,16 @@ public class TestAccountSecretReaderTests
                 return Task.CompletedTask;
             },
             () => now,
-            () => interactive,
-            masked ?? (_ => throw new InvalidOperationException("Unexpected prompt.")),
-            confirmation ?? (() => throw new InvalidOperationException("Unexpected confirmation.")),
+            new TerminalPrompt(
+                () => interactive,
+                confirmation ?? (() => throw new InvalidOperationException("Unexpected confirmation.")),
+                masked is null
+                    ? (_, _) => throw new InvalidOperationException("Unexpected prompt.")
+                    : (prompt, cancellationToken) =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return Task.FromResult(masked(prompt));
+                    }),
             () => new StringReader(stdin),
             // At a terminal, stdin is the terminal; otherwise it's piped.
             () => !interactive);

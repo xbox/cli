@@ -5,9 +5,11 @@ using System.CommandLine;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -119,7 +121,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Empty(run.Stdout);
-        Assert.Contains($"Uploaded '{file}' to 'news/today.json' (json, {content.Length} bytes).", run.Stderr, StringComparison.Ordinal);
+        AssertRow(run.Stderr, "✓ Uploaded", "news/today.json", $"json · {content.Length} bytes");
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Put, request.Method);
         Assert.Equal(
@@ -145,7 +147,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         var run = await InvokeAsync(handler, ["upload", .. Target, "--file", file, .. NewsFile], stderr: stderr);
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Contains($"Uploading '{file}' to 'news/today.json'.", beforeSending, StringComparison.Ordinal);
+        AssertRow(beforeSending!, "· Upload", file, "to news/today.json");
     }
 
     [Fact]
@@ -162,9 +164,8 @@ public sealed class GlobalStorageCommandTests : IDisposable
             stdinStream: stdin);
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Contains("Uploading stdin to 'maps/nod_arena.bin'.", run.Stderr, StringComparison.Ordinal);
-        Assert.Contains(
-            $"Uploaded stdin to 'maps/nod_arena.bin' (binary, {content.Length} bytes).", run.Stderr, StringComparison.Ordinal);
+        AssertRow(run.Stderr, "· Upload", "stdin", "to maps/nod_arena.bin");
+        AssertRow(run.Stderr, "✓ Uploaded", "maps/nod_arena.bin", $"binary · {content.Length:N0} bytes");
         Assert.Equal(content, Assert.Single(handler.Requests).Body);
     }
 
@@ -213,7 +214,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(1, run.ExitCode);
         Assert.Empty(run.Stdout);
-        // As the xbl Errors docs tell scripts to: other lines come first.
+        // Other rows, such as where a value came from, come first.
         JsonElement error = JsonDocument.Parse(
             run.Stderr.Split(Environment.NewLine).Single(line => line.StartsWith('{'))).RootElement;
         Assert.Equal("global_storage_file_exists", error.GetProperty("code").GetString());
@@ -234,15 +235,15 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains(
-            $"Effective configuration target: seller 1234567 (only authorized seller), title 1234ABCD, primary title 5678ABCD, SCID {Scid}",
-            run.Stderr,
+            $"· Target | SCID {Scid} | seller 1234567 (only authorized seller) · title 1234ABCD · primary title 5678ABCD",
+            StepRowText.Flat(run.Stderr),
             StringComparison.Ordinal);
         Assert.Contains(
             $"XBOX title 1234ABCD is bound to 5678ABCD, so its global storage files are 5678ABCD's. To change them, pass --scid {Scid} instead of --title-id.",
             run.Stderr,
             StringComparison.Ordinal);
         Assert.DoesNotContain("This deletes", run.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("Uploading '", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("· Upload", run.Stderr, StringComparison.Ordinal);
         Assert.EndsWith("/configurations/get", Assert.Single(handler.Requests).Path, StringComparison.Ordinal);
     }
 
@@ -260,8 +261,8 @@ public sealed class GlobalStorageCommandTests : IDisposable
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, run.ExitCode);
         Assert.Empty(run.Stdout);
         Assert.Contains(
-            $"It is unknown whether 'news/today.json' was {done}. Check before you try again: {Check}",
-            run.Stderr,
+            $"! Request | Outcome unknown | It is unknown whether 'news/today.json' was {done}\nCheck before you try again: {Check}",
+            StepRowText.Flat(run.Stderr),
             StringComparison.Ordinal);
         Assert.Single(handler.Requests);
     }
@@ -280,7 +281,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         string saved = Path.Combine(directory, "today.json");
         Assert.Equal(content, File.ReadAllBytes(saved));
         Assert.Equal([saved], Directory.GetFiles(directory));
-        Assert.Contains($"Downloaded 'news/today.json' to '{saved}' (5 bytes).", run.Stderr, StringComparison.Ordinal);
+        AssertRow(run.Stderr, "✓ Downloaded", "news/today.json", $"to {saved} · 5 bytes");
         var request = Assert.Single(handler.Requests);
         Assert.Equal($"{Storage}/files/content?sellerId=1234567&path=news%2Ftoday.json&type=json", request.Uri.PathAndQuery);
         Assert.Equal("application/octet-stream", request.Header("Accept"));
@@ -331,7 +332,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(content, stdout.ToArray());
         Assert.Empty(run.Stdout);
-        Assert.Contains($"Downloaded 'news/today.json' ({content.Length} bytes).", run.Stderr, StringComparison.Ordinal);
+        AssertRow(run.Stderr, "✓ Downloaded", "news/today.json", $"{content.Length} bytes");
     }
 
     [Fact]
@@ -351,6 +352,32 @@ public sealed class GlobalStorageCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_CtrlCAtThePromptExitsQuietlyWith130AndSendsNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected."));
+        TextReader originalIn = Console.In;
+        var reader = new CtrlCReader(cancellation);
+        Console.SetIn(reader);
+        Run run;
+        try
+        {
+            run = await InvokeAsync(
+                handler, ["delete", .. Target, .. NewsFile], cancellationToken: cancellation.Token, interactive: true);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+
+        Assert.Equal(130, run.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(run.Stdout);
+        Assert.EndsWith("? Confirm     Delete the file?            [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Delete_WithConfirm_DeletesTheFileOfThatType()
     {
         // Only the status counts: the service's response repeats the path and type the request sent.
@@ -360,13 +387,19 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Empty(run.Stdout);
-        Assert.Contains("Deleted 'news/today.json' (json).", run.Stderr, StringComparison.Ordinal);
+        AssertRow(run.Stderr, "✓ Deleted", "news/today.json", "json");
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Delete, request.Method);
         Assert.Equal($"{Storage}/files?sellerId=1234567&path=news%2Ftoday.json&type=json", request.Uri.PathAndQuery);
     }
 
     /// <summary>A configuration status response that resolved a title ID, whose configuration is <paramref name="primaryTitleId"/>'s.</summary>
+    /// <summary>Asserts that <paramref name="text"/> has a row with <paramref name="cells"/>, in columns.</summary>
+    private static void AssertRow(string text, params string[] cells) =>
+        Assert.Matches(
+            string.Join(" +", cells.Select(cell => Regex.Escape(cell))) + "\\r?$",
+            text.Split('\n').First(line => line.Contains(cells[0], StringComparison.Ordinal)));
+
     private static HttpResponseMessage Resolved(string primaryTitleId)
     {
         HttpResponseMessage response = RoutingHttpHandler.Json(SandboxStatus);
@@ -389,13 +422,14 @@ public sealed class GlobalStorageCommandTests : IDisposable
         Stream? stdoutStream = null,
         Stream? stdinStream = null,
         CancellationToken cancellationToken = default,
+        bool interactive = false,
         StringWriter? stderr = null)
     {
         RootCommand root = Program.BuildRootCommand();
         Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
         xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "global-storage"));
         xbl.Subcommands.Add(GlobalStorageCommandFactory.Create(
-            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, () => false),
+            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => interactive }),
             () => stdoutStream ?? throw new InvalidOperationException("No stdout stream is expected."),
             () => stdinStream ?? throw new InvalidOperationException("No stdin stream is expected.")));
         CommandErrorBoundary.Install(root);

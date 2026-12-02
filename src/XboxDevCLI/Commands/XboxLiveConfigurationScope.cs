@@ -104,9 +104,6 @@ internal sealed class XboxLiveConfigurationScope
         string.Equals(sandbox, TitleDraftSandbox, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(sandbox, TitleLiveSandbox, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The <c>--scope</c> value that names <paramref name="scope"/>.</summary>
-    public static string Name(XboxLiveScope scope) => Names[(int)scope];
-
     /// <summary>
     /// The scope a document request works on, from its document type and sandbox: the title scope for the
     /// title-wide draft (<c>ALL</c>), and for <c>HIDDEN</c> when reading what's live there. <c>HIDDEN</c>'s
@@ -152,7 +149,7 @@ internal sealed class XboxLiveConfigurationScope
             if (given.Length > 0)
             {
                 result.AddError(
-                    $"--scope {Name(scope)} uses {Describe(scope)}, so it takes no {Join(given, "or")}. Remove {Join(given, "and")}.");
+                    $"--scope {XboxLiveConfigurationScopes.Name(scope)} uses {Describe(scope)}, so it takes no {Join(given, "or")}. Remove {Join(given, "and")}.");
             }
         });
     }
@@ -325,5 +322,30 @@ internal sealed class XboxLiveConfigurationScope
                 XboxLiveScope.Title => ", title-wide",
                 _ => ", account",
             };
+
+        /// <summary>
+        /// This selection with <c>--sandbox-id ALL</c> or <c>HIDDEN</c> read as <c>--scope title</c>, since the
+        /// title-wide draft is kept in ALL and goes live through HIDDEN. Refuses the title's other sandbox,
+        /// HISTORY, saying to run <c>xbl config</c> <paramref name="command"/> with <c>--scope title</c>.
+        /// </summary>
+        public Selection WithTitleWideSandboxAsTitle(string command)
+        {
+            if (Scope != XboxLiveScope.Sandbox)
+            {
+                return this;
+            }
+
+            if (IsTitleWide(Sandbox))
+            {
+                return this with { Scope = XboxLiveScope.Title, Sandbox = null };
+            }
+
+            return XboxLiveConfigurationScopes.IsTitleSandbox(Sandbox!)
+                ? throw new InvalidOperationException(
+                    $"{Sandbox} holds the title's configuration, not one sandbox's. Run " +
+                    $"'{CliIdentity.CommandName} xbl config {command} --scope title " +
+                    $"{XboxPartnerCommandSupport.FormatConfigurationTarget(null, Scid, TitleId, sellerId: null)}'.")
+                : this;
+        }
     }
 }

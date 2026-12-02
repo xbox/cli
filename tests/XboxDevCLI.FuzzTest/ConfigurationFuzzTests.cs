@@ -27,10 +27,10 @@ public class ConfigurationFuzzTests
         var root = Program.BuildRootCommand();
         var parse = root.Parse(new[]
         {
+            "auth", "status",
             "--client-id", value,
             "--tenant-id", value,
             "--scopes", value,
-            "auth", "status",
         }, Program.NoResponseFileConfig);
 
         if (parse.Errors.Count > 0)
@@ -50,7 +50,7 @@ public class ConfigurationFuzzTests
         var value = ArgvSafe(text.Value);
         var root = Program.BuildRootCommand();
         var parse = root.Parse(
-            new[] { "--playfab-title-id", value, "auth", "status" },
+            new[] { "playfab", "title-data", "get", "--playfab-title-id", value },
             Program.NoResponseFileConfig);
 
         if (parse.Errors.Count > 0)

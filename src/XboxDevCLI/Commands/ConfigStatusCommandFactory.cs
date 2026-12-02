@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -33,7 +34,9 @@ internal static class ConfigStatusCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "One XBOX title's sandbox or title configuration, or the seller account's configuration.",
             Output:
-                "One JSON object by default: each document's state (draft-only, published-only, " +
+                "By default, the configuration's published and draft versions, its last publish, and each " +
+                "document whose draft differs from what's published, with what changed. With --output json, " +
+                "one JSON object: each document's state (draft-only, published-only, " +
                 "changed, or same) with its draft and published hashes; the draft and published versions " +
                 "and who saved or published them; the last publish under lastPublish; and, for a " +
                 "sandbox, what each save since the last publish changed. Table output shows one " +
@@ -42,11 +45,11 @@ internal static class ConfigStatusCommandFactory
                 "compares only those a publish to HIDDEN makes live.",
             Examples:
             [
-                "xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1",
-                "xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --output table",
+                "xbox xbl config status --sandbox-id XDKS.1",
+                "xbox xbl config status --sandbox-id XDKS.1 --output table",
                 "xbox xbl config status --title-id 1234ABCD --sandbox-id XDKS.1",
-                "xbox xbl config status --scope title --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                "xbox xbl config status --scope title --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table",
+                "xbox xbl config status --scope title",
+                "xbox xbl config status --scope title --output table",
                 "xbox xbl config status --scope account",
             ],
             LearnMore:
@@ -55,6 +58,7 @@ internal static class ConfigStatusCommandFactory
                 "A sandbox's status also lists the title documents that go live with the sandbox's own publish: dataplatformconfig, titlepriv, and nsal. --scope title lists every title document and compares the rest, which go live through a publish to HIDDEN.",
                 "config publish waits for the publish to finish by default. After --no-wait, or when its wait ends early, run config status until lastPublish.status settles. The account has no lastPublish: its draft is live when hasChanges is false.",
             ],
+            Terminal: XboxLiveTerminalViews.ConfigurationStatus,
             Table: XboxPartnerCommandSupport.ConfigurationStatusTableView));
         sellerOption.AddTo(command);
         scope.AddTo(command);
@@ -62,29 +66,8 @@ internal static class ConfigStatusCommandFactory
         {
             var output = OutputOptions.From(parseResult);
             var verbose = parseResult.GetValue(Program.VerboseOption);
-            XboxLiveConfigurationScope.Selection selected = await scope.SelectAsync(parseResult, sellerId: null);
-            XboxLiveScope selectedScope = selected.Scope;
-            string? sandbox = selected.Sandbox;
-            if (selectedScope == XboxLiveScope.Sandbox)
-            {
-                if (string.Equals(sandbox, XboxLiveConfigurationScope.TitleDraftSandbox, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(sandbox, XboxLiveConfigurationScope.TitleLiveSandbox, StringComparison.OrdinalIgnoreCase))
-                {
-                    // The title draft is kept in ALL and goes live through HIDDEN: both name the title scope.
-                    selectedScope = XboxLiveScope.Title;
-                    sandbox = null;
-                }
-                else if (XboxLiveConfigurationScopes.IsTitleSandbox(sandbox!))
-                {
-                    string title = selected.Scid is { } givenScid
-                        ? $"--scid {givenScid:D}"
-                        : $"--title-id {selected.TitleId}";
-                    Console.Error.WriteLine(
-                        $"{sandbox} holds the title's configuration, not one sandbox's. Run " +
-                        $"'{CliIdentity.CommandName} xbl config status --scope title {title}'.");
-                    return 1;
-                }
-            }
+            XboxLiveConfigurationScope.Selection selected =
+                (await scope.SelectAsync(parseResult, sellerId: null)).WithTitleWideSandboxAsTitle("status");
 
             try
             {
@@ -97,13 +80,13 @@ internal static class ConfigStatusCommandFactory
                 _ = XboxPartnerCommandSupport.ResolveBaseUrl(configuration);
                 long? sellerId = sellerOption.GetSellerId(parseResult);
 
-                Program.WriteVerbose(verbose, () => $"Get the {Describe(selectedScope, sandbox)} configuration status");
+                Program.WriteVerbose(verbose, () => $"Get the {Describe(selected.Scope, selected.Sandbox)} configuration status");
                 return await RunAsync(
                     client,
                     sellerId,
-                    selectedScope,
+                    selected.Scope,
                     selected.Scid,
-                    sandbox,
+                    selected.Sandbox,
                     output,
                     Console.Out,
                     Console.Error,
@@ -113,7 +96,8 @@ internal static class ConfigStatusCommandFactory
             }
             catch (Exception ex) when (IsReadFailure(ex, cancellationToken))
             {
-                return WriteFailure(ex, Console.Error, output.IsCompact, cancellationToken);
+                XboxPartnerCommandSupport.WriteUncertainCause(ex, Console.Error, cancellationToken);
+                return 1;
             }
         });
 
@@ -121,48 +105,14 @@ internal static class ConfigStatusCommandFactory
     }
 
     /// <summary>
-    /// Whether <see cref="WriteFailure"/> reports <paramref name="exception"/>: the service's refusal or
-    /// unreadable response, a timeout, or another failure the error boundary expects. Ctrl+C and bugs
-    /// reach the boundary instead.
+    /// Whether a failed read is reported with <see cref="XboxPartnerCommandSupport.WriteUncertainCause"/>:
+    /// the service's refusal or unreadable response, a timeout, or another failure the error boundary
+    /// expects. Ctrl+C and bugs reach the boundary instead.
     /// </summary>
     internal static bool IsReadFailure(Exception exception, CancellationToken cancellationToken) =>
         !cancellationToken.IsCancellationRequested
         && (exception is XboxPartnerApiException or XboxPartnerResponseException or OperationCanceledException
             || CommandErrorBoundary.IsExpected(exception));
-
-    /// <summary>
-    /// Reports a failed read on stderr and returns the exit code: a service error as its JSON, which
-    /// carries the correlation ID, and a timeout or any other expected failure as one line, after the
-    /// request's correlation ID when it has one. Ctrl+C isn't a failure
-    /// to report: callers let it through.
-    /// </summary>
-    internal static int WriteFailure(Exception exception, TextWriter stderr, bool compact, CancellationToken cancellationToken)
-    {
-        switch (exception)
-        {
-            case XboxPartnerApiException api:
-                stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(api, compact));
-                break;
-            case XboxPartnerResponseException { InnerException: OperationCanceledException } response:
-                XboxPartnerCommandSupport.WriteCorrelationId(response.CorrelationId, stderr);
-                stderr.WriteLine("Request timed out.");
-                break;
-            case XboxPartnerResponseException response:
-                XboxPartnerCommandSupport.WriteCorrelationId(response.CorrelationId, stderr);
-                stderr.WriteLine($"Request failed: {TerminalText.SingleLine(response.Message)}");
-                break;
-            case OperationCanceledException:
-                XboxPartnerCommandSupport.WriteCorrelationId(exception, stderr);
-                stderr.WriteLine("Request timed out.");
-                break;
-            default:
-                XboxPartnerCommandSupport.WriteCorrelationId(exception, stderr);
-                stderr.WriteLine($"Request failed: {TerminalText.SingleLine(exception.Message)}");
-                break;
-        }
-
-        return 1;
-    }
 
     /// <summary>
     /// Whether a description read failed in a way that only removes descriptions: the service
@@ -208,10 +158,14 @@ internal static class ConfigStatusCommandFactory
 
             foreach (string note in notes)
             {
-                stderr.WriteLine(note);
+                ErrorWriter.WriteWarning(note, stderr);
             }
 
-            if (output.TableView is not null)
+            if (output.IsTerminal)
+            {
+                ResultWriter.Write(JsonSerializer.Serialize(status, OutputJson), output, stdout, stderr, envelope: false);
+            }
+            else if (output.TableView is not null)
             {
                 var table = XboxPartnerTableFormatter.FormatConfigurationStatus(status, output.TableView);
                 foreach (string note in table.Notes)
@@ -232,7 +186,8 @@ internal static class ConfigStatusCommandFactory
         }
         catch (Exception ex) when (IsReadFailure(ex, cancellationToken))
         {
-            return WriteFailure(ex, stderr, output.IsCompact, cancellationToken);
+            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken);
+            return 1;
         }
     }
 
@@ -269,7 +224,6 @@ internal static class ConfigStatusCommandFactory
         // the reads can't mix two configurations.
         scid = resolved?.Scid ?? scid;
         sellerId ??= resolved?.SellerId;
-        titleId = scid is null ? titleId : null;
 
         XboxLiveConfigurationStatus status = ParseStatus(statusBody, scid);
         Task<XboxLiveLastPublish?> lastPublish = readLastPublish
@@ -283,35 +237,40 @@ internal static class ConfigStatusCommandFactory
 
         // The rest of a sandbox's reads don't depend on each other, so they run together. A failed
         // history read only removes descriptions; the others fail the status.
-        Task<XboxLiveConfigurationVersion?> titleDraft = GetTitleDraftAsync(client, sellerId, scid, titleId, cancellationToken);
-        Task<(XboxLiveConfigurationHistoryPage? Page, Exception? Failure)> history = ReadHistoryAsync();
+        Task<XboxLiveConfigurationVersion?> titleDraft = GetTitleDraftAsync(client, sellerId, scid, cancellationToken);
+        var entries = new List<XboxLiveHistoryEntry>();
+        bool morePages = false;
+        Task<Exception?> history = ReadHistoryAsync();
         await Task.WhenAll(lastPublish, titleDraft, history).ConfigureAwait(false);
         status = status with { LastPublish = await lastPublish.ConfigureAwait(false), TitleDraft = await titleDraft.ConfigureAwait(false) };
-        (XboxLiveConfigurationHistoryPage? page, Exception? failure) = await history.ConfigureAwait(false);
-        if (page is null)
+        if (await history.ConfigureAwait(false) is { } failure)
         {
             return (
                 XboxLiveChangeDescriptions.WithoutDescriptions(status),
-                status.HasChanges ? [$"Change descriptions are unavailable. {DescribeFailure(failure!)}"] : []);
+                status.HasChanges ? [$"Change descriptions are unavailable. {DescribeFailure(failure)}"] : []);
         }
 
-        return XboxLiveChangeDescriptions.Describe(status, page);
+        return XboxLiveChangeDescriptions.Describe(status, entries, wholeHistory: !morePages);
 
-        async Task<(XboxLiveConfigurationHistoryPage?, Exception?)> ReadHistoryAsync()
+        // Reads the newest page of the history: the listing asks whether to stop only when another page follows.
+        async Task<Exception?> ReadHistoryAsync()
         {
             try
             {
-                return (ParseHistory(await client.GetXboxLiveConfigurationHistoryAsync(
+                await client.GetXboxLiveConfigurationHistoryEntriesAsync(
                         sellerId,
                         scid!.Value,
                         sandbox!,
                         XboxLiveChangeDescriptions.HistoryPageSize,
-                        cancellationToken)
-                    .ConfigureAwait(false)), null);
+                        entries.Add,
+                        cancellationToken,
+                        stop: () => morePages = true)
+                    .ConfigureAwait(false);
+                return null;
             }
             catch (Exception ex) when (IsDescriptionFailure(ex, cancellationToken))
             {
-                return (null, ex);
+                return ex;
             }
         }
     }
@@ -368,12 +327,11 @@ internal static class ConfigStatusCommandFactory
         XboxPartnerClient client,
         long? sellerId,
         Guid? scid,
-        string? titleId,
         CancellationToken cancellationToken)
     {
         XboxLiveConfigurationGetResponse title = XboxPartnerCommandSupport.DeserializeResponse<XboxLiveConfigurationGetResponse>(
             await client.GetXboxLiveConfigurationStatusAsync(
-                    sellerId, XboxLiveScope.Title, scid, null, cancellationToken, titleId)
+                    sellerId, XboxLiveScope.Title, scid, null, cancellationToken)
                 .ConfigureAwait(false),
             "configuration status");
         return title.WorkingVersion is null
@@ -382,21 +340,6 @@ internal static class ConfigStatusCommandFactory
     }
 
     internal sealed record PublishStatus(string? Status, string? JobId, string? StatusMessage);
-
-    private static XboxLiveConfigurationHistoryPage ParseHistory(string response)
-    {
-        XboxLiveConfigurationHistoryPage history =
-            XboxPartnerCommandSupport.DeserializeResponse<XboxLiveConfigurationHistoryPage>(
-                response,
-                "configuration history");
-        if (history.Entries is null
-            || history.Entries.Any(entry => entry is null || (entry.Documents?.Any(document => document is null) ?? false)))
-        {
-            throw new InvalidDataException("The configuration history response must contain an entries array of objects.");
-        }
-
-        return history;
-    }
 
     /// <summary>
     /// Reads one configuration set's status from the service's answer. Who saved and published
@@ -464,7 +407,8 @@ internal static class ConfigStatusCommandFactory
                     : document with { State = null, PublishedHash = null, PublishesWith = XboxLiveConfigurationScopes.Sandbox };
     }
 
-    private static string Describe(XboxLiveScope scope, string? sandbox) => scope switch
+    /// <summary>What a status or comparison reads, for its progress line and --verbose: the sandbox, the title, or the account.</summary>
+    internal static string Describe(XboxLiveScope scope, string? sandbox) => scope switch
     {
         XboxLiveScope.Sandbox => sandbox!,
         XboxLiveScope.Title => "title",

@@ -29,8 +29,15 @@ Most commands on this page are Experimental, so their options and output might c
 A playtest runs in the RETAIL sandbox. If the build uses XBOX sign-in or other XBOX services,
 follow [Use XBOX services in a playtest](xbox-services-in-a-playtest.md) first.
 
-The examples use the Store ID `9N0000000000`. Find your game's Store ID with
-`xbox game list --output table`.
+The examples use the XBOX title ID `1234ABCD` and the Store ID `9N0000000000`. To find your game's
+IDs, run `xbox game list`. Save the title ID, so the `package` commands below find
+the game without it:
+
+```bash
+xbox context set title-id 1234ABCD
+```
+
+The commands that change something still name the game, so you can see which one they change.
 
 ## 1. Upload a package
 
@@ -46,17 +53,16 @@ covers the other package formats. Partner Center then processes the package, whi
 while. To check on it:
 
 ```bash
-xbox package list --store-id 9N0000000000 --output table
+xbox package list
 ```
 
-The package is ready when `STATE` is `Processed`, `ERRORS` is `0`, and `PLAYTEST` is `true`.
-Note its `PACKAGE ID`.
+The package is ready when `PLAYTEST` is `Ready`. Note its `PACKAGE ID`.
 
-If `STATE` is `ProcessFailed`, `ERRORS` isn't `0`, or `PLAYTEST` stays `false`, read the
-package's `validationItems` in JSON:
+If `STATE` is `ProcessFailed`, or `PLAYTEST` shows errors or `Not available`, read the package's
+`validationItems` in JSON:
 
 ```bash
-xbox package list --store-id 9N0000000000
+xbox package list --output json
 ```
 
 Then check the package requirements in
@@ -75,15 +81,15 @@ Experimental [`audience create`](commands/audience.md#creating-an-audience) comm
 xbox audience create --name "Nod Arena testers" --members-file testers.txt
 ```
 
-Note the audience's `id` for when you add it to the playtest.
+Note the audience's `Audience ID` for when you add it to the playtest.
 
 ## 3. Create the playtest
 
-If you created the audience with `audience create`, use the `id` it printed. If you created the
-group in Partner Center, find its `ID`:
+If you created the audience with `audience create`, use the `Audience ID` it printed. If you
+created the group in Partner Center, find its `AUDIENCE ID`:
 
 ```bash
-xbox audience list --output table
+xbox audience list
 ```
 
 If `xbox audience list` times out, a [known issue](known-issues.md#xbox-audience-list-can-time-out),
@@ -94,35 +100,39 @@ it without publishing.
 Create the playtest:
 
 ```bash
-xbox playtest create --store-id 9N0000000000 --name "Nod Arena playtest" --start 2026-12-01 --end 2026-12-15 --pc-package-id 11111111-2222-3333-4444-555555555555 --audience-id 1152921504606846976
+xbox playtest create --title-id 1234ABCD --name "Nod Arena playtest" --start 2026-12-01 --end 2026-12-15 --pc-package-id 11111111-2222-3333-4444-555555555555 --audience-id 1152921504606846976
 ```
 
 - `--pc-package-id` takes the package ID from step 1. Use `--console-package-id` for a console
   package.
 - `--audience-id` takes the audience's ID. Repeat it to add more audiences.
 - Testers can install the playtest from `--start` until `--end`. A date without a time means
-  midnight UTC.
+  midnight UTC. To give a length instead of an end date, pass `--duration 2w` in place of `--end`.
 
-The command asks before it creates the playtest, then prints it as JSON. Note the playtest's ID,
-which is `playtestId` under `details`.
+The command asks before it creates the playtest, then prints it. The last line, after
+`Next:`, is the command that publishes it.
 
 If the command exits with `3`, it couldn't tell whether the playtest was created. Retry with the
 command it prints, which won't create a second playtest.
 
 ## 4. Publish it
 
-Publish the playtest with the ID from step 3:
+Publish the playtest by its name:
 
 ```bash
-xbox playtest publish 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
+xbox playtest publish "Nod Arena playtest" --title-id 1234ABCD
 ```
+
+If the game has more than one playtest with that name, the command lists them and publishes
+nothing. Publish with the command after `Next:` in step 3 instead, which names the playtest by its
+ID.
 
 The command waits until the playtest is `Live`, or `Scheduled` if its start date hasn't come yet,
 and exits with `0`. Other exit codes mean the playtest isn't published yet:
 
 | Exit code | Meaning |
 | --- | --- |
-| 1 | Partner Center's checks failed, for example because the playtest has no package, audience, or age ratings. Nothing is published. Fix the checks the command lists, and publish again. |
+| 1 | Nothing is published: the name didn't match exactly one playtest, or Partner Center's checks failed, for example because the playtest has no package, audience, or age ratings. Follow what the command lists, and publish again. |
 | 2 | The publish failed. |
 | 3 | The outcome is unknown. Check the playtest with `xbox playtest get` before you publish again. |
 | 4 | The playtest is still publishing after 5 minutes. Check on it later with `xbox playtest get`. |
@@ -151,6 +161,5 @@ You can upload packages from continuous integration (CI) pipelines with a servic
 `xbox playtest` commands don't accept a service principal yet, so they need a signed-in user. See
 [Automation (service principal) authentication](authentication.md#automation-service-principal-authentication).
 
-In a script that runs while you're signed in, pass `--confirm` to `playtest create` and
-`playtest publish`, because without a terminal they can't ask you, and make no change. To wait
-longer than 5 minutes for a publish, pass `--timeout`.
+Without a terminal, `playtest create` and `playtest publish` can't ask you, so they make no
+change unless you pass `--confirm`. A publish waits up to 5 minutes; `--timeout` changes that.

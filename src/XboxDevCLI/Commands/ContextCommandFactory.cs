@@ -11,6 +11,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -95,8 +96,8 @@ internal static class ContextCommandFactory
             SafetyDetails: "Makes no network request.",
             Scope: "The profiles saved for the signed-in account.",
             Output:
-                "JSON by default: a profiles array with each profile's name, starting with "
-                + "'default'. Table output has a NAME column.",
+                "The profiles, a row each, starting with 'default'. --output json writes a "
+                + "profiles array with each profile's name. Table output has a NAME column.",
             Examples:
             [
                 "xbox context profile list",
@@ -105,9 +106,10 @@ internal static class ContextCommandFactory
             LearnMore:
             [
                 "A profile is created by the first value saved to it, for example "
-                + "'xbox --profile test context set playfab-title-id ABC12'.",
+                + "'xbox context set playfab-title-id ABC12 --profile test'.",
             ],
-            Table: ProfileTableView));
+            Table: ProfileTableView,
+            Terminal: TerminalView.Collection("profiles", "profile", TerminalColumn.Of("NAME", "name", 64))));
         list.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
             RefuseInAutomation(parseResult);
@@ -129,8 +131,8 @@ internal static class ContextCommandFactory
             SafetyDetails: "Makes no network request.",
             Scope: "The profile's values saved for the signed-in account, on every endpoint.",
             Output:
-                "JSON by default: a profiles array with the deleted profile. Table output has a "
-                + "NAME column.",
+                "The deleted profile. --output json writes a profiles array with the deleted "
+                + "profile. Table output has a NAME column.",
             Examples:
             [
                 "xbox context profile delete test",
@@ -138,25 +140,29 @@ internal static class ContextCommandFactory
             LearnMore:
             [
                 "The default profile can't be deleted; "
-                + "'xbox --profile default context unset --all' clears it.",
+                + "'xbox context unset --all --profile default' clears it.",
             ],
-            Table: ProfileTableView));
+            Table: ProfileTableView,
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Deleted",
+                Subject(FirstName(context.Payload, "profiles")),
+                "Profile and its saved values"))));
         delete.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
             RefuseInAutomation(parseResult);
             var name = parseResult.GetValue(nameArgument)!;
             if (ContextProfiles.Validate(name) is { } problem)
             {
-                Console.Error.WriteLine($"The profile name {problem}.");
+                XboxPartnerCommandSupport.WriteError($"The profile name {problem}.");
                 return 1;
             }
 
             var profile = ContextProfiles.Normalize(name)!;
             if (profile == ContextProfiles.Default)
             {
-                Console.Error.WriteLine(
+                XboxPartnerCommandSupport.WriteError(
                     "The default profile can't be deleted. Run "
-                    + $"'{ContextProfiles.ContextCommand(ContextProfiles.Default)} unset --all' to "
+                    + $"'{ContextProfiles.ContextCommand(ContextProfiles.Default, "unset --all")}' to "
                     + "clear it.");
                 return 1;
             }
@@ -165,7 +171,7 @@ internal static class ContextCommandFactory
                 authFactory(parseResult), cancellationToken);
             if (!await storeFactory().RemoveAllAsync(identity, profile, cancellationToken))
             {
-                Console.Error.WriteLine(ContextProfiles.NotFoundMessage(profile));
+                XboxPartnerCommandSupport.WriteError(ContextProfiles.NotFoundMessage(profile));
                 return 1;
             }
 
@@ -177,7 +183,7 @@ internal static class ContextCommandFactory
         group.Subcommands.Add(list);
         group.Subcommands.Add(delete);
         return group.WithMetadata(new CommandMetadata(
-            Scope: "Named sets of saved context. Pick one for any command with --profile <name>."));
+            Scope: "Named sets of saved context. Pick one with --profile <name> on a command that uses saved context."));
     }
 
     /// <summary>
@@ -192,8 +198,9 @@ internal static class ContextCommandFactory
             Safety: CommandSafety.ReadOnly,
             SafetyDetails: "Makes no network request and needs no sign-in.",
             Output:
-                "JSON by default: a keys array with each key's name and the command groups that use "
-                + "it. Table output has KEY and USED BY columns.",
+                "The keys, a row each, with the command groups that use them. --output json writes "
+                + "a keys array with each key's name and usedBy. Table output has KEY and USED BY "
+                + "columns.",
             Examples:
             [
                 "xbox context key list",
@@ -204,7 +211,12 @@ internal static class ContextCommandFactory
                 "Each key is the name of an option commands take as a context value, and only these "
                 + "can be saved with 'context set'.",
             ],
-            Table: KeyTableView));
+            Table: KeyTableView,
+            Terminal: TerminalView.Collection(
+                "keys",
+                "key",
+                TerminalColumn.Of("KEY", "name", 24),
+                TerminalColumn.Of("USED BY", "usedBy", 60))));
         list.SetAction(parseResult =>
         {
             var root = parseResult.RootCommandResult.Command;
@@ -231,7 +243,7 @@ internal static class ContextCommandFactory
         Func<ContextStore> storeFactory)
     {
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("get", "Show the saved context values");
+        var command = new Command("get", "Show the saved context values").ReadsProfile();
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
@@ -239,14 +251,15 @@ internal static class ContextCommandFactory
                 "The context saved for the signed-in account, in the profile --profile or "
                 + "XBOX_PROFILE selects.",
             Output:
-                "JSON by default: the signed-in account (null when signed out), the profile, and a "
-                + "values array of key and value (null when nothing is saved). Table output has "
-                + "KEY and VALUE columns.",
+                "The signed-in account, the profile, and each key's saved value, or - when "
+                + "nothing is saved. --output json writes the account (null when signed out), the "
+                + "profile, and a values array of key and value (null when nothing is saved). "
+                + "Table output has KEY and VALUE columns.",
             Examples:
             [
                 "xbox context get",
                 "xbox context get --output table",
-                "xbox --profile test context get",
+                "xbox context get --profile test",
             ],
             LearnMore:
             [
@@ -254,7 +267,8 @@ internal static class ContextCommandFactory
                 + "variable, before a saved value; run it with --verbose to see which it used.",
                 "Makes no network request. Signed out, it still succeeds and shows no values.",
             ],
-            Table: TableView));
+            Table: TableView,
+            Terminal: TerminalView.Rows(context => SavedValues(context.Payload))));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
@@ -325,7 +339,7 @@ internal static class ContextCommandFactory
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
         var command = new Command(
             "set",
-            "Save a value that later commands use when no flag names it");
+            "Save a value that later commands use when no flag names it").ReadsProfile();
         command.Arguments.Add(keyArgument);
         command.Arguments.Add(valueArgument);
         command.Options.Add(baseUrlOption);
@@ -336,13 +350,14 @@ internal static class ContextCommandFactory
                 "Saved for the signed-in account, in the profile --profile or XBOX_PROFILE selects, "
                 + "and for the host and port of the endpoint the value belongs to.",
             Output:
-                "JSON by default: the profile and a values array with the saved key and value. "
-                + "Table output has KEY and VALUE columns.",
+                "The saved key, its value, and the profile. --output json writes the profile and "
+                + "a values array with the saved key and value. Table output has KEY and VALUE "
+                + "columns.",
             Examples:
             [
                 "xbox context set seller-id 1234567",
                 "xbox context set playfab-title-id ABC12",
-                "xbox --profile test context set playfab-title-id DEF34",
+                "xbox context set playfab-title-id DEF34 --profile test",
             ],
             LearnMore:
             [
@@ -352,7 +367,14 @@ internal static class ContextCommandFactory
                 "Saving to a named profile creates it.",
                 "A command's own flag, and the option's XBOX_ variable, still win over the saved value.",
             ],
-            Table: TableView));
+            Table: TableView,
+            Terminal: TerminalView.Outcome(
+                context => StatusRow.Done("Saved", Subject(FirstValue(context.Payload, "key"))),
+                context =>
+                [
+                    StatusRow.Field("Value", FirstValue(context.Payload, "value")),
+                    StatusRow.Field("Profile", Text(context.Payload, "profile")),
+                ])));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
@@ -363,7 +385,7 @@ internal static class ContextCommandFactory
             var key = name.Trim().ToLowerInvariant();
             if (!keys.Contains(key))
             {
-                Console.Error.WriteLine(
+                XboxPartnerCommandSupport.WriteError(
                     $"Unknown context key '{name}'. Valid keys: {string.Join(", ", keys.Select(known => known.Key))}.");
                 return 1;
             }
@@ -375,7 +397,7 @@ internal static class ContextCommandFactory
                     .FirstOrDefault(error => error is not null);
             if (problem is not null)
             {
-                Console.Error.WriteLine(problem);
+                XboxPartnerCommandSupport.WriteError(problem);
                 return 1;
             }
 
@@ -410,7 +432,7 @@ internal static class ContextCommandFactory
                 + "endpoint, including keys saved by newer CLI versions.",
         };
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("unset", "Remove saved values");
+        var command = new Command("unset", "Remove saved values").ReadsProfile();
         command.Arguments.Add(keysArgument);
         command.Options.Add(allOption);
         command.Options.Add(baseUrlOption);
@@ -420,8 +442,8 @@ internal static class ContextCommandFactory
                 "The context saved for the signed-in account, in the profile --profile or "
                 + "XBOX_PROFILE selects. Flags and environment variables are unaffected.",
             Output:
-                "JSON by default: the profile and the removed keys, with null values. Table "
-                + "output has KEY and VALUE columns.",
+                "The removed keys and the profile. --output json writes the profile and the "
+                + "removed keys, with null values. Table output has KEY and VALUE columns.",
             Examples:
             [
                 "xbox context unset seller-id",
@@ -431,7 +453,14 @@ internal static class ContextCommandFactory
             [
                 "Removing a value that isn't saved succeeds and changes nothing.",
             ],
-            Table: TableView));
+            Table: TableView,
+            Terminal: TerminalView.Outcome(
+                context => StatusRow.Done(
+                    "Removed",
+                    Subject(context.ParseResult?.GetValue(allOption) == true
+                        ? "All saved values"
+                        : Line.Join(Values(context.Payload).Select(value => (Line?)Text(value, "key"))))),
+                context => [StatusRow.Field("Profile", Text(context.Payload, "profile"))])));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
@@ -443,7 +472,7 @@ internal static class ContextCommandFactory
             var validNames = string.Join(", ", known.Select(key => key.Key));
             if (all == (names.Length > 0))
             {
-                Console.Error.WriteLine(all
+                XboxPartnerCommandSupport.WriteError(all
                     ? "Pass key names or --all, not both."
                     : $"Name a key to remove ({validNames}), or pass --all.");
                 return 1;
@@ -455,7 +484,7 @@ internal static class ContextCommandFactory
                 var key = name.Trim().ToLowerInvariant();
                 if (!known.Contains(key))
                 {
-                    Console.Error.WriteLine($"Unknown context key '{name}'. Valid keys: {validNames}.");
+                    XboxPartnerCommandSupport.WriteError($"Unknown context key '{name}'. Valid keys: {validNames}.");
                     return 1;
                 }
 
@@ -473,7 +502,7 @@ internal static class ContextCommandFactory
             if (profile != ContextProfiles.Default
                 && !await store.HasProfileAsync(identity, profile, cancellationToken))
             {
-                Console.Error.WriteLine(ContextProfiles.NotFoundMessage(profile));
+                XboxPartnerCommandSupport.WriteError(ContextProfiles.NotFoundMessage(profile));
                 return 1;
             }
 
@@ -614,10 +643,19 @@ internal static class ContextCommandFactory
         Write(payload, parseResult);
     }
 
-    /// <summary>Writes <paramref name="payload"/> as JSON, or as the command's declared table.</summary>
+    /// <summary>
+    /// Writes <paramref name="payload"/> as the command's terminal view, as JSON, or as its declared
+    /// table.
+    /// </summary>
     private static void Write(object payload, ParseResult parseResult)
     {
         var output = OutputOptions.From(parseResult);
+        if (output.IsTerminal)
+        {
+            ResultWriter.Write(JsonSerializer.Serialize(payload, CompactJson), output, Console.Out, Console.Error, envelope: false);
+            return;
+        }
+
         Console.WriteLine(output.TableView is { } view
             ? TableFormatter.Format(JsonSerializer.SerializeToElement(payload, IndentedJson), view)
             : JsonSerializer.Serialize(payload, output.IsCompact ? CompactJson : IndentedJson));
@@ -639,6 +677,42 @@ internal static class ContextCommandFactory
             return XboxPartnerCommandSupport.WriteLocalError(exception);
         }
     }
+
+    /// <summary>
+    /// <c>context get</c>'s rows: the account and profile, then each key with its saved value, or
+    /// <c>-</c> when nothing is saved.
+    /// </summary>
+    private static IEnumerable<StatusRow> SavedValues(JsonElement payload)
+    {
+        yield return StatusRow.Field(
+            "Account",
+            TerminalValues.Read(payload, "account.username") is { ValueKind: JsonValueKind.String } username
+                ? Subject(TerminalValues.Text(username))
+                : "Not signed in");
+        yield return StatusRow.Field("Profile", Text(payload, "profile"));
+        foreach (var value in Values(payload))
+        {
+            yield return StatusRow.Field(Text(value, "key").ToPlainText(), Text(value, "value"));
+        }
+    }
+
+    private static IEnumerable<JsonElement> Values(JsonElement payload) =>
+        TerminalValues.Read(payload, "values") is { ValueKind: JsonValueKind.Array } values ? values.EnumerateArray() : [];
+
+    private static Line FirstValue(JsonElement payload, string property) =>
+        Values(payload).Select(value => Text(value, property)).FirstOrDefault() ?? TerminalValues.Missing;
+
+    private static Line FirstName(JsonElement payload, string collection) =>
+        TerminalValues.Read(payload, collection) is { ValueKind: JsonValueKind.Array } items && items.GetArrayLength() > 0
+            ? Text(items[0], "name")
+            : TerminalValues.Missing;
+
+    private static Line Text(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
+            ? TerminalValues.Text(value)
+            : TerminalValues.Missing;
+
+    private static Line Subject(Line line) => line.In(StyleNames.GridValueSubject);
 
     private sealed record ContextRow(string Key, string? Value);
 

@@ -8,6 +8,7 @@ using Microsoft.Identity.Client;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -39,6 +40,51 @@ public class XboxPartnerCommandTests
         Assert.Contains("The request was throttled. Try again in 30 seconds.", result.Stderr, StringComparison.Ordinal);
     }
 
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task SellerList_ShowsEachSellerByDefault()
+    {
+        var client = new FakeXboxPartnerClient
+        {
+            SellersResponse = """{"sellers":[{"sellerId":"1234567","name":"Nod Publishers"},{"sellerId":"7654321","name":"Lucerne Publishing"}],"isStub":false}""",
+        };
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(client, ["seller", "list"]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "NAME                SELLER ID",
+                "Nod Publishers      1234567",
+                "Lucerne Publishing  7654321",
+                string.Empty,
+                "2 sellers"),
+            result.Stdout);
+    }
+
+    [Fact]
+    public async Task GatewayFailure_IsARowNamingTheErrorWithARowPerDetail()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("""{"title":"Forbidden","detail":"Not one of your sellers."}"""),
+        };
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(new XboxPartnerHttpMessageHandler(response), ["seller", "list"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "✗ Error       The authenticated user or CLI application is not authorized for this request.",
+                "  Status      HTTP 403 (Forbidden)",
+                "  Detail      Not one of your sellers."),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
     [Fact]
     public async Task SellerList_AuthenticationFailurePrintsOnlyTheMessage()
     {
@@ -49,7 +95,7 @@ public class XboxPartnerCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal(exception.Message + Environment.NewLine, result.Stderr);
+        Assert.Equal("✗ Error       " + exception.Message + Environment.NewLine, result.Stderr);
     }
 
     /// <summary>
@@ -91,14 +137,13 @@ public class XboxPartnerCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Equal(
-            "Request failed: Schema type must be a non-empty path segment other than '.' or '..'. (Parameter 'schemaType')"
-                + Environment.NewLine,
-            result.Stderr);
+            "Request failed: Schema type must be a non-empty path segment other than '.' or '..'. (Parameter 'schemaType')",
+            TestAccountCommandTests.Row(result.Stderr, "Error"));
         Assert.Empty(handler.Requests);
     }
 
     /// <summary>
-    /// A request that times out is still reported by the command, after the correlation ID it was sent with.
+    /// A request that times out is still reported by the command, with the correlation ID it was sent with.
     /// </summary>
     [Theory]
     [InlineData("Request timed out.", "xbl", "config", "status", "--scid", Scid, "--sandbox-id", "XDKS.1")]
@@ -114,8 +159,8 @@ public class XboxPartnerCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         string correlationId = Assert.Single(Assert.Single(handler.Requests).Headers[XboxPartnerClient.CorrelationIdHeader]);
-        Assert.StartsWith(
-            $"x-ms-correlation-id: {correlationId}{Environment.NewLine}{reason}", result.Stderr, StringComparison.Ordinal);
+        Assert.StartsWith(reason, TestAccountCommandTests.Row(result.Stderr, "Error"), StringComparison.Ordinal);
+        Assert.Equal(correlationId, TestAccountCommandTests.Row(result.Stderr, "Correlation ID"));
     }
 
     /// <summary>A schema command writes a failure's message the way the error boundary does, without escape sequences.</summary>
@@ -127,8 +172,7 @@ public class XboxPartnerCommandTests
         var result = await InvokeAsync(handler, ["xbl", "schema", "get", "--type", "userstats"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.EndsWith(
-            $"Request failed: The connection was reset.[2J{Environment.NewLine}", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal("Request failed: The connection was reset.[2J", TestAccountCommandTests.Row(result.Stderr, "Error"));
     }
 
     /// <summary>A schema list that isn't the JSON expected is an unreadable response, reported as a failed request.</summary>
@@ -143,7 +187,7 @@ public class XboxPartnerCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.StartsWith("Request failed: ", result.Stderr, StringComparison.Ordinal);
+        Assert.StartsWith("Request failed: ", TestAccountCommandTests.Row(result.Stderr, "Error"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -159,7 +203,7 @@ public class XboxPartnerCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Equal("The request timed out." + Environment.NewLine, result.Stderr);
+        Assert.Equal("✗ Error       The request timed out." + Environment.NewLine, result.Stderr);
     }
 
     [Theory]
@@ -180,9 +224,11 @@ public class XboxPartnerCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.StartsWith(
-            "x-ms-correlation-id: sent-correlation" + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
-        Assert.Contains(timeout ? "The request timed out." : "The connection was reset.", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            Lines(
+                $"✗ Error           {(timeout ? "The request timed out." : "The connection was reset.")}",
+                "  Correlation ID  sent-correlation"),
+            result.Stderr);
     }
 
     [Theory]
@@ -303,7 +349,7 @@ public class XboxPartnerCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(
-            """{"detail":"Seller id has an invalid format."}""",
+            """"detail": "Seller id has an invalid format."""",
             result.Stderr,
             StringComparison.Ordinal);
     }

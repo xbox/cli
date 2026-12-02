@@ -2,10 +2,12 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Text.Json;
 using XboxDevCLI.Output;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -71,6 +73,13 @@ internal static class CloudScriptClassicCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetCloudScriptRevisionPath],
+            Output: "The revision's version and number, whether it's published, when it was created, and its files. "
+                + "--output json writes the response as JSON, with each file's contents.",
+            Terminal: TerminalView.Record(
+                new TerminalField("Revision", string.Empty, RevisionName, Subject: true),
+                new TerminalField("Published", nameof(GetCloudScriptRevisionResult.IsPublished)),
+                new TerminalField("Created", nameof(GetCloudScriptRevisionResult.CreatedAt), TerminalValues.Time),
+                new TerminalField("Files", nameof(GetCloudScriptRevisionResult.Files), FileNames)),
             Examples:
             [
                 "xbox playfab cloudscript classic revision get",
@@ -109,19 +118,23 @@ internal static class CloudScriptClassicCommandFactory
             WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
                 RunListVersionsAsync(client, output, stdout, stderr, cancellationToken)));
 
+        var table = new TableView(
+            nameof(GetCloudScriptVersionsResult.Versions),
+            [
+                new TableColumn("VERSION", nameof(CloudScriptVersionStatus.Version), 10),
+                new TableColumn("PUBLISHED REVISION", nameof(CloudScriptVersionStatus.PublishedRevision), 20),
+                new TableColumn("LATEST REVISION", nameof(CloudScriptVersionStatus.LatestRevision), 18),
+            ]);
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetCloudScriptVersionsPath],
+            Output: "A row for each version, with its published and latest revisions. "
+                + "--output json writes the response as JSON.",
+            Terminal: TerminalView.List(table, "version"),
             Examples:
             [
                 "xbox playfab cloudscript classic version list --output table",
             ],
-            Table: new TableView(
-                nameof(GetCloudScriptVersionsResult.Versions),
-                [
-                    new TableColumn("VERSION", nameof(CloudScriptVersionStatus.Version), 10),
-                    new TableColumn("PUBLISHED REVISION", nameof(CloudScriptVersionStatus.PublishedRevision), 20),
-                    new TableColumn("LATEST REVISION", nameof(CloudScriptVersionStatus.LatestRevision), 18),
-                ])));
+            Table: table));
     }
 
     /// <summary>
@@ -171,6 +184,12 @@ internal static class CloudScriptClassicCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdateCloudScriptPath],
+            Output: "The new revision's version and number, and whether it's published. "
+                + "--output json writes the response as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Created",
+                RevisionName(context.Payload).In(StyleNames.GridValueSubject),
+                context.ParseResult?.GetValue(publishOption) == true ? "Published" : "Not published")),
             Examples:
             [
                 "xbox playfab cloudscript classic revision create --file main.js --playfab-title-id ABC123",
@@ -197,7 +216,7 @@ internal static class CloudScriptClassicCommandFactory
     {
         if (!File.Exists(filePath))
         {
-            stderr.WriteLine($"Error: File not found: {filePath}");
+            ErrorWriter.WriteMessage($"File not found: {filePath}", stderr);
             return 1;
         }
 
@@ -245,6 +264,15 @@ internal static class CloudScriptClassicCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [SetPublishedRevisionPath],
+            Output: "The revision now published. --output json writes the response, which is empty, as JSON.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                "Published",
+                Line.Styled(
+                    context.ParseResult is { } parseResult
+                        ? $"Version {parseResult.GetValue(versionOption)} revision {parseResult.GetValue(revisionOption)}"
+                        : "Revision",
+                    StyleNames.GridValueSubject),
+                "Live for players")),
             Examples:
             [
                 "xbox playfab cloudscript classic revision publish --version 1 --revision 3 --playfab-title-id ABC123",
@@ -275,4 +303,19 @@ internal static class CloudScriptClassicCommandFactory
 
         return RunAsync(client, SetPublishedRevisionPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
     }
+
+    /// <summary>A revision by its version and number, as in <c>Version 1 revision 3</c>.</summary>
+    private static Line RevisionName(JsonElement revision) =>
+        Line.Plain(
+            $"Version {Number(revision, nameof(GetCloudScriptRevisionResult.Version))} " +
+            $"revision {Number(revision, nameof(GetCloudScriptRevisionResult.Revision))}");
+
+    private static string Number(JsonElement element, string property) =>
+        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.Number } value ? value.GetRawText() : "-";
+
+    private static Line FileNames(JsonElement files) =>
+        files.ValueKind == JsonValueKind.Array && files.GetArrayLength() > 0
+            ? Line.Join(files.EnumerateArray().Select(file =>
+                (Line?)(TerminalValues.Read(file, nameof(CloudScriptFile.Filename)) is { } name ? TerminalValues.Text(name) : TerminalValues.Missing)))
+            : TerminalValues.Missing;
 }

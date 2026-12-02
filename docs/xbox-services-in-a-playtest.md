@@ -19,7 +19,15 @@ Do these steps once, before you [create the playtest](first-playtest.md):
 4. [Publish the configuration to RETAIL](#4-publish-the-configuration-to-retail).
 
 The examples use the XBOX title ID `1234ABCD` and a development sandbox, `XDKS.1`, that holds
-the configuration the build was tested with.
+the configuration the build was tested with. Save the title ID, so the commands that only read
+configuration don't need `--title-id`:
+
+```bash
+xbox context set title-id 1234ABCD
+```
+
+The `config publish` commands still name `--title-id`, so the command you review before a publish
+shows which title it changes.
 
 ## 1. Get Full XBOX services
 
@@ -72,11 +80,11 @@ If the playtest runs past the release, end the embargo at the release. Select
 **Allow Multiplayer Invites in Embargo** if testers invite each other to multiplayer sessions.
 See [Configure embargo date](https://docs.xbox.com/publishing/game-publishing/tutorial-xbox-managed/how-to-configure-xbox-services#configure-embargo-date).
 
-The embargo is a title-wide setting, so it applies to every sandbox. To check it, download the
-title-wide configuration:
+The embargo is a title-wide setting, saved in the title draft. To check it, download the
+title draft:
 
 ```bash
-xbox xbl config download --title-id 1234ABCD --scope title --view draft --dest xbox-config-title
+xbox xbl config download --scope title --view draft --dest xbox-config-title
 ```
 
 `productdeveloper.xml` holds the embargo:
@@ -86,32 +94,14 @@ xbox xbl config download --title-id 1234ABCD --scope title --view draft --dest x
 <EmbargoInvitesEnabled>true</EmbargoInvitesEnabled>
 ```
 
-The embargo goes live when the title-wide configuration is published. If Partner Center shows
-unpublished changes, publish them there, or with `--scope title`:
-
-> [!WARNING]
-> A title-wide publish publishes every pending title-wide change, not only the embargo, and those
-> changes reach RETAIL too. Review the pending changes first.
-
-```bash
-xbox xbl config publish --title-id 1234ABCD --scope title
-```
-
-The command asks before it publishes. See
-[Title-wide publishing](commands/xbl.md#title-wide-publishing).
-
-`config publish` waits for the publish, and exits 0 only when it succeeded. Before you publish to
-RETAIL, make sure the title-wide publish succeeded. If the command stopped waiting first, check
-that `lastPublish` shows it succeeded:
-
-```bash
-xbox xbl config status --title-id 1234ABCD --scope title
-```
+The embargo takes effect only when you publish to RETAIL, in the next step. Saving the date, or a
+title-wide publish, doesn't apply it. See [Embargo](xbox-services-settings.md#embargo).
 
 ## 4. Publish the configuration to RETAIL
 
 Publish the development sandbox's configuration straight to RETAIL. RETAIL doesn't require a
-publish to CERT first, or certification.
+publish to CERT first, or certification. This publish applies the embargo from step 3, and makes
+the rest of the development sandbox's configuration, achievements included, live in RETAIL.
 
 > [!WARNING]
 > A RETAIL publish is live for players as soon as it finishes, and published achievements can't
@@ -124,7 +114,7 @@ xbox xbl config publish --title-id 1234ABCD --source-sandbox-id XDKS.1 --sandbox
 ```
 
 If validation shows the `FirstRetailPublishWithoutEffectiveEmbargo` warning, no embargo is in
-effect yet. Finish [step 3](#3-set-the-embargo), including the title-wide publish.
+effect yet. Finish [step 3](#3-set-the-embargo) before you publish.
 
 Publishing from `XDKS.1` replaces RETAIL's working documents that have the same names, and
 RETAIL's global title storage files, deleting any files only RETAIL holds. See
@@ -136,11 +126,11 @@ When the validation is clean, publish. The command describes the publish and ask
 xbox xbl config publish --title-id 1234ABCD --source-sandbox-id XDKS.1 --sandbox-id RETAIL
 ```
 
-The command waits until the publish finishes. If it stopped waiting first, check `lastPublish`
+The command waits until the publish finishes. If it stopped waiting first, check `Last publish`
 until the publish finishes:
 
 ```bash
-xbox xbl config status --title-id 1234ABCD --sandbox-id RETAIL
+xbox xbl config status --sandbox-id RETAIL
 ```
 
 Then [create and publish the playtest](first-playtest.md).

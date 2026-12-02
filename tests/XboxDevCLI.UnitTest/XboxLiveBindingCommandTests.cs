@@ -7,7 +7,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -111,7 +113,7 @@ public class XboxLiveBindingCommandTests
     {
         var handler = Handler(Response(Binding("1234ABCD", "Success")));
         var dependencies = new XboxPartnerJobDependencies(
-            (_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, () => true);
+            (_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => true });
         TextReader originalIn = Console.In;
         Console.SetIn(new StringReader(answer + Environment.NewLine));
         Run result;
@@ -128,11 +130,72 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(exitCode, result.ExitCode);
         Assert.Equal(requests, handler.Requests.Count);
-        Assert.Contains($"Bind game {Store} to 1234ABCD? [y/N]:", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"Bind game {Store} to 1234ABCD?", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("[y/N]", result.Stderr, StringComparison.Ordinal);
         Assert.Contains(
-            answer == "y" ? $"Game {Store} is bound to 1234ABCD." : $"Game {Store} wasn't bound to 1234ABCD.",
-            result.Stderr,
+            answer == "y" ? $"✓ Bind | Game {Store} is bound to 1234ABCD" : $"Game {Store} wasn't bound to 1234ABCD.",
+            StepRowText.Flat(result.Stderr),
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetAndCreate_ByDefault_ShowTheBindingAndWhetherTheGameIsBound()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+
+        var get = await InvokeAsync(
+            Handler(Response(Binding("1234ABCD", "Success", bound: ["9N0000000001"]))), "get", "--store-id", Store);
+        var create = await InvokeAsync(
+            Handler(Response(Binding("1234ABCD", "Running"), HttpStatusCode.Accepted), Response(Binding("1234ABCD", "Success"))),
+            "create", "--store-id", Store, "--primary-title-id", "1234ABCD", "--confirm");
+
+        Assert.Equal(0, get.ExitCode);
+        Assert.Equal(
+            Lines(
+                "Game          9N0000000000",
+                "Title ID      12345678",
+                "Bound to      1234ABCD",
+                "Bound games   9N0000000001",
+                "Status        Success"),
+            get.Stdout);
+        Assert.Equal(0, create.ExitCode);
+        Assert.Equal(
+            Lines(
+                "✓ Bound        9N0000000000                to 1234ABCD",
+                "  Title ID     12345678",
+                "  Bound to     1234ABCD",
+                "  Bound games  -",
+                "  Status       Success"),
+            create.Stdout);
+    }
+
+    [Fact]
+    public async Task AtATerminal_CtrlCAtThePromptExitsQuietlyWith130AndSendsNothingEvenWithAYes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = Handler(Response(Binding("1234ABCD", "Success")));
+        var dependencies = new XboxPartnerJobDependencies(
+            (_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => true });
+        TextReader originalIn = Console.In;
+        var reader = new CtrlCReader(cancellation);
+        Console.SetIn(reader);
+        Run result;
+        try
+        {
+            result = await InvokeAsync(
+                handler, dependencies, cancellation.Token,
+                "create", "--store-id", Store, "--primary-title-id", "1234ABCD");
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal(1, reader.Reads);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(result.Stdout);
+        Assert.EndsWith($"? Confirm     Bind game {Store} to 1234ABCD?  [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -150,16 +213,16 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(bound, result.Stdout.Trim());
-        Assert.Contains($"Game {Store} is bound to 1234ABCD.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"✓ Bind | Game {Store} is bound to 1234ABCD", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
         Assert.Equal([HttpMethod.Put, HttpMethod.Get, HttpMethod.Get], handler.Requests.Select(request => request.Method));
         Assert.Equal("""{"primaryTitleId":"1234ABCD"}""", handler.Requests[0].Body);
         Assert.Single(handler.Requests[0].Headers["x-ms-correlation-id"]);
     }
 
     [Theory]
-    [InlineData("create", "1234ABCD", "Failed", 2, "The bind of game 9N0000000000 failed: The platform is unsupported.")]
-    [InlineData("delete", "1234ABCD", "Failed", 2, "The unbind of game 9N0000000000 failed: The platform is unsupported.")]
-    [InlineData("delete", null, null, 0, "Game 9N0000000000 is unbound.")]
+    [InlineData("create", "1234ABCD", "Failed", 2, "✗ Bind | Failed | game 9N0000000000 · The platform is unsupported.")]
+    [InlineData("delete", "1234ABCD", "Failed", 2, "✗ Unbind | Failed | game 9N0000000000 · The platform is unsupported.")]
+    [InlineData("delete", null, null, 0, "✓ Unbind | Game 9N0000000000 is unbound")]
     public async Task Wait_EndsWhenTheChangeIsOver(string verb, string? primary, string? status, int exitCode, string expected)
     {
         var final = Binding(primary, status, status == "Failed" ? "The platform is unsupported." : null);
@@ -171,7 +234,7 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(exitCode, result.ExitCode);
         Assert.Equal(final, result.Stdout.Trim());
-        Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(expected, StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
         Assert.Equal(2, handler.Requests.Count);
     }
 
@@ -205,7 +268,7 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(HttpMethod.Delete, Assert.Single(handler.Requests).Method);
-        Assert.Contains($"Game {Store} is unbound.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"✓ Unbind | Game {Store} is unbound", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -221,7 +284,8 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Equal(running, result.Stdout.Trim());
-        Assert.Contains($"The bind of game {Store} started. Check it with: {Check}", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"✓ Bind | Started | game {Store}\nCheck it with: {Check}", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -229,7 +293,7 @@ public class XboxLiveBindingCommandTests
     {
         var now = DateTimeOffset.UnixEpoch;
         var dependencies = new XboxPartnerJobDependencies(
-            (delay, _) => { now += delay; return Task.CompletedTask; }, () => now, () => false);
+            (delay, _) => { now += delay; return Task.CompletedTask; }, () => now, TerminalPrompt.Default with { IsTerminal = () => false });
         var handler = Handler(
             Response(Binding("1234ABCD", "Running"), HttpStatusCode.Accepted),
             Response(Binding("1234ABCD", "Running")),
@@ -243,7 +307,8 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(XboxLiveBindingCommandFactory.NotFinishedExitCode, result.ExitCode);
         Assert.Equal(3, handler.Requests.Count);
         Assert.Empty(result.Stdout);
-        Assert.Contains($"Game {Store} wasn't unbound within 25 seconds.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"! Unbind | Still running | Game {Store} wasn't unbound within 25 seconds", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
         Assert.Contains($"Check it with: {Check}", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -261,14 +326,16 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Empty(result.Stdout);
-        Assert.Contains($"It is unknown whether the bind of game {Store} started. Don't resubmit it.", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains($"Check with: {Check}", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"! Bind | Outcome unknown | It is unknown whether the bind of game {Store} started\nDon't resubmit it. Check with: {Check}",
+            StepRowText.Flat(result.Stderr),
+            StringComparison.Ordinal);
         Assert.Contains("response-correlation", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData(false, XboxPartnerCommandSupport.OutcomeUnknownExitCode, "It is unknown whether the bind of game 9N0000000000 started. Don't resubmit it.")]
-    [InlineData(true, XboxLiveBindingCommandFactory.NotFinishedExitCode, "Stopped waiting. The bind may still be running.")]
+    [InlineData(false, XboxPartnerCommandSupport.OutcomeUnknownExitCode, "! Bind | Outcome unknown | It is unknown whether the bind of game 9N0000000000 started\nDon't resubmit it.")]
+    [InlineData(true, XboxLiveBindingCommandFactory.NotFinishedExitCode, "! Bind | Stopped waiting | game 9N0000000000\nThe bind may still be running.")]
     public async Task CtrlCAfterSending_ExitsWithHowToCheckTheGame(bool whileWaiting, int exitCode, string expected)
     {
         using var cancellation = new CancellationTokenSource();
@@ -287,7 +354,7 @@ public class XboxLiveBindingCommandTests
                 return Task.CompletedTask;
             },
             () => DateTimeOffset.UtcNow,
-            () => false);
+            TerminalPrompt.Default with { IsTerminal = () => false });
 
         var result = await InvokeAsync(
             handler, dependencies, cancellation.Token,
@@ -296,7 +363,7 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(exitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Equal(HttpMethod.Put, Assert.Single(handler.Requests).Method);
-        Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(expected, StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
         Assert.Contains(Check, result.Stderr, StringComparison.Ordinal);
     }
 
@@ -312,10 +379,9 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Empty(result.Stdout);
-        var error = JsonDocument.Parse(result.Stderr).RootElement;
-        Assert.Equal(409, error.GetProperty("status").GetInt32());
-        Assert.Equal("xbl_binding_conflict", error.GetProperty("code").GetString());
-        Assert.Equal("Game 9N0000000000 is already bound to 5678ABCD.", error.GetProperty("detail").GetString());
+        Assert.Equal("HTTP 409", TestAccountCommandTests.Row(result.Stderr, "Status"));
+        Assert.Equal("xbl_binding_conflict", TestAccountCommandTests.Row(result.Stderr, "Code"));
+        Assert.Equal("Game 9N0000000000 is already bound to 5678ABCD.", TestAccountCommandTests.Row(result.Stderr, "Detail"));
     }
 
     private static HttpResponseMessage Response(string body, HttpStatusCode status = HttpStatusCode.OK)
@@ -330,7 +396,7 @@ public class XboxLiveBindingCommandTests
     private static Task<Run> InvokeAsync(HttpMessageHandler handler, params string[] arguments) =>
         InvokeAsync(
             handler,
-            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, () => false),
+            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => false }),
             CancellationToken.None,
             arguments);
 
@@ -374,4 +440,7 @@ public class XboxLiveBindingCommandTests
     }
 
     private sealed record Run(int ExitCode, string Stdout, string Stderr);
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 }

@@ -41,12 +41,12 @@ Every `playfab` command accepts these in addition to the
 
 | Option | Description |
 | --- | --- |
-| `--data-only` | Strip the PlayFab `{code,status,data}` response envelope and write only the `data` field. |
+| `--data-only` | With `--output json` or `json-compact`, strip the PlayFab `{code,status,data}` response envelope and write only the `data` field. |
 | `--confirm`, `--yes`, `-y` | Confirm a `Delete*` or `Shutdown*` PlayFab API operation. Required outside an interactive terminal. See [Safety and destructive operations](../safety.md). |
 
 ## Response envelope
 
-By default, commands write PlayFab's full response envelope:
+With `--output json`, commands write PlayFab's full response envelope:
 
 ```json
 {
@@ -64,7 +64,7 @@ Add `--data-only` to write only the `data` payload, and `--output json-compact` 
 single-line JSON:
 
 ```bash
-xbox --playfab-title-id ABC123 --data-only --output json-compact playfab api /Admin/GetTitleData
+xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123 --data-only --output json-compact
 ```
 
 `file upload`, `file download`, and `file delete` don't return the envelope. They write

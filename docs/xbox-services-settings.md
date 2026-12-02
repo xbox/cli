@@ -23,7 +23,7 @@ Experimental, so their names and options might change.
 | --- | --- | --- | --- |
 | [Title names](#title-names) | `productdeveloper.xml` | Title | [The title-wide publish](#change-a-title-setting) |
 | [Platforms](#platforms) | `productdeveloper.xml` | Title | The title-wide publish |
-| [Embargo](#embargo) | `productdeveloper.xml` | Title | The title-wide publish |
+| [Embargo](#embargo) | `productdeveloper.xml` | Title | [A publish to RETAIL](#embargo) |
 | [Multiple points of presence](#multiple-points-of-presence) | `productdeveloper.xml` | Title | The title-wide publish |
 | [Business partner](#business-partner) | `productsystem.xml` | Title | The title-wide publish |
 | [Stats and achievements systems](#stats-and-achievements-systems) | `dataplatformconfig.xml` | Title | [Each sandbox's next publish](#change-a-title-setting) |
@@ -52,14 +52,18 @@ The **title draft** holds every title setting. It goes live in two ways:
                                      (dataplatformconfig.xml, titlepriv.xml, nsal.xml)
 ```
 
+The embargo in `productdeveloper.xml` is the exception: it takes effect only when you publish to
+RETAIL. See [Embargo](#embargo).
+
 Each publish takes the whole draft, including teammates' unpublished changes.
 `config save --file` sends only the files you name, so the other documents keep their draft
 content. If a publish reports `AlreadyPublished`, none of the documents that publish takes
 changed since its last publish; see [Republishing](commands/xbl.md#republishing) before you
 use `--republish`.
 
-`--scid` takes the title's service configuration ID (SCID). `config save` and
-`config publish` change a real title, so agents need the user's approval first. See
+The examples use the XBOX title ID you save with `xbox context set title-id 1234ABCD`. To name
+the title by its service configuration ID (SCID) instead, see [Title targeting](commands/xbl.md#title-targeting). `config save` and
+`config publish` change a real title; see
 [Safety and destructive operations](safety.md).
 
 ## Change a setting in one sandbox
@@ -67,30 +71,36 @@ use `--republish`.
 This example lets Nod Rally read Nod Arena's leaderboards in sandbox XDKS.1. Cross-title
 multiplayer follows the same steps with [two files](#cross-title-multiplayer).
 
-1. Download the sandbox's draft:
+1. Save Nod Arena's title ID as the default:
 
    ```bash
-   xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --view draft --dest nod-arena
+   xbox context set title-id 1234ABCD
    ```
 
-2. Edit `nod-arena/accesspolicies.xml`. See [Access policies](#access-policies).
-
-3. Validate the change:
+2. Download the sandbox's draft:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file nod-arena/accesspolicies.xml --validate-only
+   xbox xbl config download --sandbox-id XDKS.1 --view draft --dest nod-arena
    ```
 
-4. If validation reports no errors, save it:
+3. Edit `nod-arena/accesspolicies.xml`. See [Access policies](#access-policies).
+
+4. Validate the change:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --file nod-arena/accesspolicies.xml --message "Let Nod Rally read leaderboards"
+   xbox xbl config save --sandbox-id XDKS.1 --file nod-arena/accesspolicies.xml --validate-only
    ```
 
-5. Publish the sandbox:
+5. If validation reports no errors, save it:
 
    ```bash
-   xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1
+   xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file nod-arena/accesspolicies.xml --message "Let Nod Rally read leaderboards"
+   ```
+
+6. Publish the sandbox:
+
+   ```bash
+   xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1
    ```
 
 ## Change a title setting
@@ -102,38 +112,47 @@ example ends the embargo in `productdeveloper.xml`.
 > Once you save a title setting, anyone's next publish, from the CLI or Partner Center, can make
 > it live in any sandbox, RETAIL included. You don't choose which.
 
-1. Download the title draft:
+1. Save Nod Arena's title ID as the default:
 
    ```bash
-   xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --view draft --dest nod-arena-title
+   xbox context set title-id 1234ABCD
    ```
 
-2. Edit the embargo in `nod-arena-title/productdeveloper.xml`. See [Embargo](#embargo).
-
-3. Validate the change:
+2. Download the title draft:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --file nod-arena-title/productdeveloper.xml --validate-only
+   xbox xbl config download --scope title --view draft --dest nod-arena-title
    ```
 
-4. If validation reports no errors, save it:
+3. Edit the embargo in `nod-arena-title/productdeveloper.xml`. See [Embargo](#embargo).
+
+4. Validate the change:
 
    ```bash
-   xbox xbl config save --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --scope title --file nod-arena-title/productdeveloper.xml --message "End the embargo"
+   xbox xbl config save --scope title --file nod-arena-title/productdeveloper.xml --validate-only
    ```
 
-To see every document in the title draft, including teammates' saves, where each goes live,
-and what a title-wide publish would change:
+5. If validation reports no errors, save it:
+
+   ```bash
+   xbox xbl config save --title-id 1234ABCD --scope title --file nod-arena-title/productdeveloper.xml --message "End the embargo"
+   ```
+
+The embargo change takes effect at the next publish to RETAIL, as [Embargo](#embargo) describes.
+Other changes to `productdeveloper.xml` go live with the title-wide publish below.
+
+To see what a title-wide publish would change, including teammates' saves, and how many
+documents go live with each sandbox's publish instead:
 
 ```bash
-xbox xbl config status --scope title --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --output table
+xbox xbl config status --scope title
 ```
 
 How the change goes live depends on the document:
 
 - **The title-wide publish** makes `productdeveloper.xml`, `productsystem.xml`, and
   `globalaccesspolicies.xml` live in every sandbox at once. The same `config status --scope title`
-  compares them with what's published, and reports the publish's result in `lastPublish`.
+  compares them with what's published, and shows the publish's result as `Last publish`.
 
   > [!WARNING]
   > The title-wide publish reaches RETAIL players as soon as it finishes. It publishes the
@@ -143,23 +162,23 @@ How the change goes live depends on the document:
   To publish them, which asks first:
 
   ```bash
-  xbox xbl config publish --scope title --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+  xbox xbl config publish --title-id 1234ABCD --scope title
   ```
 
 - **Each sandbox's next publish** makes `dataplatformconfig.xml`, `titlepriv.xml`, and
-  `nsal.xml` live in that sandbox. A sandbox's `config status` lists these documents with
-  `"scope": "title"`, so it shows which title changes its next publish takes.
+  `nsal.xml` live in that sandbox. A sandbox's `config status` lists the ones that differ
+  from what's published there, so it shows which title changes its next publish takes.
 
   After you save, check what the sandbox you test in will take:
 
   ```bash
-  xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1
+  xbox xbl config status --sandbox-id XDKS.1
   ```
 
   Then publish it:
 
   ```bash
-  xbox xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1
+  xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1
   ```
 
 ## Title settings
@@ -209,6 +228,23 @@ RETAIL until a UTC date, so you can publish to RETAIL before launch.
 `EmbargoInvitesEnabled` allows multiplayer invites during it. To remove an embargo, set the
 date to `0001-01-01T00:00:00Z` and `EmbargoInvitesEnabled` to `false`, as Partner Center
 does. Titles whose `XboxLiveTier` in `productsystem.xml` is `Open` can't set one.
+
+An embargo takes effect only when you publish to RETAIL: that publish applies the date saved in
+the title draft. Saving the date, or a title-wide publish, doesn't apply it. To set, change, or end
+an embargo, save the date, then publish to RETAIL.
+
+Any publish to RETAIL applies the saved date, including a teammate's unpublished save. Before you
+publish to RETAIL, download the title draft and check `XboxLiveEmbargoDate` in
+`nod-arena-title/productdeveloper.xml`:
+
+```bash
+xbox xbl config download --scope title --view draft --dest nod-arena-title
+```
+
+> [!WARNING]
+> The RETAIL publish also makes everything else in its source's configuration live for players,
+> such as achievements, which can't be removed once published to RETAIL. Review what it publishes
+> first, with `config publish --validate-only`. See [Safety and destructive operations](safety.md).
 
 ### Multiple points of presence
 
@@ -260,8 +296,8 @@ Title-Managed Stats.
 
 A `config save --scope title` that sets a stats system Partner Center doesn't offer the title
 fails with HTTP 409 and the code `stats_system_change_not_allowed`. That's `UserStats2015` for a
-title that isn't on it, and `UserStats2013` for a title on `UserStats2015`. `detail` names the
-ones the title can use.
+title that isn't on it, and `UserStats2013` for a title on `UserStats2015`. The error's detail
+names the ones the title can use.
 
 > [!WARNING]
 > Decide before RETAIL publishes achievements. After that, `AchievementSystem`,
@@ -269,7 +305,7 @@ ones the title can use.
 > can't be rolled back.
 
 A `config save --scope title` that changes a locked `StatSystem` fails with HTTP 409 and the code
-`stats_system_locked`, and `detail` names RETAIL's stats system. So does every publish except
+`stats_system_locked`, and the error's detail names RETAIL's stats system. So does every publish except
 the title-wide one, development sandboxes included, while the title draft holds a different
 `StatSystem`. To publish again, save `dataplatformconfig.xml` with RETAIL's `StatSystem`.
 
@@ -364,7 +400,7 @@ Excerpt of `accesspolicies.xml` that lets Nod Rally read Nod Arena's leaderboard
 ```
 
 - A game principal is its package family name. For your own games,
-  `xbox game get --store-id <store-id>` returns it as `packageFamilyName`.
+  `xbox game get --store-id <store-id> --details` shows it as `Family name`.
 - A web service principal is `Type="Service"`, with the web service's ID, which
   [`xbox xbl web-service list`](commands/xbl/web-service.md) shows.
 - Each feature appears once, each permission type once per feature, and each principal
@@ -381,27 +417,27 @@ sessions. It takes two entries in the host title's sandbox, saved together; with
 first, the other title's players are refused when they join:
 
 1. The other title's ID in `crosstitlemultiplayer.xml`, in **decimal**. `xbox game get`
-   shows it in hexadecimal as `xboxTitleId`. To convert it, in bash or zsh:
+   shows it in hexadecimal as `TITLE ID`. To convert it, in bash or zsh:
 
    ```bash
-   printf '%d\n' 0x1234ABCD
+   printf '%d\n' 0x12345678
    ```
 
    In PowerShell:
 
    ```powershell
-   [Convert]::ToInt64('1234ABCD', 16)
+   [Convert]::ToInt64('12345678', 16)
    ```
 
 2. A `Multiplayer.Runtime` grant to the other game in `accesspolicies.xml`.
 
-This lets Nod Rally (title ID `1234ABCD`, package family name `Nod.Rally_abc123`) join Nod
+This lets Nod Rally (title ID `12345678`, package family name `Nod.Rally_abc123`) join Nod
 Arena's sessions:
 
 ```xml
 <CrossTitleMultiplayer xmlns="http://config.mgt.xboxlive.com/schema/crosstitlemultiplayer/1">
   <ChildTitleIds>
-    <TitleId>305441741</TitleId>
+    <TitleId>305419896</TitleId>
   </ChildTitleIds>
 </CrossTitleMultiplayer>
 ```

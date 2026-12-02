@@ -1,11 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.CommandLine;
-using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
-using XboxDevCLI.Services;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -95,7 +92,7 @@ public class RequestBodySizeLimitTests
             ["playfab", "api", "/Admin/GetTitleData", "--body", "{}", "--body-file", "-"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("--body and --body-file cannot both be specified", result.Stderr);
+        Assert.StartsWith("✗ Error       --body and --body-file cannot both be specified.", result.Stderr, StringComparison.Ordinal);
         Assert.Empty(result.Stdout);
         Assert.Null(result.Handler.LastRequest);
     }
@@ -139,6 +136,21 @@ public class RequestBodySizeLimitTests
             Assert.Empty(result.Stdout);
             Assert.Null(result.Handler.LastRequest);
         }
+    }
+
+    [Fact]
+    public async Task Mps_NamedOptionThatPushesTheBodyOverTheLimit_FailsBeforeSendingARequest()
+    {
+        var body = $$"""{"BuildName":"{{new string('a', 1000)}}"}""";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(body));
+
+        var result = await InvokeAsync(
+            ["playfab", "mps", "build", "update-name", "--build", "11111111-2222-3333-4444-555555555555", "--body-file", "-"],
+            input);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("The request body with named options exceeds the configured maximum size of 1024 bytes", result.Stderr);
+        Assert.Null(result.Handler.LastRequest);
     }
 
     [Fact]
@@ -391,59 +403,23 @@ public class RequestBodySizeLimitTests
         Assert.Contains("PlayFab:MaxRequestBodyBytes", ex.Message);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr, MockHttpMessageHandler Handler)> InvokeAsync(
-        string[] arguments,
-        Stream? input = null)
+    private static async Task<PlayFabInvocation> InvokeAsync(string[] arguments, Stream? input = null)
     {
         const string limitVariable = "XBOX_PLAYFAB__MAXREQUESTBODYBYTES";
         var originalLimit = Environment.GetEnvironmentVariable(limitVariable);
-        var originalInputFactory = Program.StandardInputFactory;
-        var originalClientFactory = Program.ApiClientFactory;
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var handler = new MockHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("{\"data\":{\"Data\":{\"MyKey\":\"my-value\"}}}"),
-        });
-        using var httpClient = new HttpClient(handler);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["PlayFab:TitleId"] = "ABC123",
-            ["Telemetry:Enabled"] = "false",
-            ["AuditLog:Enabled"] = "false",
-        }).Build();
-
         try
         {
             Environment.SetEnvironmentVariable(limitVariable, "1024");
-            Program.StandardInputFactory = () => input
-                ?? throw new InvalidOperationException("Stdin must not be read for this invocation.");
-            Program.ApiClientFactory = _ => new PlayFabApiClient(
-                configuration,
-                new FakeAuthenticationService(FakeAuthenticationService.CreateToken()),
-                httpClient);
-            Console.SetOut(stdout);
-            Console.SetError(stderr);
-
-            var result = Program.BuildRootCommand().Parse(
-                ["--playfab-title-id", "ABC123", "--disable-telemetry", .. arguments,
-                    "--output", "json-compact", "--data-only"],
-                Program.NoResponseFileConfig);
-            var exitCode = await result.InvokeAsync();
-            return (exitCode, stdout.ToString(), stderr.ToString(), handler);
+            return await PlayFabCommandRunner.InvokeAsync(
+                ["--disable-telemetry", .. arguments, "--output", "json-compact", "--data-only"],
+                input,
+                responseBody: """{"data":{"Data":{"MyKey":"my-value"}}}""");
         }
         finally
         {
             Environment.SetEnvironmentVariable(limitVariable, originalLimit);
-            Program.StandardInputFactory = originalInputFactory;
-            Program.ApiClientFactory = originalClientFactory;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
         }
     }
-
     private sealed class SingleByteInputStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>

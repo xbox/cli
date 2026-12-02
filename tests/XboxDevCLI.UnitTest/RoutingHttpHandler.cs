@@ -15,6 +15,9 @@ internal sealed record RecordedRequest(
 {
     public string Path => Uri.AbsolutePath;
 
+    /// <summary>The path's last segment, such as <c>get</c> or <c>status</c>.</summary>
+    public string Route => Path[(Path.LastIndexOf('/') + 1)..];
+
     public string Text => Body is null ? string.Empty : Encoding.UTF8.GetString(Body);
 
     public string? Header(string name) =>

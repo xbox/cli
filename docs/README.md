@@ -76,7 +76,7 @@ The command pages follow the command tree:
 | [Configuration](configuration.md) | Settings, the environment variables that set them, and where saved values are kept. |
 | [Telemetry](telemetry.md) | What's collected, and how to turn it off. |
 | [Audit logging](audit-log.md) | Keep a local record of the PlayFab operations the CLI runs. |
-| [Using the XBOX CLI from agents](cli-for-agents.md) | What an AI agent must ask before a change, and how it chooses targets, reads output, and finds APIs. |
+| [Using the XBOX CLI from agents](cli-for-agents.md) | How to set up an AI agent and approve its changes, and how the CLI chooses targets, writes output, and finds APIs. |
 | [Experimental commands](cli-command-lifecycle.md) | What compatibility each release promises, and what Experimental means. |
 
 ## Contributing

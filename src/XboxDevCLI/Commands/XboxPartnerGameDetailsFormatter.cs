@@ -1,88 +1,71 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.Text;
 using System.Text.Json;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
+/// <summary>
+/// <c>game list --details</c> and <c>game get --details</c>: every field of each game, a game at a
+/// time, ordered by XBOX title ID and then name, and how many games there are.
+/// </summary>
 internal static class XboxPartnerGameDetailsFormatter
 {
+    /// <summary>Writes the games in <paramref name="responseBody"/> to <paramref name="stdout"/>.</summary>
+    internal static void Write(string responseBody, TextWriter stdout)
+    {
+        var details = Format(responseBody);
+        var stream = TerminalStream.For(stdout);
+        if (details.Rows.Count > 0)
+        {
+            stream.Write(new StatusGrid(details.Rows).ToRenderable(stream.Unicode));
+        }
+
+        if (details.Caption is { } caption)
+        {
+            if (details.Rows.Count > 0)
+            {
+                stream.WriteLine();
+            }
+
+            stream.WriteLine(Line.Styled(caption, StyleNames.TableCaption));
+        }
+    }
+
+    /// <summary>Each game's fields, with an empty row between games, and, unless there's one, the line that counts them.</summary>
     internal static DetailsFormatResult Format(string responseBody)
     {
         using var document = XboxPartnerCommandSupport.ParseGameResponse(responseBody);
         var games = document.RootElement
             .GetProperty("games")
             .EnumerateArray()
-            .Select((game, index) => new GameEntry(game, index))
+            .OrderBy(game => XboxPartnerTableFormatter.ReadTitleId(game) ?? "-", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(game => ReadDisplayValue(game, "name"), StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (games.Length == 0)
-        {
-            return new(TableFormatter.EmptyNotice, 0);
-        }
+        var list = new ListView([], [.. games.Select(_ => (IReadOnlyList<Line>)[])], "game");
 
-        var groups = games
-            .GroupBy(
-                entry => entry.TitleId is not null
-                    ? $"title:{entry.TitleId}"
-                    : $"game:{entry.Index}",
-                StringComparer.OrdinalIgnoreCase)
-            .Select(group => new GameGroup(
-                group.First().TitleId,
-                group.Select(entry => entry.Game).ToArray()))
-            .OrderBy(group => FormatTitleId(group.TitleId), StringComparer.OrdinalIgnoreCase)
-            .ThenBy(group => ReadDisplayValue(group.Games[0], "name"), StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        var builder = new StringBuilder();
-        foreach (var (group, groupIndex) in groups.Select((group, index) => (group, index)))
+        List<StatusRow> rows = [];
+        foreach (var game in games)
         {
-            if (groupIndex > 0)
+            if (rows.Count > 0)
             {
-                builder.AppendLine();
+                rows.Add(StatusRow.Field(string.Empty, Line.Empty));
             }
 
-            builder.Append("TITLE ID: ");
-            builder.AppendLine(FormatTitleId(group.TitleId));
-
-            var numbered = group.Games.Count > 1;
-            foreach (var (game, gameIndex) in group.Games.Select((game, index) => (game, index)))
-            {
-                if (numbered)
-                {
-                    builder.Append(gameIndex + 1);
-                    builder.Append(". ");
-                }
-
-                builder.AppendLine(ReadDisplayValue(game, "name"));
-                AppendDetail(builder, "Store ID", game, "storeId");
-                AppendDetail(builder, "SCID", game, "SCID");
-                AppendDetail(builder, "Primary Development Sandbox", game, "primaryDevelopmentSandbox");
-                AppendDetail(builder, "Package Identity Name", game, "packageIdentityName");
-                AppendDetail(
-                    builder,
-                    "Package Identity Publisher",
-                    game,
-                    "packageIdentityPublisher");
-                AppendDetail(builder, "Package Family Name", game, "packageFamilyName");
-                AppendDetail(builder, "MSA App ID", game, "msaAppId");
-            }
+            rows.Add(StatusRow.Field("Name", Line.Plain(ReadDisplayValue(game, "name")).In(StyleNames.GridValueSubject)));
+            rows.Add(StatusRow.Field("Title ID", XboxPartnerTableFormatter.ReadTitleId(game) ?? "-"));
+            rows.Add(StatusRow.Field("Store ID", ReadDisplayValue(game, "storeId")));
+            rows.Add(StatusRow.Field("SCID", ReadDisplayValue(game, "SCID")));
+            rows.Add(StatusRow.Field("Dev sandbox", ReadDisplayValue(game, "primaryDevelopmentSandbox")));
+            rows.Add(StatusRow.Field("Package name", ReadDisplayValue(game, "packageIdentityName")));
+            rows.Add(StatusRow.Field("Publisher", ReadDisplayValue(game, "packageIdentityPublisher")));
+            rows.Add(StatusRow.Field("Family name", ReadDisplayValue(game, "packageFamilyName")));
+            rows.Add(StatusRow.Field("MSA app ID", ReadDisplayValue(game, "msaAppId")));
         }
 
-        return new(builder.ToString().TrimEnd(), games.Length);
-    }
-
-    private static void AppendDetail(
-        StringBuilder builder,
-        string label,
-        JsonElement game,
-        string propertyName)
-    {
-        builder.Append("   ");
-        builder.Append(label);
-        builder.Append(": ");
-        builder.AppendLine(ReadDisplayValue(game, propertyName));
+        return new(rows, games.Length == 1 ? null : list.Caption);
     }
 
     private static string ReadDisplayValue(JsonElement game, string propertyName)
@@ -92,14 +75,7 @@ internal static class XboxPartnerGameDetailsFormatter
         return value.Length == 0 ? "-" : value;
     }
 
-    private static string FormatTitleId(string? titleId) => titleId ?? "-";
-
-    private sealed record GameEntry(JsonElement Game, int Index)
-    {
-        public string? TitleId { get; } = XboxPartnerTableFormatter.ReadTitleId(Game);
-    }
-
-    private sealed record GameGroup(string? TitleId, IReadOnlyList<JsonElement> Games);
-
-    internal sealed record DetailsFormatResult(string Text, int ResultCount);
+    /// <param name="Rows">Each game's fields.</param>
+    /// <param name="Caption">The line that counts the games, or says there are none; none for one game, which its fields show.</param>
+    internal sealed record DetailsFormatResult(IReadOnlyList<StatusRow> Rows, string? Caption);
 }

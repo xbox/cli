@@ -149,16 +149,20 @@ public class XblTests(ITestOutputHelper output)
     }
 
     [LiveFact]
-    public async Task AchievementImageList_IncludesTheImage()
-    {
-        CliResult result = await Cli.RunForSellerAsync("xbl", "achievement-image", "list", "--scid", Settings.Scid);
+    public async Task AchievementImageList_IncludesTheImage() =>
+        CheckIncludesTheImage(await Cli.RunForSellerAsync("xbl", "achievement-image", "list", "--scid", Settings.Scid));
 
+    [LiveFact]
+    public async Task AchievementImageList_ByTitleId_IncludesTheImage() =>
+        CheckIncludesTheImage(
+            await Cli.RunForSellerAsync("xbl", "achievement-image", "list", "--title-id", Settings.TitleId));
+
+    private static void CheckIncludesTheImage(CliResult result) =>
         result.Check(
             result.Json().Items().Any(image =>
                 image.IsGuid("assetId", Settings.AchievementImageId) &&
                 image.IsGuid("iconImageId", Settings.AchievementImageId)),
             $"Expected image {Settings.AchievementImageId}, with iconImageId set to it.");
-    }
 
     [LiveFact]
     public async Task AchievementImageGet_ReturnsTheImage()

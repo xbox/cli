@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation.
+﻿// Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
 using System.CommandLine;
@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
+using XboxDevCLI.CommandLine;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
@@ -152,7 +153,7 @@ public sealed class ContextResolverTests : IDisposable
             await SaveAsync("seller-id", Gateway, "1234567");
         }
 
-        var commandEvent = await MainEventAsync("--client-id", NoAccountClientId, "game", "list");
+        var commandEvent = await MainEventAsync("game", "list", "--client-id", NoAccountClientId);
 
         Assert.Equal(["client-id"], commandEvent.Options);
         Assert.Equal(contextKeys, string.Join(",", commandEvent.ContextKeys));
@@ -167,7 +168,7 @@ public sealed class ContextResolverTests : IDisposable
     public async Task Main_RecordsARefusedConfirmationAsNotConfirmed()
     {
         var commandEvent = await MainEventAsync(
-            "--client-id", NoAccountClientId, "playfab", "api", "/Admin/DeleteTitle", "--playfab-title-id", "ABC123");
+            "playfab", "api", "/Admin/DeleteTitle", "--playfab-title-id", "ABC123", "--client-id", NoAccountClientId);
 
         Assert.Equal(1, commandEvent.ExitCode);
         Assert.Equal(TelemetryErrorTypes.NotConfirmed, commandEvent.ErrorType);
@@ -181,6 +182,18 @@ public sealed class ContextResolverTests : IDisposable
 
         Assert.Equal(1, commandEvent.ExitCode);
         Assert.Equal(TelemetryErrorTypes.Usage, commandEvent.ErrorType);
+    }
+
+    /// <summary>A command that finds no title anywhere fails as a context failure, before it sends anything.</summary>
+    [Theory]
+    [InlineData("package", "list", "--seller-id", "1234567")]
+    [InlineData("xbl", "achievement-image", "list")]
+    public async Task Main_RecordsAMissingTitleAsAContextFailure(params string[] command)
+    {
+        var commandEvent = await MainEventAsync([.. command, "--client-id", NoAccountClientId]);
+
+        Assert.Equal(1, commandEvent.ExitCode);
+        Assert.Equal(TelemetryErrorTypes.Context, commandEvent.ErrorType);
     }
 
     /// <summary>A client ID no account has signed in with, so no cached token is found.</summary>
@@ -284,6 +297,28 @@ public sealed class ContextResolverTests : IDisposable
         Assert.Equal(0, _identityReads);
     }
 
+    /// <summary>
+    /// A saved title chooses the game of a package, playtest, or Store listing command, and the target of an
+    /// achievement image command, unless the command line passes the Store ID or SCID instead.
+    /// </summary>
+    [Theory]
+    [InlineData("--store-id", "9N0000000000", "package", "list")]
+    [InlineData("--store-id", "9N0000000000", "playtest", "delete", "11111111-2222-3333-4444-555555555555")]
+    [InlineData("--store-id", "9N0000000000", "store-listing", "get", "--language", "en-us")]
+    [InlineData("--scid", Scid, "xbl", "achievement-image", "list")]
+    public async Task SavedTitle_FillsInUnlessTheStoreIdOrScidIsPassed(string alternative, string value, params string[] command)
+    {
+        await SaveAsync("title-id", Gateway, "1234ABCD");
+
+        var (_, filled, _) = await ResolveAsync(command);
+        Assert.Empty(filled.Errors);
+        Assert.Equal("1234ABCD", filled.GetValue<string>("--title-id"));
+
+        var (original, passed, _) = await ResolveAsync([.. command, alternative, value]);
+        Assert.Same(original, passed);
+        Assert.Null(passed.GetValue<string>("--title-id"));
+    }
+
     [Theory]
     [InlineData("download")]
     [InlineData("save")]
@@ -312,7 +347,35 @@ public sealed class ContextResolverTests : IDisposable
         ]);
 
         Assert.Equal("TESTSB.42", resolved.GetValue<string>("--sandbox-id"));
-        Assert.Equal(notice.Length == 0 ? "" : notice + Environment.NewLine, stderr);
+        Assert.Equal(notice.Length == 0 ? "" : ContextRow(notice) + Environment.NewLine, stderr);
+    }
+
+    private static readonly string[] TestAccountCreate =
+        ["test-account", "batch", "create", "--seller-id", "1234567", "--email-prefix", "ABCD-tester", "--count", "5"];
+
+    [Fact]
+    public async Task TestAccountCreate_FillsOneSandboxFromSavedContextAndNamesIt()
+    {
+        await SaveAsync("sandbox-id", Gateway, "TESTSB.42");
+
+        var (_, resolved, stderr) = await ResolveAsync(TestAccountCreate);
+
+        Assert.Empty(resolved.Errors);
+        Assert.Equal(["TESTSB.42"], resolved.GetValue<string[]>("--sandbox-id")!);
+        Assert.Equal(ContextRow("Using --sandbox-id TESTSB.42 from saved context.") + Environment.NewLine, stderr);
+    }
+
+    [Fact]
+    public async Task TestAccountCreate_WithoutASandboxSaysHowToSetOne()
+    {
+        var (exitCode, stdout, stderr) = await MainAsync(TestAccountCreate);
+
+        Assert.Equal(1, exitCode);
+        Assert.Empty(stdout);
+        Assert.Contains(
+            "No sandbox-id is set. Pass --sandbox-id, set XBOX_SANDBOX_ID, or run 'xbox context set sandbox-id <value>'.",
+            stderr,
+            StringComparison.Ordinal);
     }
 
     [Theory]
@@ -343,7 +406,7 @@ public sealed class ContextResolverTests : IDisposable
         await SaveAsync("title-id", Gateway, "ABCDEF");
         await SaveAsync("title-id", Gateway, "42", "test");
         var (_, selected, stderr) = await ResolveAsync(
-            "--profile", "test", "xbl", "config", "publish", "--sandbox-id", "Dev.1");
+            "xbl", "config", "publish", "--sandbox-id", "Dev.1", "--profile", "test");
         Assert.Equal("42", selected.GetValue<string>("--title-id"));
         Assert.Contains("profile test", stderr);
 
@@ -374,7 +437,7 @@ public sealed class ContextResolverTests : IDisposable
         await SaveAsync("title-id", Gateway, "ABCDEF");
         await SaveAsync("seller-id", Gateway, "123", "test");
         var (_, selected, _) = await ResolveAsync(
-            "--profile", "test", "xbl", "config", "status", "--sandbox-id", "Dev.1");
+            "xbl", "config", "status", "--sandbox-id", "Dev.1", "--profile", "test");
         Assert.Null(selected.GetValue<string>("--title-id"));
     }
 
@@ -396,7 +459,7 @@ public sealed class ContextResolverTests : IDisposable
         Assert.Empty(publish.Errors);
         Assert.Equal(7654321L, publish.GetValue<long?>("--seller-id"));
         Assert.Equal("Dev.1", publish.GetValue<string>("--sandbox-id"));
-        Assert.Equal("SAVED1", title.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("SAVED1", title.GetSharedValue(Program.PlayFabTitleIdOption));
         Assert.Null(moved.GetValue<string>("--seller-id"));
         Assert.Equal(3, _identityReads);
     }
@@ -436,7 +499,7 @@ public sealed class ContextResolverTests : IDisposable
         var (_, resolved, _) = await ResolveAsync("playfab", "api", "--", "/Admin/GetTitleData");
 
         Assert.Empty(resolved.Errors);
-        Assert.Equal("ABC12", resolved.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("ABC12", resolved.GetSharedValue(Program.PlayFabTitleIdOption));
     }
 
     /// <summary>A value is parsed and validated as if typed, and fails naming where it came from.</summary>
@@ -499,7 +562,7 @@ public sealed class ContextResolverTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData(true, null, "No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox context set playfab-title-id <value>'.")]
-    [InlineData(true, "test", "No playfab-title-id is set in profile test. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox --profile test context set playfab-title-id <value>'.")]
+    [InlineData(true, "test", "No playfab-title-id is set in profile test. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox context set playfab-title-id <value> --profile test'.")]
     [InlineData(false, null, "Not signed in. Run 'xbox auth login' first.")]
     public async Task MissingTitle_SaysHowToSupplyOne(bool signedIn, string? profile, string expected)
     {
@@ -582,7 +645,7 @@ public sealed class ContextResolverTests : IDisposable
 
         Assert.Equal(1, exitCode);
         Assert.Equal(
-            "XBOX_PLAYFAB_TITLE_ID: --playfab-title-id must contain only letters and digits." + Environment.NewLine,
+            "✗ Error       XBOX_PLAYFAB_TITLE_ID: --playfab-title-id must contain only letters and digits." + Environment.NewLine,
             stderr);
         Assert.Empty(stdout);
     }
@@ -593,7 +656,7 @@ public sealed class ContextResolverTests : IDisposable
     /// for an explicit <c>--profile</c>, for a saved value, and in <c>context</c> itself.
     /// </summary>
     [Theory]
-    [InlineData("--profile", "test", "playfab", "title-data", "get")]
+    [InlineData("playfab", "title-data", "get", "--profile", "test")]
     [InlineData("game", "list")]
     [InlineData("context", "get")]
     public async Task MalformedTenant_FailsWithTheReasonWhereTheAccountIsRead(params string[] command)
@@ -601,11 +664,11 @@ public sealed class ContextResolverTests : IDisposable
         await SaveAsync("seller-id", Gateway, "7654321");
         ContextResolver.ReadIdentityAsync = ContextResolver.ReadCachedIdentityAsync;
 
-        var (exitCode, stdout, stderr) = await MainAsync(["--tenant-id", "", .. command]);
+        var (exitCode, stdout, stderr) = await MainAsync([.. command, "--tenant-id", ""]);
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
-        Assert.StartsWith("AzureAd:TenantId or AzureAd:ClientId is not valid: ", stderr, StringComparison.Ordinal);
+        Assert.StartsWith("✗ Error       AzureAd:TenantId or AzureAd:ClientId is not valid: ", stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("   at ", stderr, StringComparison.Ordinal);
     }
@@ -667,9 +730,9 @@ public sealed class ContextResolverTests : IDisposable
         await SaveAsync("seller-id", Gateway, "7654321", "test");
         string[] options = [.. verbose ? ["--verbose"] : Array.Empty<string>(), .. profile is null ? [] : new[] { "--profile", profile }];
 
-        var (_, _, stderr) = await ResolveAsync([.. options, "playfab", "api", apiPath]);
+        var (_, _, stderr) = await ResolveAsync(["playfab", "api", apiPath, .. options]);
 
-        Assert.Equal(expected.Length == 0 ? "" : expected + Environment.NewLine, stderr);
+        Assert.Equal(expected.Length == 0 ? "" : ContextRow(expected) + Environment.NewLine, stderr);
     }
 
     /// <summary>
@@ -688,15 +751,15 @@ public sealed class ContextResolverTests : IDisposable
         Environment.SetEnvironmentVariable("XBOX_PROFILE", variable);
 
         var (_, resolved, stderr) = await ResolveAsync(
-            [.. flag is null ? [] : new[] { "--profile", flag }, "playfab", "api", "/Admin/SetTitleData"]);
+            ["playfab", "api", "/Admin/SetTitleData", .. flag is null ? [] : new[] { "--profile", flag }]);
 
-        Assert.Equal(expected, resolved.GetValue(Program.PlayFabTitleIdOption));
-        Assert.Equal(notice + Environment.NewLine, stderr);
+        Assert.Equal(expected, resolved.GetSharedValue(Program.PlayFabTitleIdOption));
+        Assert.Equal(ContextRow(notice) + Environment.NewLine, stderr);
     }
 
     [Theory]
     [InlineData(new[] { "playfab", "title-data", "get" }, "test", "No profile named 'test'.")]
-    [InlineData(new[] { "--profile", "test", "playfab", "title-data", "get", "--playfab-title-id", "ABC12" }, null, "No profile named 'test'.")]
+    [InlineData(new[] { "playfab", "title-data", "get", "--playfab-title-id", "ABC12", "--profile", "test" }, null, "No profile named 'test'.")]
     [InlineData(new[] { "playfab", "title-data", "get" }, "-bad", "XBOX_PROFILE must be")]
     public async Task Profile_ThatCantBeUsedFails(string[] args, string? variable, string expected)
     {
@@ -714,7 +777,7 @@ public sealed class ContextResolverTests : IDisposable
     {
         _signedIn = null;
 
-        var (original, resolved, _) = await ResolveAsync("--profile", "test", "playfab", "title-data", "get", "--playfab-title-id", "ABC12");
+        var (original, resolved, _) = await ResolveAsync("playfab", "title-data", "get", "--playfab-title-id", "ABC12", "--profile", "test");
 
         Assert.Same(original, resolved);
     }
@@ -733,7 +796,7 @@ public sealed class ContextResolverTests : IDisposable
             [new ContextChange("playfab-title-id", EndpointOverrideWarning.DefaultBaseUrlTemplate, "OTHER1")],
             "test");
         Environment.SetEnvironmentVariable("XBOX_PROFILE", selectedWith == "XBOX_PROFILE" ? "test" : null);
-        string[] args = selectedWith == "--profile" ? ["--profile", "test", "sandbox", "list"] : ["sandbox", "list"];
+        string[] args = selectedWith == "--profile" ? ["sandbox", "list", "--profile", "test"] : ["sandbox", "list"];
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync(args));
 
@@ -757,7 +820,7 @@ public sealed class ContextResolverTests : IDisposable
 
         var (original, resolved, _) = await ResolveAsync("playfab", "title-data", "get");
 
-        Assert.Equal("SAVED1", resolved.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("SAVED1", resolved.GetSharedValue(Program.PlayFabTitleIdOption));
         Assert.NotNull(reader);
         Assert.Same(reader, Program.GetAuthentication(original));
         Assert.Same(reader, Program.GetAuthentication(resolved));
@@ -779,7 +842,7 @@ public sealed class ContextResolverTests : IDisposable
         var (_, resolved, _) = await ResolveAsync("playfab", "title-data", "get");
         objectId = "other";
 
-        Assert.Equal("SAVED1", resolved.GetValue(Program.PlayFabTitleIdOption));
+        Assert.Equal("SAVED1", resolved.GetSharedValue(Program.PlayFabTitleIdOption));
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Program.GetAuthentication(resolved).AcquireTokenSilentAsync(CancellationToken.None));
         Assert.Equal("The signed-in account changed while this command ran. Run it again.", exception.Message);
@@ -854,7 +917,7 @@ public sealed class ContextResolverTests : IDisposable
             Assert.Equal("ABC12", configuration["PlayFab:TitleId"]);
         });
 
-        Assert.Single(stderr.Split(Environment.NewLine), line => line.StartsWith("Warning:", StringComparison.Ordinal));
+        Assert.Single(stderr.Split(Environment.NewLine), line => line.StartsWith("! ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -880,7 +943,7 @@ public sealed class ContextResolverTests : IDisposable
                 Program.LoadConfiguration(original)[EndpointOverrideWarning.ConfigurationKey]);
         });
 
-        Assert.Single(stderr.Split(Environment.NewLine), line => line.StartsWith("Warning:", StringComparison.Ordinal));
+        Assert.Single(stderr.Split(Environment.NewLine), line => line.StartsWith("! ", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -896,9 +959,11 @@ public sealed class ContextResolverTests : IDisposable
         Assert.All(
             ContextResolver.FindAll(Program.BuildRootCommand()).Where(found => found.Option.Name == "--sandbox-id"),
             found => Assert.True(
-                (found.Command.Name is "status" or "diff" or "history" or "publish" or "download" or "save" &&
+                (found.Command.Name is "status" or "diff" or "history" or "publish" or "download" or "save" or "restore" &&
                     found.Command.Parents.OfType<Command>().Any(parent => parent.Name == "config"))
-                || found.Command.Parents.OfType<Command>().Any(parent => parent.Name == "global-storage"),
+                || found.Command.Parents.OfType<Command>().Any(parent => parent.Name == "global-storage")
+                || (found.Command.Name == "create" &&
+                    found.Command.Parents.OfType<Command>().Any(parent => parent.Name == "batch")),
                 found.Command.Name));
 
         Environment.SetEnvironmentVariable("XBOX_CONFIRM", "true");
@@ -930,12 +995,12 @@ public sealed class ContextResolverTests : IDisposable
     {
         using var automation = TestEnvironment.UseAuthenticationMode(mode);
 
-        var (exitCode, stdout, stderr) = await MainAsync(option, "ignored-value", "seller", "list");
+        var (exitCode, stdout, stderr) = await MainAsync("seller", "list", option, "ignored-value");
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
         Assert.StartsWith(
-            $"{option} doesn't apply when XBOX_AUTHENTICATION__MODE is '{mode}'. Remove {option}. ",
+            $"✗ Error       {option} doesn't apply when XBOX_AUTHENTICATION__MODE is '{mode}'. Remove {option}. ",
             stderr,
             StringComparison.Ordinal);
         Assert.Contains(guidance, stderr, StringComparison.Ordinal);
@@ -959,6 +1024,7 @@ public sealed class ContextResolverTests : IDisposable
         Assert.Empty(stdout);
         using var json = JsonDocument.Parse(stderr);
         Assert.False(json.RootElement.GetProperty("signedIn").GetBoolean());
+        Assert.Equal("clientsecret", json.RootElement.GetProperty("authenticationMode").GetString());
         Assert.StartsWith(
             $"{option} doesn't apply when XBOX_AUTHENTICATION__MODE is 'clientsecret'",
             json.RootElement.GetProperty("error").GetString(),
@@ -967,13 +1033,10 @@ public sealed class ContextResolverTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--client-id ignored-value --help", 0)]
-    [InlineData("--tenant-id ignored-value help auth status", 0)]
-    [InlineData("--client-id ignored-value auth", 0)]
-    [InlineData("--tenant-id ignored-value", 0)]
-    [InlineData("--client-id ignored-value --version", 0)]
-    [InlineData("--tenant-id ignored-value auth status --nope", 1)]
-    [InlineData("--client-id ignored-value auth status --output invalid", 1)]
+    [InlineData("auth status --client-id ignored-value --help", 0)]
+    [InlineData("auth login --tenant-id ignored-value --help", 0)]
+    [InlineData("auth status --tenant-id ignored-value --nope", 1)]
+    [InlineData("auth status --client-id ignored-value --output invalid", 1)]
     [InlineData("auth status --tenant-id", 1)]
     public async Task Automation_UserSignInOptionRefusalYieldsToHelpVersionAndParseErrors(
         string command, int expectedExit)
@@ -992,7 +1055,7 @@ public sealed class ContextResolverTests : IDisposable
     public async Task UserSignIn_KeepsClientAndTenantOverrides()
     {
         var (_, resolved, _) = await ResolveAsync(
-            "--client-id", "custom-client", "--tenant-id", "custom-tenant", "info");
+            "auth", "status", "--client-id", "custom-client", "--tenant-id", "custom-tenant");
 
         var configuration = Program.LoadConfiguration(resolved);
         Assert.Equal("custom-client", configuration["AzureAd:ClientId"]);
@@ -1004,27 +1067,27 @@ public sealed class ContextResolverTests : IDisposable
     {
         using var automation = TestEnvironment.UseAuthenticationMode("azurecli");
 
-        var (_, resolved, _) = await ResolveAsync("--scopes", "api://example/.default", "info");
+        var (_, resolved, _) = await ResolveAsync("auth", "status", "--scopes", "api://example/.default");
 
         Assert.Equal("api://example/.default", Program.LoadConfiguration(resolved)["AzureAd:Scopes"]);
     }
 
     /// <summary>
     /// A service principal has no saved context, so a profile from <c>--profile</c> or
-    /// <c>XBOX_PROFILE</c> is refused rather than silently ignored, even by a command that takes
-    /// no context value, when the command signs in.
+    /// <c>XBOX_PROFILE</c> is refused rather than silently ignored, and <c>XBOX_PROFILE</c> is
+    /// refused even by a command that takes no context value, and so no <c>--profile</c>, when
+    /// the command signs in.
     /// </summary>
     [Theory]
     [InlineData("--profile", "Remove --profile.", "playfab title-data get --playfab-title-id ABC12")]
     [InlineData("XBOX_PROFILE", "Unset XBOX_PROFILE.", "playfab title-data get --playfab-title-id ABC12")]
-    [InlineData("--profile", "Remove --profile.", "seller list")]
     [InlineData("XBOX_PROFILE", "Unset XBOX_PROFILE.", "seller list")]
     public async Task Automation_RefusesAProfile(string selectedWith, string guidance, string command)
     {
         using var automation = TestEnvironment.UseAuthenticationMode("azurecli");
         Environment.SetEnvironmentVariable("XBOX_PROFILE", selectedWith == "XBOX_PROFILE" ? "test" : null);
         string[] args = selectedWith == "--profile"
-            ? ["--profile", "test", .. command.Split(' ')]
+            ? [.. command.Split(' '), "--profile", "test"]
             : command.Split(' ');
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync(args));
@@ -1039,18 +1102,16 @@ public sealed class ContextResolverTests : IDisposable
 
     /// <summary>
     /// <c>auth status</c> refuses a profile in a service-principal mode from its own action, so
-    /// through <c>Program.Main</c> JSON output keeps its error shape on stderr.
+    /// through <c>Program.Main</c> JSON output keeps its error shape on stderr. It takes no
+    /// <c>--profile</c>, so only the variable can select one.
     /// </summary>
     [Theory]
-    [InlineData("--profile", "Remove --profile.")]
     [InlineData("XBOX_PROFILE", "Unset XBOX_PROFILE.")]
     public async Task Automation_AuthStatusRefusesAProfileAsJson(string selectedWith, string guidance)
     {
         using var automation = TestEnvironment.UseAuthenticationMode("azurecli");
-        Environment.SetEnvironmentVariable("XBOX_PROFILE", selectedWith == "XBOX_PROFILE" ? "test" : null);
-        string[] args = selectedWith == "--profile"
-            ? ["--profile", "test", "auth", "status", "--output", "json-compact"]
-            : ["auth", "status", "--output", "json-compact"];
+        Environment.SetEnvironmentVariable("XBOX_PROFILE", "test");
+        string[] args = ["auth", "status", "--output", "json-compact"];
 
         var (exitCode, stdout, stderr) = await MainAsync(args);
 
@@ -1100,8 +1161,8 @@ public sealed class ContextResolverTests : IDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(
             () => ResolveAsync("playfab", "api", "/Admin/DeleteTitle", "--confirm"));
 
-        Assert.Equal("ABC12", resolved.GetValue(Program.PlayFabTitleIdOption));
-        Assert.Equal("Using --playfab-title-id ABC12 from XBOX_PLAYFAB_TITLE_ID." + Environment.NewLine, stderr);
+        Assert.Equal("ABC12", resolved.GetSharedValue(Program.PlayFabTitleIdOption));
+        Assert.Equal(ContextRow("Using --playfab-title-id ABC12 from XBOX_PLAYFAB_TITLE_ID.") + Environment.NewLine, stderr);
         Assert.Contains("--playfab-title-id", refused.Message, StringComparison.Ordinal);
         Assert.Equal(0, _identityReads);
     }
@@ -1245,5 +1306,13 @@ public sealed class ContextResolverTests : IDisposable
         }
 
         return stderr.ToString();
+    }
+
+    // The row a command that changes something writes for a value it filled in, from the sentence
+    // that says where it came from, as in "Using --seller-id 1234567 from saved context.".
+    private static string ContextRow(string sentence)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(sentence, "^Using (\\S+ \\S+) from (.+)\\.$");
+        return match.Success ? $"· Context     {match.Groups[1].Value,-26}  {match.Groups[2].Value}" : sentence;
     }
 }

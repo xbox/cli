@@ -316,7 +316,10 @@ public class TableOutputSupportTests
         }
     }
 
-    /// <summary><c>config history</c> renders the CLI's own model too.</summary>
+    /// <summary>
+    /// <c>config history</c> renders the CLI's own model too. A column with a <c>Transform</c> can
+    /// read an object, which the transform reduces to one value.
+    /// </summary>
     [Fact]
     public void ConfigHistoryViewMatchesItsModel()
     {
@@ -329,7 +332,9 @@ public class TableOutputSupportTests
         {
             var (current, failure) = WalkPath(typeof(XboxLiveHistoryEntry), column.Property, view.Expand);
             Assert.True(current is not null, $"Column '{column.Header}' reads '{column.Property}', but {failure}.");
-            Assert.True(RendersAsScalar(current), $"Column '{column.Header}' reads '{column.Property}', which isn't a scalar.");
+            Assert.True(
+                column.Transform is not null || RendersAsScalar(current),
+                $"Column '{column.Header}' reads '{column.Property}', which isn't a scalar.");
         }
     }
 

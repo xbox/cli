@@ -2,32 +2,22 @@
 // Licensed under the MIT License.
 
 using XboxDevCLI.Commands;
-using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class XboxPartnerGameDetailsFormatterTests
 {
+    private static readonly TerminalCapabilities Plain = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
     [Fact]
-    public void Format_NumbersMultipleProductsForTheSameTitle()
+    public void Write_ShowsEveryFieldOfEachGame_OrderedByTitleIdAndName_AndCountsThem()
     {
-        var result = XboxPartnerGameDetailsFormatter.Format(
+        var output = Render(
             """
             {
               "games": [
-                {
-                  "productId": "abc",
-                  "storeId": "9N0000000000",
-                  "xboxTitleId": "12345678",
-                  "SCID": "00000000-0000-0000-0000-000012345678",
-                  "primaryDevelopmentSandbox": "TESTSB.42",
-                  "name": "Nod Arena",
-                  "packageIdentityName": "Nod.Arena",
-                  "packageIdentityPublisher": "CN=Nod Publishers",
-                  "packageFamilyName": "Nod.Arena_abc123",
-                  "msaAppId": "0000000040ABCDEF"
-                },
                 {
                   "productId": "def",
                   "storeId": "9N0000000001",
@@ -37,118 +27,76 @@ public class XboxPartnerGameDetailsFormatterTests
                   "packageIdentityPublisher": "CN=Nod Publishers",
                   "packageFamilyName": "Nod.Rally_def456",
                   "msaAppId": "0000000040ABCDF0"
-                }
-              ]
-            }
-            """);
-
-        Assert.Equal(2, result.ResultCount);
-        Assert.Contains("TITLE ID: 12345678", result.Text, StringComparison.Ordinal);
-        Assert.Contains("1. Nod Arena", result.Text, StringComparison.Ordinal);
-        Assert.Contains("2. Nod Rally", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   Store ID: 9N0000000000", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   SCID: 00000000-0000-0000-0000-000012345678", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   Primary Development Sandbox: TESTSB.42", result.Text, StringComparison.Ordinal);
-        Assert.Contains(
-            "   Package Identity Name: Nod.Arena",
-            result.Text,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "   Package Identity Publisher: CN=Nod Publishers",
-            result.Text,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "   Package Family Name: Nod.Arena_abc123",
-            result.Text,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "   MSA App ID: 0000000040ABCDEF",
-            result.Text,
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Format_OmitsNumberingForASingleProductAndKeepsDetailIndentation()
-    {
-        var result = XboxPartnerGameDetailsFormatter.Format(
-            """
-            {
-              "games": [
+                },
                 {
                   "productId": "abc",
                   "storeId": "9N0000000000",
                   "xboxTitleId": "12345678",
-                  "SCID": null,
-                  "primaryDevelopmentSandbox": null,
+                  "SCID": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                  "primaryDevelopmentSandbox": "TESTSB.42",
                   "name": "Nod Arena",
-                  "packageIdentityName": null,
-                  "packageIdentityPublisher": null,
-                  "packageFamilyName": null,
-                  "msaAppId": null
+                  "packageIdentityName": "Nod.Arena",
+                  "packageIdentityPublisher": "CN=Nod Publishers",
+                  "packageFamilyName": "Nod.Arena_abc123",
+                  "msaAppId": "0000000040ABCDEF"
                 }
               ]
             }
             """);
 
-        Assert.DoesNotContain("1. Nod Arena", result.Text, StringComparison.Ordinal);
-        Assert.Contains(
-            $"{Environment.NewLine}Nod Arena{Environment.NewLine}   Store ID: 9N0000000000",
-            result.Text,
-            StringComparison.Ordinal);
-        Assert.Contains("   Package Identity Name: -", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   MSA App ID: -", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   SCID: -", result.Text, StringComparison.Ordinal);
-        Assert.Contains("   Primary Development Sandbox: -", result.Text, StringComparison.Ordinal);
+        Assert.Equal(
+            Lines(
+                "Name           Nod Arena",
+                "Title ID       12345678",
+                "Store ID       9N0000000000",
+                "SCID           aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "Dev sandbox    TESTSB.42",
+                "Package name   Nod.Arena",
+                "Publisher      CN=Nod Publishers",
+                "Family name    Nod.Arena_abc123",
+                "MSA app ID     0000000040ABCDEF",
+                string.Empty,
+                "Name           Nod Rally",
+                "Title ID       12345678",
+                "Store ID       9N0000000001",
+                "SCID           -",
+                "Dev sandbox    -",
+                "Package name   Nod.Rally",
+                "Publisher      CN=Nod Publishers",
+                "Family name    Nod.Rally_def456",
+                "MSA app ID     0000000040ABCDF0",
+                string.Empty,
+                "2 games"),
+            output);
     }
 
     [Fact]
-    public void Format_SanitizesValuesThatCouldBreakTheIndentedLayout()
+    public void Write_SanitizesValuesThatCouldBreakTheLayout()
     {
-        var result = XboxPartnerGameDetailsFormatter.Format(
+        var output = Render(
             """
-            {
-              "games": [
-                {
-                  "productId": "abc",
-                  "storeId": "9N0000000000",
-                  "xboxTitleId": "12345678",
-                  "name": "Nod\r\nArena",
-                  "packageIdentityName": "Nod\u2028Rally"
-                }
-              ]
-            }
+            {"games":[{"storeId":"9N0000000000","xboxTitleId":"12345678","name":"Nod\r\nArena","packageIdentityName":"Nod\u2028Rally"}]}
             """);
 
-        Assert.Contains("Nod  Arena", result.Text, StringComparison.Ordinal);
-        Assert.Contains("Nod Rally", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain('\u2028', result.Text);
+        Assert.Contains("Name           Nod  Arena", output, StringComparison.Ordinal);
+        Assert.Contains("Package name   Nod Rally", output, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u2028', output);
     }
 
     [Fact]
-    public void Format_ReportsNoResultsForAnEmptyCollection()
+    public void Write_SaysWhenThereAreNoGames()
     {
-        var result = XboxPartnerGameDetailsFormatter.Format("""{"games":[]}""");
-
-        Assert.Equal(TableFormatter.EmptyNotice, result.Text);
-        Assert.Equal(0, result.ResultCount);
+        Assert.Equal(Lines("No games found."), Render("""{"games":[]}"""));
     }
 
-    [Fact]
-    public void Format_KeepsGamesWithNullOrMissingTitleIdsSeparate()
+    private static string Render(string response)
     {
-        var result = XboxPartnerGameDetailsFormatter.Format(
-            """
-            {"games":[
-              {"name":"Nod Arena","xboxTitleId":null,"SCID":null,"primaryDevelopmentSandbox":null},
-              {"name":"Lucerne Rally"}
-            ]}
-            """);
-
-        Assert.Equal(2, result.ResultCount);
-        Assert.Equal(2, result.Text.Split(Environment.NewLine).Count(line => line == "TITLE ID: -"));
-        Assert.Contains("Nod Arena", result.Text, StringComparison.Ordinal);
-        Assert.Contains("Lucerne Rally", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("1. ", result.Text, StringComparison.Ordinal);
-        Assert.Equal(2, result.Text.Split(Environment.NewLine).Count(line => line == "   SCID: -"));
+        using var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(Plain);
+        XboxPartnerGameDetailsFormatter.Write(response, stdout);
+        return stdout.ToString();
     }
+
+    private static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
 }

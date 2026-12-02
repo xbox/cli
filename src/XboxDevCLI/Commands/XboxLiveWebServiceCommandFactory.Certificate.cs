@@ -11,7 +11,8 @@ using System.Text.Json.Serialization;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
-using static XboxDevCLI.Commands.XboxLiveAccountCommandSupport;
+using XboxDevCLI.Terminal;
+using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
 
@@ -47,13 +48,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
             Description = $"The ID of the web service the certificate is for. {WebServiceIdFormat}",
             Required = true,
         };
-        webServiceId.Validators.Add(result =>
-        {
-            if (result.Tokens.Count > 0 && !Guid.TryParse(result.Tokens[0].Value, out _))
-            {
-                result.AddError($"Invalid --web-service-id '{result.Tokens[0].Value}'. {WebServiceIdFormat}");
-            }
-        });
+        webServiceId.Validators.Add(ValidateGuid(id => $"Invalid --web-service-id '{id}'. {WebServiceIdFormat}"));
         var destination = new Option<string>("--dest")
         {
             HelpName = "file",
@@ -138,7 +133,8 @@ internal static partial class XboxLiveWebServiceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: $"One web service of {Seller}.",
-            Output: "A JSON object with webServiceId; sandbox, or null for every sandbox; thumbprint, the certificate's "
+            Output: "By default, the file it saved, then the web service, sandbox, thumbprint, and when the "
+                + "certificate expires. With --output json, a JSON object with webServiceId; sandbox, or null for every sandbox; thumbprint, the certificate's "
                 + "SHA-1 thumbprint; notAfter, when it expires; and file, where it's saved. Nothing is written to "
                 + "stdout, and no file is left, when the create is declined, refused, or its outcome is unknown.",
             SafetyDetails: "Makes a 2048-bit RSA key on this computer, unless you pass --public-key-file, and sends only "
@@ -148,7 +144,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 + "have XBOX revoke it, which takes about 20 minutes, and tokens already issued with it keep working "
                 + "for up to two weeks. Never replaces a file. Asks first at a terminal, and fails "
                 + "without --confirm (--yes, -y) otherwise. The request is sent once and never retried, and each run "
-                + "creates another certificate. Agent approval is still required.",
+                + "creates another certificate.",
             Examples:
             [
                 "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --dest nod-arena-matchmaker.pfx",
@@ -166,6 +162,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 "Exit codes: 0 created and saved; 1 not created; 3 the request was sent, but its outcome is unknown. "
                     + "After 3, run the command again to get a certificate: one created then can't be retrieved.",
             ],
+            Terminal: XboxLiveTerminalViews.CertificateCreated,
             Table: CertificateTable));
     }
 
@@ -204,6 +201,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
         string correlationId = Guid.NewGuid().ToString();
         var sent = false;
         var saved = false;
+        var atPrompt = false;
         FileStream? file = null;
         try
         {
@@ -215,9 +213,11 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 TestAccountSecretReader.EnsureSource(input.PasswordFile, "--password-file", "Password", dependencies);
             }
 
+            // Ctrl+C at the prompt is a quiet 130 from CommandErrorBoundary, like every other prompt.
+            atPrompt = true;
             if (!await PlaytestCommandFactory.ConfirmAsync(
                 input.Confirmed,
-                JobDependencies(dependencies),
+                dependencies.Prompt,
                 $"This creates a certificate for web service {input.WebServiceId:D}{OfSeller(input.SellerId)}, valid "
                     + (input.Sandbox is null
                         ? "in every sandbox, RETAIL included,"
@@ -232,6 +232,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 return 1;
             }
 
+            atPrompt = false;
             string? password = pfx
                 ? await TestAccountSecretReader.ReadAsync(
                     input.PasswordFile, "--password-file", "Password", dependencies, cancellationToken,
@@ -262,24 +263,31 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 certificate.Thumbprint,
                 certificate.NotAfter.ToUniversalTime(),
                 input.Destination)));
-            Console.Error.WriteLine(key is null
-                ? $"Saved the certificate to '{input.Destination}'. Use it with your private key."
-                : pfx
-                    ? $"Saved the certificate and its private key to '{input.Destination}', protected by your password."
-                    : $"Saved the certificate and its private key to '{input.Destination}', unencrypted. Keep the file "
-                        + "secret.");
+            if (key is not null && !pfx)
+            {
+                ErrorWriter.WriteWarning(
+                    $"Saved the certificate and its private key to '{input.Destination}', unencrypted. Keep the file "
+                        + "secret.",
+                    Console.Error);
+            }
+            else
+            {
+                StepLog.Start().Note(key is null
+                    ? $"Saved the certificate to '{input.Destination}'. Use it with your private key."
+                    : $"Saved the certificate and its private key to '{input.Destination}', protected by your password.");
+            }
             return 0;
         }
-        catch (OperationCanceledException) when (!sent && cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!sent && !atPrompt && cancellationToken.IsCancellationRequested)
         {
-            Console.Error.WriteLine("Canceled before the request was sent, so no certificate was created.");
+            StepLog.Start().Note("Canceled before the request was sent, so no certificate was created.");
             return 1;
         }
         // The certificate request is the command's only request, so a name resolution or TLS failure proves it never
         // left the machine.
         catch (HttpRequestException exception) when (XboxPartnerClient.NeverReachedService(exception))
         {
-            Console.Error.WriteLine(
+            XboxPartnerCommandSupport.WriteError(
                 $"Request failed: {TerminalText.SingleLine(exception.Message).TrimEnd('.')}. The request didn't reach "
                 + "the service, so no certificate was created.");
             return 1;
@@ -287,10 +295,10 @@ internal static partial class XboxLiveWebServiceCommandFactory
         catch (Exception exception) when (sent && !saved && XboxPartnerCommandSupport.IsUncertainSubmission(exception))
         {
             XboxPartnerCommandSupport.WriteUncertainCause(
-                exception, OutputOptions.From(result).IsCompact, Console.Error, cancellationToken, correlationId);
-            Console.Error.WriteLine(
-                "It is unknown whether a certificate was created. One created then can't be retrieved, so run the "
-                + "command again to get one.");
+                exception, Console.Error, cancellationToken, correlationId);
+            var log = StepLog.Start();
+            log.Write(StatusRow.Warning("Certificate", "Outcome unknown", "It is unknown whether a certificate was created"));
+            log.Note("One created then can't be retrieved, so run the command again to get one.");
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
         finally

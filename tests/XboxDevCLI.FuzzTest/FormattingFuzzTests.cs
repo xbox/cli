@@ -70,13 +70,18 @@ public class FormattingFuzzTests
         new(value.Where(c => !char.IsSurrogate(c)).ToArray());
 
     [FuzzProperty]
-    public bool FormatErrorOutput_NeverThrows(JsonFragment body)
+    public bool ErrorWriter_NeverThrows(JsonFragment body)
     {
         var ex = new PlayFabApiException(400, "BadRequest", body.Value);
 
-        // Arbitrary error bodies (valid or malformed JSON) must format without throwing.
-        _ = Program.FormatErrorOutput(ex, compact: false);
-        _ = Program.FormatErrorOutput(ex, compact: true);
+        // Arbitrary error bodies (valid or malformed JSON) must be written without throwing, as rows or as JSON.
+        foreach (var format in new[] { "terminal", "json-compact" })
+        {
+            using var output = Terminal.ErrorWriter.UseFormat(format);
+            using var stderr = new StringWriter();
+            Terminal.ErrorWriter.Write(ex, stderr);
+        }
+
         return true;
     }
 }

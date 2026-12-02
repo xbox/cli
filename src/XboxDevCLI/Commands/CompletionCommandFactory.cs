@@ -4,6 +4,7 @@
 using System.CommandLine;
 using System.Text;
 using XboxDevCLI.CommandLine;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -38,8 +39,8 @@ internal static class CompletionCommandFactory
             Scope: "Your shell. Makes no network request and needs no sign-in.",
             Output:
                 "The script on stdout. It completes commands, options, and values from a fixed "
-                + "list, such as --output formats and context keys. Does not "
-                + "support --output table.",
+                + "list, such as --output formats and context keys. --output json doesn't change "
+                + "it, and --output table is refused.",
             Examples:
             [
                 "xbox completion bash",
@@ -54,7 +55,8 @@ internal static class CompletionCommandFactory
                 "  Zsh, in ~/.zshrc after compinit: source <(xbox completion zsh)",
                 "  fish, in config.fish: xbox completion fish | source",
                 "  PowerShell, in $PROFILE: xbox completion powershell | Out-String | Invoke-Expression",
-            ]));
+            ],
+            Terminal: TerminalView.Rendered));
         command.SetAction(parseResult =>
         {
             Console.Out.Write(Read(Scripts[parseResult.GetRequiredValue(shellArgument)]));

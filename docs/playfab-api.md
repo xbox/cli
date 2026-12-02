@@ -54,7 +54,7 @@ full option reference. `Delete*` and `Shutdown*` operations ask first in a termi
 ### Get title data
 
 ```bash
-xbox --playfab-title-id ABC123 playfab api /Admin/GetTitleData
+xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123 --output json
 ```
 
 ```json
@@ -76,13 +76,13 @@ Pipe the request body to `--body-file -`, which works in every shell, including
 [Windows PowerShell 5.1](#windows-powershell-51):
 
 ```bash
-echo '{"Keys":["MyKey"]}' | xbox --playfab-title-id ABC123 playfab api /Admin/GetTitleData --body-file -
+echo '{"Keys":["MyKey"]}' | xbox playfab api /Admin/GetTitleData --body-file - --playfab-title-id ABC123
 ```
 
 ### Set title data
 
 ```bash
-echo '{ "Key": "MyKey", "Value": "my-value" }' | xbox --playfab-title-id ABC123 playfab api /Admin/SetTitleData --body-file -
+echo '{ "Key": "MyKey", "Value": "my-value" }' | xbox playfab api /Admin/SetTitleData --body-file - --playfab-title-id ABC123 --output json
 ```
 
 ```json
@@ -97,16 +97,16 @@ Or read it from a file with `--body-file`, here in PowerShell:
 
 ```powershell
 '{ "Key": "MyKey", "Value": "my-value" }' > data.json
-xbox --playfab-title-id ABC123 playfab api /Admin/SetTitleData --body-file data.json
+xbox playfab api /Admin/SetTitleData --body-file data.json --playfab-title-id ABC123
 ```
 
 ### Get only the data, on one line
 
 `--data-only` drops the response envelope, and `--output json-compact` writes single-line
-JSON for piping:
+JSON:
 
 ```bash
-xbox --playfab-title-id ABC123 --data-only --output json-compact playfab api /Admin/GetTitleData
+xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123 --data-only --output json-compact
 ```
 
 ```json
@@ -126,7 +126,13 @@ If the JSON has characters outside ASCII, first run
 
 A failed call exits with code `1`:
 
-- When PlayFab returns an error, the command writes PlayFab's error JSON to stderr,
-  formatted per `--output`.
-- Other failures, such as network errors, write a plain-text message to stderr.
+- When PlayFab returns an error, the command writes the error's name, message, HTTP status,
+  and error code to stderr, with each field PlayFab rejected and how long to wait when PlayFab
+  says. A response that isn't a PlayFab error is written as it arrived.
+- With `--output json` or `json-compact`, a PlayFab error is PlayFab's error JSON on stderr
+  instead. When the call might have changed something, the JSON also has an `outcomeUnknown`
+  field that says so; see
+  [An interrupted write reports that its outcome is unknown](safety.md#an-interrupted-write-reports-that-its-outcome-is-unknown).
+- Other failures, such as network errors, write a row with their message to stderr, whatever
+  `--output` is.
 - With `--data-only`, stdout is empty on an error.

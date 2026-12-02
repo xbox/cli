@@ -5,7 +5,9 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -29,11 +31,11 @@ internal static class AccountPublish
         long? sellerId,
         bool validateOnly,
         bool confirmed,
-        PublishConfirmationDependencies confirmation,
+        TerminalPrompt prompt,
         OutputOptions output,
         TextWriter stdout,
         TextWriter stderr,
-        string recoveryPrefix,
+        string recoveryOptions,
         PublishFollowUp? follow,
         CancellationToken cancellationToken)
     {
@@ -41,30 +43,32 @@ internal static class AccountPublish
         {
             try
             {
-                if (!await ConfirmAsync(sellerId, confirmation, stderr, cancellationToken).ConfigureAwait(false))
+                if (!await ConfirmAsync(sellerId, prompt, stderr, cancellationToken).ConfigureAwait(false))
                 {
                     return 1;
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                stderr.WriteLine();
-                stderr.WriteLine("Publish canceled.");
+                PublishCommandFactory.WriteCanceled(stderr);
                 return 1;
             }
         }
 
-        string check = $"{recoveryPrefix} xbl config status --scope account" +
-            (sellerId is { } seller ? $" --seller-id {seller.ToString(CultureInfo.InvariantCulture)}" : "");
+        var log = new StepLog(TerminalStream.For(stderr));
+
+        string check = $"{CliIdentity.CommandName} xbl config status --scope account" +
+            (sellerId is { } seller ? $" --seller-id {seller.ToString(CultureInfo.InvariantCulture)}" : "") +
+            recoveryOptions;
         var sent = false;
         string? sentCorrelationId = null;
         var answered = false;
         try
         {
-            XboxPartnerOperationResult<XboxLiveAccountPublishResponse> response;
-            using (RequestProgress.Start(Describe(validateOnly), stderr))
-            {
-                response = await client.PublishXboxLiveAccountConfigurationAsync(
+            XboxPartnerOperationResult<XboxLiveAccountPublishResponse> response = await log.RunAsync(
+                validateOnly ? "Validate" : "Publish",
+                Describe(validateOnly),
+                () => client.PublishXboxLiveAccountConfigurationAsync(
                     sellerId,
                     validateOnly,
                     cancellationToken,
@@ -72,34 +76,37 @@ internal static class AccountPublish
                     {
                         sent = true;
                         sentCorrelationId = correlationId;
-                    }).ConfigureAwait(false);
-            }
+                    }),
+                _ => null,
+                settleFailure: false).ConfigureAwait(false);
 
             answered = true;
             XboxLiveAccountPublishResponse result = response.Value;
             PublishCommandFactory.WriteDiagnostics(result.Validation, stderr);
             if (string.Equals(result.Status, PublishCommandFactory.AlreadyPublishedStatus, StringComparison.OrdinalIgnoreCase))
             {
-                stderr.WriteLine("Nothing changed in the account configuration since its last publish, so there's nothing to publish.");
+                log.Write(StatusRow.Info(
+                    "Publish", "Not started", "Nothing changed in the account configuration since its last publish"));
             }
 
             string body = response.Body;
             string status = result.Status!;
+            ulong? published = null;
             if (follow is not null &&
                 string.Equals(result.Status, RunningStatus, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(result.JobId))
             {
                 string job = XboxPartnerCommandSupport.ForTerminal(result.JobId);
-                stderr.WriteLine($"Publish job {job} started.");
+                log.Write(StatusRow.Done("Publish", "Started", $"job {job}"));
                 if (follow.Timeout is not { } timeout)
                 {
-                    stderr.WriteLine($"Publishing continues on the service. Check it with: {check}");
+                    log.Note($"Publishing continues on the service. Check it with: {check}");
                 }
                 else
                 {
-                    ulong? published = await WaitAsync(
+                    published = await WaitAsync(
                         client, sellerId, result.PreviousPublishedVersion, job, timeout, follow.Dependencies, check,
-                        stderr, cancellationToken).ConfigureAwait(false);
+                        stderr, log, cancellationToken).ConfigureAwait(false);
                     if (published is null)
                     {
                         return PublishCommandFactory.PublishNotFinishedExitCode;
@@ -109,11 +116,33 @@ internal static class AccountPublish
                     JsonObject finished = JsonNode.Parse(body)!.AsObject();
                     finished["publishedVersion"] = published.Value;
                     body = finished.ToJsonString();
-                    stderr.WriteLine(
-                        $"The account's published version rose to {published.Value.ToString(CultureInfo.InvariantCulture)}, " +
-                        "so this publish or another one committed. XBOX services start using the published " +
+                    log.Write(StatusRow.Done(
+                        "Publish",
+                        string.Create(CultureInfo.InvariantCulture, $"Version {published.Value}"),
+                        "The account's published version rose"));
+                    log.Note(
+                        "This publish or another one committed. XBOX services start using the published " +
                         "configuration once it reaches them, which the CLI can't see.");
                 }
+            }
+
+            if (output.IsTerminal)
+            {
+                ResultWriter.WriteAfterSteps(
+                    body,
+                    output,
+                    () => XboxLiveTerminalViews.Published(
+                        "Account configuration",
+                        source: null,
+                        validateOnly,
+                        published is null ? status : "Success",
+                        (published ?? result.SourceVersion)?.ToString(CultureInfo.InvariantCulture),
+                        result.JobId,
+                        message: null),
+                    stdout,
+                    stderr,
+                    envelope: false);
+                return 0;
             }
 
             stdout.WriteLine(output.TableView is not null
@@ -133,14 +162,14 @@ internal static class AccountPublish
         }
         catch (OperationCanceledException) when (!validateOnly && !sent && cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine("Canceled before the request was sent, so the account publish didn't start.");
+            log.Note("Canceled before the request was sent, so the account publish didn't start.");
             return 1;
         }
         catch (Exception ex) when (!validateOnly && sent && !answered && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
         {
-            XboxPartnerCommandSupport.WriteUncertainCause(ex, output.IsCompact, stderr, cancellationToken, sentCorrelationId);
-            stderr.WriteLine("It is unknown whether the account publish started.");
-            WriteHowToCheck(stderr, check);
+            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
+            log.Write(StatusRow.Warning("Publish", "Outcome unknown", "It is unknown whether the account publish started"));
+            WriteHowToCheck(log, check);
             return PublishCommandFactory.OutcomeUnknownExitCode;
         }
     }
@@ -151,10 +180,10 @@ internal static class AccountPublish
     /// hasChanges true even when the publish landed. Running it again is safe, because the service publishes only
     /// what isn't live yet, and starts nothing once it is.
     /// </summary>
-    private static void WriteHowToCheck(TextWriter stderr, string check)
+    private static void WriteHowToCheck(StepLog log, string check)
     {
-        stderr.WriteLine($"Check with: {check}");
-        stderr.WriteLine(
+        log.Note($"Check with: {check}");
+        log.Note(
             "The draft is live if hasChanges is false. If not, running the publish again is safe, because it " +
             "publishes only what isn't live yet.");
     }
@@ -168,16 +197,21 @@ internal static class AccountPublish
     /// </summary>
     private static Task<bool> ConfirmAsync(
         long? sellerId,
-        PublishConfirmationDependencies dependencies,
+        TerminalPrompt prompt,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
-        stderr.WriteLine(
-            "This publishes the account's latest working configuration" +
-            (sellerId is { } seller ? $" for seller {seller.ToString(CultureInfo.InvariantCulture)}." : "."));
-        stderr.WriteLine("The account's configuration applies to the whole seller account, in every sandbox, RETAIL included.");
+        new StepLog(TerminalStream.For(stderr)).Write(StatusRow.Info(
+            "Publish",
+            "Account configuration",
+            Line.Join([
+                Line.Plain("latest working configuration"),
+                sellerId is { } seller ? Line.Plain($"seller {seller.ToString(CultureInfo.InvariantCulture)}") : null,
+            ])));
+        ErrorWriter.WriteWarning(
+            "The account's configuration applies to the whole seller account, in every sandbox, RETAIL included.", stderr);
         return PublishCommandFactory.AskAsync(
-            "Publish the account configuration? [y/N]: ", dependencies, stderr, cancellationToken);
+            "Publish the account configuration?", prompt, stderr, cancellationToken);
     }
 
     /// <summary>
@@ -194,15 +228,18 @@ internal static class AccountPublish
         XboxPartnerJobDependencies dependencies,
         string check,
         TextWriter stderr,
+        StepLog log,
         CancellationToken cancellationToken)
     {
-        stderr.WriteLine($"Waiting up to {TestAccountCommandFactory.FormatDuration(timeout)} for it to finish...");
+        string waited = TestAccountCommandFactory.FormatDuration(timeout);
+        log.Write(StatusRow.Info("Wait", $"Up to {waited}", "for the account's published version to rise"));
         ulong? published = null;
         try
         {
-            using (RequestProgress.Start(Describe(validateOnly: false), stderr))
-            {
-                await XboxPartnerPoller.PollAsync(
+            await log.RunAsync(
+                "Publish",
+                Describe(validateOnly: false),
+                () => XboxPartnerPoller.PollAsync(
                     async token => XboxPartnerCommandSupport.DeserializeResponse<XboxLiveConfigurationGetResponse>(
                         await PublishCommandFactory.ReadStatusAsync(() => client.GetXboxLiveConfigurationStatusAsync(
                             sellerId, XboxLiveScope.Account, null, null, token)).ConfigureAwait(false),
@@ -218,37 +255,38 @@ internal static class AccountPublish
                     timeout,
                     dependencies.DelayAsync,
                     dependencies.GetUtcNow,
-                    cancellationToken).ConfigureAwait(false);
-            }
+                    cancellationToken),
+                _ => null,
+                settleFailure: false).ConfigureAwait(false);
 
             if (published is not null)
             {
                 return published;
             }
 
-            stderr.WriteLine(
-                $"Publish job {job} didn't land within {TestAccountCommandFactory.FormatDuration(timeout)}. " +
-                "It might still be running, or it might have failed; XBOX services don't report which.");
+            log.Write(StatusRow.Warning("Publish", "Not landed", $"Job {job} didn't land within {waited}"));
+            log.Note("It might still be running, or it might have failed; XBOX services don't report which.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine("Stopped waiting.");
+            log.Write(StatusRow.Warning("Publish", "Stopped waiting", $"job {job}"));
         }
         catch (XboxPartnerApiException exception)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(exception, compact: false));
-            stderr.WriteLine("Could not read the account's published version.");
+            XboxPartnerCommandSupport.WriteProblem(
+                XboxPartnerCommandErrorFormatter.Format(exception, compact: true), stderr);
+            log.Write(StatusRow.Warning("Publish", "Unreadable", "Couldn't read the account's published version"));
         }
         catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {TerminalText.SingleLine(exception.Message)}",
                 (exception as XboxPartnerResponseException)?.CorrelationId ?? XboxPartnerClient.TransportCorrelationId(exception),
                 stderr);
-            stderr.WriteLine($"Request failed: {TerminalText.SingleLine(exception.Message)}");
-            stderr.WriteLine("Could not read the account's published version.");
+            log.Write(StatusRow.Warning("Publish", "Unreadable", "Couldn't read the account's published version"));
         }
 
-        WriteHowToCheck(stderr, check);
+        WriteHowToCheck(log, check);
         return null;
     }
 }

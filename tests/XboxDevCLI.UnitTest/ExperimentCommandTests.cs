@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -19,6 +20,37 @@ namespace XboxDevCLI.UnitTest;
 /// </summary>
 public class ExperimentCommandTests
 {
+    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
+
+    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
+
+    [Fact]
+    public async Task List_ShowsEachExperimentsNameStateTypeDatesAndId()
+    {
+        var handler = new MockHttpMessageHandler(Ok("""
+            {"code":200,"status":"OK","data":{"Experiments":[
+              {"Id":"11111111-2222-3333-4444-555555555555","Name":"weapon-balance","State":"Started","ExperimentType":"Active","StartDate":"2026-12-04T00:00:00Z","EndDate":"2026-12-18T00:00:00Z"}
+            ]}}
+            """));
+        using var client = PlayFabTestClient.Create(handler);
+        var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(TerminalAt100);
+
+        var exit = await ExperimentCommandFactory.RunListAsync(
+            client, TerminalOptions("playfab", "experiment", "list"), stdout, new StringWriter(), CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(
+            Lines(
+                "NAME            STATE    TYPE    DATES                 ID",
+                "weapon-balance  Started  Active  Dec 4 → Dec 18, 2026  11111111-2222-3333-4444-555555555555",
+                "",
+                "1 experiment"),
+            stdout.ToString());
+    }
+
     #region Command structure
 
     [Fact]
@@ -37,10 +69,9 @@ public class ExperimentCommandTests
         var experimentId = scorecard.Options.First(o => o.Name == "--experiment-id");
         Assert.True(experimentId.Required);
 
-        foreach (var name in new[] { "--entity-id", "--entity-type" })
+        foreach (var name in new[] { "--entity", "--entity-id", "--entity-type" })
         {
             Assert.Contains(treatment.Options, o => o.Name == name);
-            Assert.True(treatment.Options.First(o => o.Name == name).Required);
         }
     }
 

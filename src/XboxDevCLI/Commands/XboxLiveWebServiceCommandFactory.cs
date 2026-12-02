@@ -6,7 +6,8 @@ using System.Globalization;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
-using static XboxDevCLI.Commands.XboxLiveAccountCommandSupport;
+using XboxDevCLI.Terminal;
+using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
 
@@ -77,7 +78,9 @@ internal static partial class XboxLiveWebServiceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: $"The web services of {Seller}.",
-            Output: "A JSON array of web services, ordered by ID, or [] when there are none. Each has webServiceId; "
+            Output: "By default, a row per web service with its name, ID, and whether it has telemetry and app "
+                + "channels access. With --output json, a JSON array of web services, ordered by ID, or [] when there "
+                + "are none. Each has webServiceId; "
                 + "name; businessPartnerId, the business partner it acts for, which is the seller account's own ID for "
                 + "its default business partner; telemetryAccess; and appChannelsAccess. "
                 + ListProgress.HelpOutput,
@@ -87,6 +90,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 "xbox xbl web-service list --seller-id 1234567 --output table",
             ],
             LearnMore: [GuideLink],
+            Terminal: XboxLiveTerminalViews.WebServices,
             Table: ListTable));
     }
 
@@ -97,28 +101,25 @@ internal static partial class XboxLiveWebServiceCommandFactory
         var command = new Command("get", "Get one web service") { id };
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, async (client, sellerId) =>
-            {
-                XboxPartnerOperationResult<XboxLiveWebService> service;
-                using (RequestProgress.Start("Reading the web service"))
-                {
-                    service = await client.GetWebServiceAsync(
-                        sellerId, Guid.Parse(result.GetRequiredValue(id)), cancellationToken);
-                }
-
-                Write(result, service.Body);
-                return 0;
-            }, cancellationToken));
+            ReadAsync(
+                result,
+                seller,
+                "Reading the web service",
+                async (client, sellerId) => (await client.GetWebServiceAsync(
+                    sellerId, Guid.Parse(result.GetRequiredValue(id)), cancellationToken)).Body,
+                cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: $"One web service of {Seller}.",
-            Output: "The web service as a JSON object, with the fields 'xbox xbl web-service list' writes for each.",
+            Output: "By default, the web service's name, ID, business partner, and access. With --output json, a JSON "
+                + "object with the fields 'xbox xbl web-service list' writes for each.",
             Examples:
             [
                 "xbox xbl web-service get 11111111-2222-3333-4444-555555555555",
                 "xbox xbl web-service get 11111111-2222-3333-4444-555555555555 --output table",
             ],
             LearnMore: [GuideLink],
+            Terminal: XboxLiveTerminalViews.WebService,
             Table: WebServiceTable));
     }
 
@@ -168,11 +169,11 @@ internal static partial class XboxLiveWebServiceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: $"A new web service of {Seller}, for its default business partner.",
-            Output: "The new web service, with the ID XBOX services gave it, as 'xbox xbl web-service get' writes it. "
-                + "Nothing is written to stdout when the create is refused or its outcome is unknown.",
+            Output: "By default, the web service it created, with the ID XBOX services gave it, then its business "
+                + "partner and access. With --output json, the new web service, as 'xbox xbl web-service get' writes "
+                + "it. Nothing is written to stdout when the create is refused or its outcome is unknown.",
             SafetyDetails: "Creates the web service for the seller's default business partner. For another business "
-                + "partner, use Partner Center. The request is sent once and never retried. Agent approval is still "
-                + "required.",
+                + "partner, use Partner Center. The request is sent once and never retried.",
             Examples:
             [
                 "xbox xbl web-service create --name \"Nod Arena matchmaker\" --seller-id 1234567",
@@ -184,6 +185,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 "Exit codes: 0 created; 1 not created; 3 the create was sent, but its outcome is unknown. After 3, "
                     + "check with the 'xbox xbl web-service list' command that stderr shows before you create it again.",
             ],
+            Terminal: XboxLiveTerminalViews.WebServiceChanged("Created"),
             Table: WebServiceTable));
     }
 
@@ -240,10 +242,10 @@ internal static partial class XboxLiveWebServiceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: $"One web service of {Seller}.",
-            Output: "The web service after the change, as 'xbox xbl web-service get' writes it. Nothing is written to "
-                + "stdout when the update is refused or its outcome is unknown.",
-            SafetyDetails: "Changes only what you pass. The request is sent once and never retried. Agent approval is "
-                + "still required.",
+            Output: "By default, the web service it updated, then its business partner and access. With --output "
+                + "json, the web service after the change, as 'xbox xbl web-service get' writes it. Nothing is written "
+                + "to stdout when the update is refused or its outcome is unknown.",
+            SafetyDetails: "Changes only what you pass. The request is sent once and never retried.",
             Examples:
             [
                 "xbox xbl web-service update 11111111-2222-3333-4444-555555555555 --name \"Nod Arena matchmaker EU\"",
@@ -255,6 +257,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 "Exit codes: 0 changed; 1 not changed; 3 the update was sent, but its outcome is unknown. After 3, "
                     + "check with the 'xbox xbl web-service get' command that stderr shows before you run it again.",
             ],
+            Terminal: XboxLiveTerminalViews.WebServiceChanged("Updated"),
             Table: WebServiceTable));
     }
 
@@ -293,11 +296,16 @@ internal static partial class XboxLiveWebServiceCommandFactory
                         }
 
                         string name = XboxPartnerCommandSupport.ForTerminal(service.Name);
-                        Console.Error.WriteLine(
-                            $"Web service {webServiceId:D} ({name}) acts for business partner {service.BusinessPartnerId:D}.");
+                        StepLog.Start().Write(StatusRow.Info(
+                            "Web service",
+                            name,
+                            Line.Join([
+                                Line.Plain(webServiceId.ToString("D")),
+                                Line.Plain($"acts for business partner {service.BusinessPartnerId:D}"),
+                            ])));
                         return await PlaytestCommandFactory.ConfirmAsync(
                             IsConfirmed(result, confirm),
-                            JobDependencies(dependencies),
+                            dependencies.Prompt,
                             $"This deletes web service {webServiceId:D}{OfSeller(sellerId)}, which can't be undone. It "
                                 + "takes away none of the web service's access: certificates created for it keep "
                                 + "working, with that access, until they expire. To stop using a web service, keep it: "
@@ -314,8 +322,9 @@ internal static partial class XboxLiveWebServiceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Scope: $"One web service of {Seller}.",
-            Output: "The web service as it was, as 'xbox xbl web-service get' writes it. Nothing is written to stdout "
-                + "when the delete is declined, refused, or its outcome is unknown.",
+            Output: "By default, the web service it deleted, then its business partner and access as they were. With "
+                + "--output json, the web service as it was, as 'xbox xbl web-service get' writes it. Nothing is "
+                + "written to stdout when the delete is declined, refused, or its outcome is unknown.",
             SafetyDetails: "Can't be undone. Takes away none of the web service's access: certificates created for it "
                 + "keep working, with that access, until they expire, about 18 months after they were created. Neither "
                 + "the CLI nor Partner Center can revoke them; if a certificate's key leaks, your developer account "
@@ -326,7 +335,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 + "sandboxes. A game whose access policies name a deleted web service fails its next configuration "
                 + "validation until you remove it. Shows the web service's name and business partner on stderr. Asks "
                 + "first at a terminal, and fails without --confirm (--yes, -y) otherwise. The request is sent once and "
-                + "never retried. Agent approval is still required.",
+                + "never retried.",
             Examples:
             [
                 "xbox xbl web-service delete 11111111-2222-3333-4444-555555555555",
@@ -338,24 +347,16 @@ internal static partial class XboxLiveWebServiceCommandFactory
                     + "check with the 'xbox xbl web-service get' command that stderr shows: web_service_not_found "
                     + "means it was deleted.",
             ],
+            Terminal: XboxLiveTerminalViews.WebServiceChanged("Deleted"),
             Table: WebServiceTable));
     }
 
     private static Argument<string> CreateWebServiceIdArgument(string description)
     {
         var argument = new Argument<string>("web-service-id") { Description = $"{description} {WebServiceIdFormat}" };
-        argument.Validators.Add(result =>
-        {
-            if (result.Tokens.Count > 0 && !Guid.TryParse(result.Tokens[0].Value, out _))
-            {
-                result.AddError($"Invalid web service ID '{result.Tokens[0].Value}'. {WebServiceIdFormat}");
-            }
-        });
+        argument.Validators.Add(ValidateGuid(id => $"Invalid web service ID '{id}'. {WebServiceIdFormat}"));
         return argument;
     }
-
-    private static XboxPartnerJobDependencies JobDependencies(TestAccountCommandDependencies dependencies) =>
-        new(dependencies.DelayAsync, dependencies.GetUtcNow, dependencies.IsInteractive);
 
     private static string OfSeller(long? sellerId) =>
         sellerId is { } seller ? $" of seller {seller.ToString(CultureInfo.InvariantCulture)}" : string.Empty;

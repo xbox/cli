@@ -5,6 +5,7 @@ using System.CommandLine;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated.Groups;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 
 namespace XboxDevCLI.PlayFab.Commands;
@@ -125,26 +126,22 @@ internal static class GroupCommandFactory
     private static Command AddCreateGroupCommand()
     {
         var groupNameOption = RequiredOption("--group-name", "The name of the group (unique per title by default).");
-        var entityIdOption = EntityIdOptional("Optional: the entity ID that will own the group (defaults to the title).");
-        var entityTypeOption = EntityTypeOptional("Optional: the entity type of the owner (required if --entity-id is set).");
 
         var command = new Command("create", "Create a new group.")
         {
             groupNameOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity that will own the group", EntityRequirement.Optional);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var groupName = parseResult.GetValue(groupNameOption)!;
-            var entityId = parseResult.GetValue(entityIdOption);
-            var entityType = parseResult.GetValue(entityTypeOption);
-
-            if (!ValidateEntityPair(entityId, entityType))
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
             {
                 return 1;
             }
+
+            var (entityId, entityType) = (entity?.Id, entity?.Type);
 
             var (apiPath, request) = BuildCreateGroupCall(groupName, entityId, entityType);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
@@ -152,10 +149,14 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [CreateGroupPath],
-            Scope: "PlayFab runs the call as the title. Without --entity-id, the title owns the group, not you or a player.",
+            Output: "The new group's name, ID, roles, and profile version. "
+                + "--output json writes the response, with GroupName, Group, Roles, AdminRoleId, MemberRoleId, Created, and ProfileVersion.",
+            Terminal: GroupTerminalViews.Created,
+                        Scope: "PlayFab runs the call as the title. Without an entity, the title owns the group, not you or a player.",
             Examples:
             [
                 "xbox playfab group create --group-name \"Nod Arena clan\" --playfab-title-id ABC123",
+                "xbox playfab group create --group-name \"Nod Arena clan\" --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
             ]));
     }
 
@@ -177,13 +178,13 @@ internal static class GroupCommandFactory
 
             if (groupId is null && groupName is null)
             {
-                Console.Error.WriteLine("Error: provide either --group-id or --group-name.");
+                ErrorWriter.WriteMessage("Provide either --group-id or --group-name.", Console.Error);
                 return 1;
             }
 
             if (groupId is not null && groupName is not null)
             {
-                Console.Error.WriteLine("Error: --group-id and --group-name are mutually exclusive; provide only one.");
+                ErrorWriter.WriteMessage("--group-id and --group-name are mutually exclusive; provide only one.", Console.Error);
                 return 1;
             }
             var (apiPath, request) = BuildGetGroupCall(groupId, groupName);
@@ -192,6 +193,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetGroupPath],
+            Output: "The group's name, ID, roles, and profile version. "
+                + "--output json writes the response, with GroupName, Group, Roles, AdminRoleId, MemberRoleId, Created, and ProfileVersion.",
+            Terminal: GroupTerminalViews.Get,
             Examples:
             [
                 "xbox playfab group get --group-id GROUP123",
@@ -232,6 +236,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdateGroupPath],
+            Output: "The group, what changed, and its new profile version, or that nothing changed and why. "
+                + "--output json writes the response, with SetResult, OperationReason, and ProfileVersion.",
+            Terminal: GroupTerminalViews.Updated(groupIdOption, groupNameOption, adminRoleIdOption, memberRoleIdOption),
             Examples:
             [
                 "xbox playfab group update --group-id GROUP123 --group-name \"Nod Arena champions\" --playfab-title-id ABC123",
@@ -253,7 +260,7 @@ internal static class GroupCommandFactory
             var (apiPath, request) = BuildDeleteGroupCall(
                 parseResult.GetValue(groupIdOption)!);
 
-            if (!ResolveDestructiveConfirmation(parseResult, apiPath))
+            if (!await ResolveDestructiveConfirmationAsync(parseResult, apiPath, cancellationToken))
             {
                 return 1;
             }
@@ -263,6 +270,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [DeleteGroupPath],
+            Output: "The deleted group. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.Deleted(groupIdOption),
             Examples:
             [
                 "xbox playfab group delete --group-id GROUP123 --playfab-title-id ABC123 --confirm",
@@ -276,23 +286,22 @@ internal static class GroupCommandFactory
     private static Command CreateMemberAddCommand()
     {
         var groupIdOption = GroupIdOption();
-        var memberIdsOption = RequiredOption("--member-ids", "Comma-separated list of member entity IDs to add.");
         var memberTypeOption = RequiredOption("--member-type", "Entity type shared by all members (e.g. title_player_account, character).");
         var roleIdOption = OptionalOption("--role-id", "Optional: the role to add the members to (defaults to the group's member role).");
 
         var command = new Command("add", "Add members to a group or role.")
         {
             groupIdOption,
-            memberIdsOption,
-            memberTypeOption,
-            roleIdOption,
         };
+        var memberIds = MemberIdOptions.AddTo(command, "add");
+        command.Options.Add(memberTypeOption);
+        command.Options.Add(roleIdOption);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var (apiPath, request) = BuildAddMembersCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(memberIdsOption)!,
+                memberIds.Read(parseResult),
                 parseResult.GetValue(memberTypeOption)!,
                 parseResult.GetValue(roleIdOption));
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
@@ -300,33 +309,35 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [AddMembersPath],
+            Output: "How many members were added, the group, the role, and the member IDs. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.MembersAdded(groupIdOption, memberIds, roleIdOption),
             Scope: "PlayFab runs the call as the title, which can add any player directly, without an invitation or application.",
             Examples:
             [
-                "xbox playfab group member add --group-id GROUP123 --member-ids TITLEPLAYER123 --member-type title_player_account --playfab-title-id ABC123",
+                "xbox playfab group member add --group-id GROUP123 --member-id TITLEPLAYER123 --member-id TITLEPLAYER456 --member-type title_player_account --playfab-title-id ABC123",
             ]));
     }
 
     private static Command CreateMemberRemoveCommand()
     {
         var groupIdOption = GroupIdOption();
-        var memberIdsOption = RequiredOption("--member-ids", "Comma-separated list of member entity IDs to remove.");
         var memberTypeOption = RequiredOption("--member-type", "Entity type shared by all members (e.g. title_player_account, character).");
         var roleIdOption = OptionalOption("--role-id", "Optional: the role to remove the members from.");
 
         var command = new Command("remove", "Remove members from a group.")
         {
             groupIdOption,
-            memberIdsOption,
-            memberTypeOption,
-            roleIdOption,
         };
+        var memberIds = MemberIdOptions.AddTo(command, "remove");
+        command.Options.Add(memberTypeOption);
+        command.Options.Add(roleIdOption);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var (apiPath, request) = BuildRemoveMembersCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(memberIdsOption)!,
+                memberIds.Read(parseResult),
                 parseResult.GetValue(memberTypeOption)!,
                 parseResult.GetValue(roleIdOption));
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
@@ -334,16 +345,18 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [RemoveMembersPath],
+            Output: "How many members were removed, the group, any role, and the member IDs. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.MembersRemoved(groupIdOption, memberIds, roleIdOption),
             Examples:
             [
-                "xbox playfab group member remove --group-id GROUP123 --member-ids TITLEPLAYER123 --member-type title_player_account --playfab-title-id ABC123",
+                "xbox playfab group member remove --group-id GROUP123 --member-id TITLEPLAYER123 --member-id TITLEPLAYER456 --member-type title_player_account --playfab-title-id ABC123",
             ]));
     }
 
     private static Command CreateMemberChangeRoleCommand()
     {
         var groupIdOption = GroupIdOption();
-        var memberIdsOption = RequiredOption("--member-ids", "Comma-separated list of member entity IDs to move between roles.");
         var memberTypeOption = RequiredOption("--member-type", "Entity type shared by all members (e.g. title_player_account, character).");
         var originRoleIdOption = RequiredOption("--origin-role-id", "The role the members currently belong to.");
         var destinationRoleIdOption = RequiredOption("--destination-role-id", "The existing role the members will be moved to.");
@@ -351,17 +364,17 @@ internal static class GroupCommandFactory
         var command = new Command("change-role", "Move members from one role to another.")
         {
             groupIdOption,
-            memberIdsOption,
-            memberTypeOption,
-            originRoleIdOption,
-            destinationRoleIdOption,
         };
+        var memberIds = MemberIdOptions.AddTo(command, "move between roles");
+        command.Options.Add(memberTypeOption);
+        command.Options.Add(originRoleIdOption);
+        command.Options.Add(destinationRoleIdOption);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var (apiPath, request) = BuildChangeMemberRoleCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(memberIdsOption)!,
+                memberIds.Read(parseResult),
                 parseResult.GetValue(memberTypeOption)!,
                 parseResult.GetValue(originRoleIdOption)!,
                 parseResult.GetValue(destinationRoleIdOption)!);
@@ -370,9 +383,12 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ChangeMemberRolePath],
+            Output: "How many members moved, the group, the roles they moved between, and the member IDs. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.MembersMoved(groupIdOption, memberIds, originRoleIdOption, destinationRoleIdOption),
             Examples:
             [
-                "xbox playfab group member change-role --group-id GROUP123 --member-ids TITLEPLAYER123 --member-type title_player_account --origin-role-id members --destination-role-id officers --playfab-title-id ABC123",
+                "xbox playfab group member change-role --group-id GROUP123 --member-id TITLEPLAYER123 --member-id TITLEPLAYER456 --member-type title_player_account --origin-role-id members --destination-role-id officers --playfab-title-id ABC123",
             ]));
     }
 
@@ -392,51 +408,58 @@ internal static class GroupCommandFactory
         });
 
         // Members are listed inside their roles, so the table has a row per member, with its role.
+        var table = new TableView(
+            nameof(ListGroupMembersResponse.Members),
+            [
+                new TableColumn(
+                    "MEMBER ID",
+                    $"{nameof(EntityMemberRole.Members)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Id)}",
+                    38),
+                new TableColumn(
+                    "MEMBER TYPE",
+                    $"{nameof(EntityMemberRole.Members)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Type)}",
+                    24),
+                new TableColumn("ROLE ID", nameof(EntityMemberRole.RoleId), 24),
+            ])
+        {
+            Expand = nameof(EntityMemberRole.Members),
+        };
+
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListGroupMembersPath],
+            Output: "A row for each member in each role, with its ID, type, and role. "
+                + "--output json writes the response, with Members, a list of roles that each list their members.",
+            Terminal: TerminalView.List(table, "member"),
             Examples:
             [
                 "xbox playfab group member list --group-id GROUP123 --output table",
             ],
-            Table: new TableView(
-                nameof(ListGroupMembersResponse.Members),
-                [
-                    new TableColumn(
-                        "MEMBER ID",
-                        $"{nameof(EntityMemberRole.Members)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Id)}",
-                        38),
-                    new TableColumn(
-                        "MEMBER TYPE",
-                        $"{nameof(EntityMemberRole.Members)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Type)}",
-                        24),
-                    new TableColumn("ROLE ID", nameof(EntityMemberRole.RoleId), 24),
-                ])
-            {
-                Expand = nameof(EntityMemberRole.Members),
-            }));
+            Table: table));
     }
 
     private static Command CreateMemberIsMemberCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID to check membership for.");
-        var entityTypeOption = EntityTypeRequired("The entity type to check membership for (e.g. title_player_account).");
         var roleIdOption = OptionalOption("--role-id", "Optional: check membership of a specific role (defaults to any role).");
 
         var command = new Command("is-member", "Check whether an entity is a member of a group or role.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
             roleIdOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity to check membership for", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildIsMemberCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!,
+                entity!.Value.Id,
+                entity.Value.Type,
                 parseResult.GetValue(roleIdOption));
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
@@ -448,8 +471,12 @@ internal static class GroupCommandFactory
         // the same mechanism `mps asset upload` uses in the opposite direction.
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [IsMemberPath],
+            Output: "Whether the entity is a member, with the entity, group, and role checked. "
+                + "--output json writes the response, with IsMember.",
+            Terminal: GroupTerminalViews.IsMember(groupIdOption, entityOptions, roleIdOption),
             Examples:
             [
+                "xbox playfab group member is-member --group-id GROUP123 --entity title_player_account/TITLEPLAYER123",
                 "xbox playfab group member is-member --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account",
             ],
             Safety: CommandSafety.ReadOnly));
@@ -482,6 +509,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [CreateRolePath],
+            Output: "The new role's name and ID, its group, and the group's new profile version. "
+                + "--output json writes the response, with RoleId, RoleName, and ProfileVersion.",
+            Terminal: GroupTerminalViews.RoleCreated(groupIdOption),
             Examples:
             [
                 "xbox playfab group role create --group-id GROUP123 --role-id officers --role-name Officers --playfab-title-id ABC123",
@@ -518,6 +548,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdateRolePath],
+            Output: "The role, its new name, and the group's new profile version, or that nothing changed and why. "
+                + "--output json writes the response, with SetResult, OperationReason, and ProfileVersion.",
+            Terminal: GroupTerminalViews.RoleUpdated(groupIdOption, roleIdOption, roleNameOption),
             Examples:
             [
                 "xbox playfab group role update --group-id GROUP123 --role-id officers --role-name \"Senior officers\" --playfab-title-id ABC123",
@@ -540,7 +573,7 @@ internal static class GroupCommandFactory
                 parseResult.GetValue(groupIdOption)!,
                 parseResult.GetValue(roleIdOption)!);
 
-            if (!ResolveDestructiveConfirmation(parseResult, apiPath))
+            if (!await ResolveDestructiveConfirmationAsync(parseResult, apiPath, cancellationToken))
             {
                 return 1;
             }
@@ -550,6 +583,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [DeleteRolePath],
+            Output: "The deleted role and its group. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.RoleDeleted(groupIdOption, roleIdOption),
             Examples:
             [
                 "xbox playfab group role delete --group-id GROUP123 --role-id officers --playfab-title-id ABC123 --confirm",
@@ -563,8 +599,6 @@ internal static class GroupCommandFactory
     private static Command CreateInviteSendCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID to invite.");
-        var entityTypeOption = EntityTypeRequired("The entity type to invite (e.g. title_player_account).");
         var roleIdOption = OptionalOption("--role-id", "Optional: the role to assign the invited entity to (defaults to the member role).");
         var autoAcceptOption = new Option<bool?>("--auto-accept")
         {
@@ -574,18 +608,22 @@ internal static class GroupCommandFactory
         var command = new Command("send", "Invite an entity to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
             roleIdOption,
             autoAcceptOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity to invite", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildInviteToGroupCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!,
+                entity!.Value.Id,
+                entity.Value.Type,
                 parseResult.GetValue(roleIdOption),
                 parseResult.GetValue(autoAcceptOption));
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
@@ -593,8 +631,12 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [InviteToGroupPath],
+            Output: "The invited entity, the group, the role, and when the invitation expires. "
+                + "--output json writes the response, with InvitedEntity, InvitedByEntity, Group, RoleId, and Expires.",
+            Terminal: GroupTerminalViews.Invited,
             Examples:
             [
+                "xbox playfab group invite send --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group invite send --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -602,24 +644,20 @@ internal static class GroupCommandFactory
     private static Command CreateInviteAcceptCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdOptional("Optional: the entity accepting the invitation (defaults to the title).");
-        var entityTypeOption = EntityTypeOptional("Optional: the entity type accepting the invitation (required if --entity-id is set).");
         var command = new Command("accept", "Accept an invitation to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity accepting the invitation", EntityRequirement.Optional);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption);
-            var entityType = parseResult.GetValue(entityTypeOption);
-
-            if (!ValidateEntityPair(entityId, entityType))
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
             {
                 return 1;
             }
+
+            var (entityId, entityType) = (entity?.Id, entity?.Type);
 
             var (apiPath, request) = BuildAcceptGroupInvitationCall(
                 parseResult.GetValue(groupIdOption)!,
@@ -630,9 +668,13 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [AcceptGroupInvitationPath],
-            Scope: "PlayFab runs the call as the title, which accepts the invitation for the player named by --entity-id, without the player's consent.",
+            Output: "The group, and the entity that accepted the invitation. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.RequestChanged("Accepted", "Invitation", groupIdOption, GroupTerminalViews.EntityOrTitle(entityOptions)),
+                        Scope: "PlayFab runs the call as the title, which accepts the invitation for the player named by --entity, without the player's consent.",
             Examples:
             [
+                "xbox playfab group invite accept --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group invite accept --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -640,28 +682,34 @@ internal static class GroupCommandFactory
     private static Command CreateInviteRemoveCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID whose invitation to remove.");
-        var entityTypeOption = EntityTypeRequired("The entity type whose invitation to remove.");
         var command = new Command("remove", "Remove (reject or rescind) an invitation to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose invitation to remove", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildRemoveGroupInvitationCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!);
+                entity!.Value.Id,
+                entity.Value.Type);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [RemoveGroupInvitationPath],
+            Output: "The group, and the entity whose invitation was removed. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.RequestChanged("Removed", "Invitation", groupIdOption, GroupTerminalViews.Entity(entityOptions)),
             Examples:
             [
+                "xbox playfab group invite remove --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group invite remove --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -683,6 +731,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListGroupInvitationsPath],
+            Output: "A row for each invitation, with the invited entity, its type, the role, and when it expires. "
+                + "--output json writes the response, with Invitations.",
+            Terminal: GroupTerminalViews.Invitations,
             Examples:
             [
                 "xbox playfab group invite list --group-id GROUP123 --output table",
@@ -706,8 +757,6 @@ internal static class GroupCommandFactory
     private static Command CreateApplicationApplyCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdOptional("Optional: the entity applying to the group (defaults to the title).");
-        var entityTypeOption = EntityTypeOptional("Optional: the entity type applying (required if --entity-id is set).");
         var autoAcceptOption = new Option<bool?>("--auto-accept")
         {
             Description = "Optional: automatically accept an outstanding invitation if one exists instead of applying (default true).",
@@ -716,20 +765,18 @@ internal static class GroupCommandFactory
         var command = new Command("apply", "Apply to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
             autoAcceptOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity applying to the group", EntityRequirement.Optional);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption);
-            var entityType = parseResult.GetValue(entityTypeOption);
-
-            if (!ValidateEntityPair(entityId, entityType))
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
             {
                 return 1;
             }
+
+            var (entityId, entityType) = (entity?.Id, entity?.Type);
 
             var (apiPath, request) = BuildApplyToGroupCall(
                 parseResult.GetValue(groupIdOption)!,
@@ -741,9 +788,13 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ApplyToGroupPath],
-            Scope: "PlayFab runs the call as the title, which applies for the player named by --entity-id, without the player's consent.",
+            Output: "The group, the entity that applied, and when the application expires. "
+                + "--output json writes the response, with Entity, Group, and Expires.",
+            Terminal: GroupTerminalViews.Applied,
+                        Scope: "PlayFab runs the call as the title, which applies for the player named by --entity, without the player's consent.",
             Examples:
             [
+                "xbox playfab group application apply --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group application apply --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -751,28 +802,34 @@ internal static class GroupCommandFactory
     private static Command CreateApplicationAcceptCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID whose application to accept.");
-        var entityTypeOption = EntityTypeRequired("The entity type whose application to accept.");
         var command = new Command("accept", "Accept an entity's application to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose application to accept", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildAcceptGroupApplicationCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!);
+                entity!.Value.Id,
+                entity.Value.Type);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [AcceptGroupApplicationPath],
+            Output: "The group, and the entity whose application was accepted. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.RequestChanged("Accepted", "Application", groupIdOption, GroupTerminalViews.Entity(entityOptions)),
             Examples:
             [
+                "xbox playfab group application accept --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group application accept --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -780,29 +837,35 @@ internal static class GroupCommandFactory
     private static Command CreateApplicationRemoveCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID whose application to remove.");
-        var entityTypeOption = EntityTypeRequired("The entity type whose application to remove.");
 
         var command = new Command("remove", "Remove (reject or withdraw) an application to join a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose application to remove", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildRemoveGroupApplicationCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!);
+                entity!.Value.Id,
+                entity.Value.Type);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [RemoveGroupApplicationPath],
+            Output: "The group, and the entity whose application was removed. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.RequestChanged("Removed", "Application", groupIdOption, GroupTerminalViews.Entity(entityOptions)),
             Examples:
             [
+                "xbox playfab group application remove --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group application remove --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -825,6 +888,9 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListGroupApplicationsPath],
+            Output: "A row for each application, with the entity, its type, and when it expires. "
+                + "--output json writes the response, with Applications.",
+            Terminal: GroupTerminalViews.Applications,
             Examples:
             [
                 "xbox playfab group application list --group-id GROUP123 --output table",
@@ -847,29 +913,35 @@ internal static class GroupCommandFactory
     private static Command CreateBlockAddCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID to block from joining the group.");
-        var entityTypeOption = EntityTypeRequired("The entity type to block (e.g. title_player_account).");
 
         var command = new Command("add", "Block an entity from joining a group.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity to block from joining the group", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildBlockEntityCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!);
+                entity!.Value.Id,
+                entity.Value.Type);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [BlockEntityPath],
+            Output: "The blocked entity and the group. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.EntityChanged("Blocked", groupIdOption, entityOptions),
             Examples:
             [
+                "xbox playfab group block add --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group block add --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -877,29 +949,35 @@ internal static class GroupCommandFactory
     private static Command CreateBlockRemoveCommand()
     {
         var groupIdOption = GroupIdOption();
-        var entityIdOption = EntityIdRequired("The entity ID to unblock.");
-        var entityTypeOption = EntityTypeRequired("The entity type to unblock.");
 
         var command = new Command("remove", "Unblock an entity, allowing it to join a group again.")
         {
             groupIdOption,
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity to unblock", EntityRequirement.Required);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
+            {
+                return 1;
+            }
+
             var (apiPath, request) = BuildUnblockEntityCall(
                 parseResult.GetValue(groupIdOption)!,
-                parseResult.GetValue(entityIdOption)!,
-                parseResult.GetValue(entityTypeOption)!);
+                entity!.Value.Id,
+                entity.Value.Type);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UnblockEntityPath],
+            Output: "The unblocked entity and the group. "
+                + "--output json writes the response, whose data is empty.",
+            Terminal: GroupTerminalViews.EntityChanged("Unblocked", groupIdOption, entityOptions),
             Examples:
             [
+                "xbox playfab group block remove --group-id GROUP123 --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123",
                 "xbox playfab group block remove --group-id GROUP123 --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123",
             ]));
     }
@@ -920,24 +998,29 @@ internal static class GroupCommandFactory
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
+        var table = new TableView(
+            nameof(ListGroupBlocksResponse.BlockedEntities),
+            [
+                new TableColumn(
+                    "BLOCKED ENTITY",
+                    $"{nameof(GroupBlock.Entity)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Id)}",
+                    38),
+                new TableColumn(
+                    "ENTITY TYPE",
+                    $"{nameof(GroupBlock.Entity)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Type)}",
+                    24),
+            ]);
+
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListGroupBlocksPath],
+            Output: "A row for each blocked entity, with its ID and type. "
+                + "--output json writes the response, with BlockedEntities.",
+            Terminal: TerminalView.List(table, "blocked entity", "blocked entities"),
             Examples:
             [
                 "xbox playfab group block list --group-id GROUP123 --output table",
             ],
-            Table: new TableView(
-                nameof(ListGroupBlocksResponse.BlockedEntities),
-                [
-                    new TableColumn(
-                        "BLOCKED ENTITY",
-                        $"{nameof(GroupBlock.Entity)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Id)}",
-                        38),
-                    new TableColumn(
-                        "ENTITY TYPE",
-                        $"{nameof(GroupBlock.Entity)}.{nameof(EntityWithLineage.Key)}.{nameof(EntityKey.Type)}",
-                        24),
-                ])));
+            Table: table));
     }
 
     #endregion
@@ -946,24 +1029,20 @@ internal static class GroupCommandFactory
 
     private static Command CreateMembershipListCommand()
     {
-        var entityIdOption = EntityIdOptional("Optional: the entity whose memberships to list (defaults to the title).");
-        var entityTypeOption = EntityTypeOptional("Optional: the entity type (required if --entity-id is set).");
 
         var command = new Command("list", "List all groups and roles an entity belongs to.")
         {
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose memberships to list", EntityRequirement.Optional);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption);
-            var entityType = parseResult.GetValue(entityTypeOption);
-
-            if (!ValidateEntityPair(entityId, entityType))
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
             {
                 return 1;
             }
+
+            var (entityId, entityType) = (entity?.Id, entity?.Type);
 
             var (apiPath, request) = BuildListMembershipCall(entityId, entityType);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
@@ -971,8 +1050,12 @@ internal static class GroupCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListMembershipPath],
+            Output: "A row for each group the entity belongs to, with its name, the entity's roles in it, and its ID. "
+                + "--output json writes the response, with Groups.",
+            Terminal: GroupTerminalViews.Memberships,
             Examples:
             [
+                "xbox playfab group membership list --entity title_player_account/TITLEPLAYER123 --output table",
                 "xbox playfab group membership list --entity-id TITLEPLAYER123 --entity-type title_player_account --output table",
             ],
             Table: new TableView(
@@ -988,52 +1071,54 @@ internal static class GroupCommandFactory
 
     private static Command CreateMembershipListOpportunitiesCommand()
     {
-        var entityIdOption = EntityIdOptional("Optional: the entity whose opportunities to list (defaults to the title).");
-        var entityTypeOption = EntityTypeOptional("Optional: the entity type (required if --entity-id is set).");
 
         var command = new Command("list", "List an entity's outstanding invitations and applications.")
         {
-            entityIdOption,
-            entityTypeOption,
         };
+        var entityOptions = EntityOptions.AddTo(command, "The entity whose opportunities to list", EntityRequirement.Optional);
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            var entityId = parseResult.GetValue(entityIdOption);
-            var entityType = parseResult.GetValue(entityTypeOption);
-
-            if (!ValidateEntityPair(entityId, entityType))
+            if (!entityOptions.TryResolve(parseResult, Console.Error, out var entity))
             {
                 return 1;
             }
+
+            var (entityId, entityType) = (entity?.Id, entity?.Type);
 
             var (apiPath, request) = BuildListMembershipOpportunitiesCall(entityId, entityType);
             return await ExecuteAsync(parseResult, apiPath, request, cancellationToken: cancellationToken);
         });
 
+        var table = TableView.Merged(
+            "TYPE",
+            [
+                new TableSource(nameof(ListMembershipOpportunitiesResponse.Invitations), "invitation"),
+                new TableSource(nameof(ListMembershipOpportunitiesResponse.Applications), "application"),
+            ],
+            [
+                new TableColumn(
+                    "GROUP ID",
+                    $"{nameof(GroupInvitation.Group)}.{nameof(EntityKey.Id)}",
+                    38),
+                new TableColumn("ROLE ID", nameof(GroupInvitation.RoleId), 24)
+                {
+                    OnlyIn = [nameof(ListMembershipOpportunitiesResponse.Invitations)],
+                },
+                new TableColumn("EXPIRES", nameof(GroupInvitation.Expires), 24),
+            ]);
+
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListMembershipOpportunitiesPath],
+            Output: "A row for each invitation and application, with its type, group, role, and when it expires. "
+                + "--output json writes the response, with Invitations and Applications.",
+            Terminal: TerminalView.List(table, "opportunity", "opportunities"),
             Examples:
             [
+                "xbox playfab group membership opportunity list --entity title_player_account/TITLEPLAYER123 --output table",
                 "xbox playfab group membership opportunity list --entity-id TITLEPLAYER123 --entity-type title_player_account --output table",
             ],
-            Table: TableView.Merged(
-                "TYPE",
-                [
-                    new TableSource(nameof(ListMembershipOpportunitiesResponse.Invitations), "invitation"),
-                    new TableSource(nameof(ListMembershipOpportunitiesResponse.Applications), "application"),
-                ],
-                [
-                    new TableColumn(
-                        "GROUP ID",
-                        $"{nameof(GroupInvitation.Group)}.{nameof(EntityKey.Id)}",
-                        38),
-                    new TableColumn("ROLE ID", nameof(GroupInvitation.RoleId), 24)
-                    {
-                        OnlyIn = [nameof(ListMembershipOpportunitiesResponse.Invitations)],
-                    },
-                    new TableColumn("EXPIRES", nameof(GroupInvitation.Expires), 24),
-                ])));
+            Table: table));
     }
 
     #endregion
@@ -1043,18 +1128,6 @@ internal static class GroupCommandFactory
     private static Option<string> GroupIdOption() =>
         RequiredOption("--group-id", "The group's entity ID.");
 
-
-    private static Option<string> EntityIdRequired(string description) =>
-        RequiredOption("--entity-id", description);
-
-    private static Option<string> EntityTypeRequired(string description) =>
-        RequiredOption("--entity-type", description);
-
-    private static Option<string?> EntityIdOptional(string description) =>
-        OptionalOption("--entity-id", description);
-
-    private static Option<string?> EntityTypeOptional(string description) =>
-        OptionalOption("--entity-type", description);
 
     #endregion
 
@@ -1070,14 +1143,106 @@ internal static class GroupCommandFactory
         id is null && type is null ? null : new EntityKey { Id = id, Type = type };
 
     /// <summary>
-    /// Expands a comma-separated list of member ids into <see cref="EntityKey"/> values that all
-    /// share <paramref name="memberType"/>. Whitespace is trimmed and empty entries are dropped.
+    /// Maps member ids to <see cref="EntityKey"/> values that all share <paramref name="memberType"/>.
     /// </summary>
-    internal static List<EntityKey> BuildMembers(string memberIds, string memberType)
+    internal static List<EntityKey> BuildMembers(IReadOnlyList<string> memberIds, string memberType) =>
+        memberIds.Select(id => new EntityKey { Id = id, Type = memberType }).ToList();
+
+    /// <summary>
+    /// The member ids a <c>group member</c> command acts on: the repeatable <c>--member-id</c>,
+    /// plus the hidden, deprecated <c>--member-ids</c> comma list, kept for one release so
+    /// existing scripts keep working. The two can't be combined.
+    /// </summary>
+    internal sealed class MemberIdOptions
     {
-        var ids = memberIds.Split(
-            ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return ids.Select(id => new EntityKey { Id = id, Type = memberType }).ToList();
+        internal const string Name = "--member-id";
+        internal const string LegacyName = "--member-ids";
+        internal const string DeprecationWarning =
+            "Warning: --member-ids is deprecated; repeat --member-id for each member instead.";
+
+        private readonly Option<string[]> _memberIds;
+        private readonly Option<string?> _legacyMemberIds;
+
+        private MemberIdOptions(Option<string[]> memberIds, Option<string?> legacyMemberIds)
+        {
+            _memberIds = memberIds;
+            _legacyMemberIds = legacyMemberIds;
+        }
+
+        /// <summary>Adds both options to <paramref name="command"/>, with the validation they share.</summary>
+        internal static MemberIdOptions AddTo(Command command, string verb)
+        {
+            var memberIds = new Option<string[]>(Name)
+            {
+                Description = $"A member entity ID to {verb}. Repeat for more members; all share --member-type.",
+                HelpName = "id",
+                Arity = ArgumentArity.OneOrMore,
+                AllowMultipleArgumentsPerToken = false,
+                Required = true,
+                DefaultValueFactory = _ => [],
+            };
+            memberIds.Validators.Add(result => OptionValues.RequireNonBlankValues(result, Name));
+
+            var legacyMemberIds = new Option<string?>(LegacyName)
+            {
+                Description = $"Deprecated: comma-separated member entity IDs. Use {Name} instead.",
+                Hidden = true,
+            };
+            legacyMemberIds.Validators.Add(result =>
+            {
+                if (result.Tokens.All(token => ParseLegacy(token.Value).Count == 0))
+                {
+                    result.AddError($"{LegacyName} requires at least one member ID.");
+                }
+            });
+
+            command.Options.Add(memberIds);
+            command.Options.Add(legacyMemberIds);
+            command.Validators.Add(result =>
+            {
+                // Not GetValue, which throws for a missing or repeated value. The parser reports those.
+                // --member-id is Required for Help and usage, with an empty default so the parser
+                // leaves the requirement to this check, which --member-ids also satisfies.
+                var hasMemberIds = result.GetResult(memberIds) is { Implicit: false };
+                var hasLegacy = result.GetResult(legacyMemberIds) is not null;
+                if (hasMemberIds && hasLegacy)
+                {
+                    result.AddError($"{LegacyName} can't be combined with {Name}; repeat {Name} for each member.");
+                }
+                else if (!hasMemberIds && !hasLegacy)
+                {
+                    result.AddError($"Option '{Name}' is required.");
+                }
+            });
+
+            return new MemberIdOptions(memberIds, legacyMemberIds);
+        }
+
+        /// <summary>
+        /// Reads the member ids, trimmed and with duplicates dropped, in the order given. Writes a
+        /// deprecation warning to stderr when they came from <c>--member-ids</c>.
+        /// </summary>
+        internal IReadOnlyList<string> Read(ParseResult parseResult)
+        {
+            if (parseResult.GetResult(_legacyMemberIds) is not null)
+            {
+                Console.Error.WriteLine(DeprecationWarning);
+            }
+
+            return Ids(parseResult);
+        }
+
+        /// <summary>The member ids, as <see cref="Read"/> returns them, without the deprecation warning.</summary>
+        internal IReadOnlyList<string> Ids(ParseResult parseResult) =>
+            parseResult.GetResult(_legacyMemberIds) is not null
+                ? Normalize(ParseLegacy(parseResult.GetValue(_legacyMemberIds)!))
+                : Normalize(parseResult.GetValue(_memberIds) ?? []);
+
+        private static IReadOnlyList<string> Normalize(IEnumerable<string> memberIds) =>
+            memberIds.Select(id => id.Trim()).Distinct(StringComparer.Ordinal).ToList();
+
+        private static IReadOnlyList<string> ParseLegacy(string value) =>
+            value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     #endregion
@@ -1105,23 +1270,10 @@ internal static class GroupCommandFactory
     /// <c>--confirm</c> flag or an interactive prompt. Returns <c>true</c> when the caller may
     /// proceed and must pass <c>confirmedDestructive: true</c> to the client.
     /// </summary>
-    private static bool ResolveDestructiveConfirmation(ParseResult parseResult, string apiPath) =>
-        parseResult.GetValue(Program.ConfirmOption) || Program.ConfirmDestructiveOperation(apiPath);
-
-    /// <summary>
-    /// Validates that an optional entity id/type pair was supplied together (or not at all).
-    /// Writes an error to stderr and returns <c>false</c> when only one half is present.
-    /// </summary>
-    private static bool ValidateEntityPair(string? entityId, string? entityType)
-    {
-        if (entityId is null == (entityType is null))
-        {
-            return true;
-        }
-
-        Console.Error.WriteLine("Error: --entity-id and --entity-type must be provided together.");
-        return false;
-    }
+    private static async Task<bool> ResolveDestructiveConfirmationAsync(
+        ParseResult parseResult, string apiPath, CancellationToken cancellationToken) =>
+        parseResult.GetValue(Program.ConfirmOption)
+        || await Program.ConfirmDestructiveOperationAsync(apiPath, cancellationToken);
 
     #endregion
 
@@ -1162,7 +1314,7 @@ internal static class GroupCommandFactory
         (DeleteGroupPath, new DeleteGroupRequest { Group = Group(groupId) });
 
     internal static (string apiPath, AddMembersRequest request) BuildAddMembersCall(
-        string groupId, string memberIds, string memberType, string? roleId) =>
+        string groupId, IReadOnlyList<string> memberIds, string memberType, string? roleId) =>
         (AddMembersPath, new AddMembersRequest
         {
             Group = Group(groupId),
@@ -1171,7 +1323,7 @@ internal static class GroupCommandFactory
         });
 
     internal static (string apiPath, RemoveMembersRequest request) BuildRemoveMembersCall(
-        string groupId, string memberIds, string memberType, string? roleId) =>
+        string groupId, IReadOnlyList<string> memberIds, string memberType, string? roleId) =>
         (RemoveMembersPath, new RemoveMembersRequest
         {
             Group = Group(groupId),
@@ -1180,7 +1332,7 @@ internal static class GroupCommandFactory
         });
 
     internal static (string apiPath, ChangeMemberRoleRequest request) BuildChangeMemberRoleCall(
-        string groupId, string memberIds, string memberType,
+        string groupId, IReadOnlyList<string> memberIds, string memberType,
         string originRoleId, string destinationRoleId) =>
         (ChangeMemberRolePath, new ChangeMemberRoleRequest
         {

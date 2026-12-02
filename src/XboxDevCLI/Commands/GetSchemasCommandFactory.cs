@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -22,13 +23,15 @@ internal static class GetSchemasCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "XBOX services configuration schemas.",
-            Output: "A JSON array of schema types, or of one type's versions, or a table.",
+            Output: "By default, a row per schema type, or with --type, per version of that type with its namespace. "
+                + "With --output json, a JSON array of schema types, or of one type's versions.",
             Examples:
             [
                 "xbox xbl schema list",
                 "xbox xbl schema list --output table",
                 "xbox xbl schema list --type achievements2017",
             ],
+            Terminal: XboxLiveTerminalViews.SchemaTypes,
             Table: XboxPartnerCommandSupport.SchemaTableView));
         command.Options.Add(typeOption);
         SetAction(command, typeOption, versionOption: null, destinationOption: null);
@@ -45,13 +48,14 @@ internal static class GetSchemasCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "One XBOX services configuration schema version.",
-            Output: "A JSON object with the schema's type, version, and namespace, or a table. " +
-                "To save the XSD itself, use schema download.",
+            Output: "By default, the schema's type, version, and namespace. With --output json, a JSON object with " +
+                "type, version, and namespace. To save the XSD itself, use schema download.",
             Examples:
             [
                 "xbox xbl schema get --type achievements2017",
                 "xbox xbl schema get --type achievements2017 --version 1 --output table",
             ],
+            Terminal: XboxLiveTerminalViews.Schema,
             Table: XboxPartnerCommandSupport.SchemaVersionTableView));
         command.Options.Add(typeOption);
         command.Options.Add(versionOption);
@@ -72,8 +76,8 @@ internal static class GetSchemasCommandFactory
             }
             catch (Exception ex) when (IsRequestFailure(ex, cancellationToken))
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                Console.Error.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"Request failed: {TerminalText.Message(ex.Message)}", XboxPartnerCommandSupport.CorrelationIdOf(ex));
                 return 1;
             }
         });
@@ -102,8 +106,9 @@ internal static class GetSchemasCommandFactory
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Scope: "XBOX services configuration schemas.",
-            Output: "XSD files named <type>_<version>.xsd, and the saved paths as JSON or a table. " +
-                "With --dest -, the raw XSD on stdout, and --output doesn't apply.",
+            Output: "Saves XSD files named <type>_<version>.xsd. By default, writes how many it saved and where. " +
+                "With --output json, the saved paths: a JSON object with type, version, and path for one schema, " +
+                "or a JSON array of paths. With --dest -, the raw XSD on stdout, and --output doesn't apply.",
             Examples:
             [
                 "xbox xbl schema download --type achievements2017 --version 1 --dest schemas",
@@ -111,6 +116,7 @@ internal static class GetSchemasCommandFactory
                 "xbox xbl schema download --type achievements2017 --dest schemas",
                 "xbox xbl schema download --dest schemas",
             ],
+            Terminal: XboxLiveTerminalViews.SchemasDownloaded,
             Table: XboxPartnerCommandSupport.SchemaTableView));
         command.Options.Add(typeOption);
         command.Options.Add(versionOption);
@@ -203,8 +209,8 @@ internal static class GetSchemasCommandFactory
             }
             catch (Exception ex) when (IsRequestFailure(ex, cancellationToken))
             {
-                XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                Console.Error.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+                XboxPartnerCommandSupport.WriteError(
+                    $"Request failed: {TerminalText.Message(ex.Message)}", XboxPartnerCommandSupport.CorrelationIdOf(ex));
                 return 1;
             }
         });
@@ -263,14 +269,27 @@ internal static class GetSchemasCommandFactory
                 : versions.MaxBy(candidate => candidate.Version);
             if (selected is null)
             {
-                stderr.WriteLine(version.HasValue
-                    ? FormattableString.Invariant(
-                        $"Request failed: Schema type '{normalizedType}' has no version {version.Value}. List its versions with: xbox xbl schema list --type {normalizedType}")
-                    : $"Request failed: Schema type '{normalizedType}' has no versions.");
+                XboxPartnerCommandSupport.WriteError(
+                    version.HasValue
+                        ? FormattableString.Invariant(
+                            $"Request failed: Schema type '{normalizedType}' has no version {version.Value}. List its versions with: xbox xbl schema list --type {normalizedType}")
+                        : $"Request failed: Schema type '{normalizedType}' has no versions.",
+                    stderr: stderr);
                 return 1;
             }
 
             string versionText = selected.Version.ToString(CultureInfo.InvariantCulture);
+            if (output.IsTerminal)
+            {
+                ResultWriter.Write(
+                    JsonSerializer.Serialize(new { type = normalizedType, version = selected.Version, @namespace = selected.Namespace }),
+                    output,
+                    stdout,
+                    stderr,
+                    envelope: false);
+                return 0;
+            }
+
             stdout.WriteLine(output.TableView is not null
                 ? XboxPartnerTableFormatter.FormatRows(
                     output.TableView,
@@ -287,13 +306,13 @@ internal static class GetSchemasCommandFactory
         }
         catch (XboxPartnerApiException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, output.IsCompact));
+            XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;
         }
         catch (Exception ex) when (IsRequestFailure(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {TerminalText.Message(ex.Message)}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
         }
     }
@@ -328,6 +347,13 @@ internal static class GetSchemasCommandFactory
                         "The schema type list response was invalid.");
                 if (string.IsNullOrWhiteSpace(destination))
                 {
+                    if (output.IsTerminal)
+                    {
+                        ResultWriter.Write(
+                            typesJson, output with { Terminal = XboxLiveTerminalViews.SchemaTypes }, stdout, stderr, envelope: false);
+                        return 0;
+                    }
+
                     stdout.WriteLine(tableView is not null
                         ? XboxPartnerTableFormatter.FormatRows(
                             tableView,
@@ -377,6 +403,18 @@ internal static class GetSchemasCommandFactory
                         JsonOptions) ??
                     throw new JsonException(
                         "The schema version list response was invalid.");
+                if (output.IsTerminal)
+                {
+                    ResultWriter.Write(
+                        JsonSerializer.Serialize(versions.Select(schemaVersion =>
+                            new { version = schemaVersion.Version, @namespace = schemaVersion.Namespace })),
+                        output with { Terminal = XboxLiveTerminalViews.SchemaVersions },
+                        stdout,
+                        stderr,
+                        envelope: false);
+                    return 0;
+                }
+
                 stdout.WriteLine(tableView is not null
                     ? XboxPartnerTableFormatter.FormatRows(
                         tableView,
@@ -415,6 +453,17 @@ internal static class GetSchemasCommandFactory
                 version.Value);
             await WriteSchemaFileAsync(schemaPath, schema, cancellationToken)
                 .ConfigureAwait(false);
+            if (output.IsTerminal)
+            {
+                ResultWriter.Write(
+                    JsonSerializer.Serialize(new { type = normalizedType, version = version.Value, path = schemaPath }),
+                    output,
+                    stdout,
+                    stderr,
+                    envelope: false);
+                return 0;
+            }
+
             stdout.WriteLine(tableView is not null
                 ? XboxPartnerTableFormatter.FormatRows(
                     tableView,
@@ -442,13 +491,13 @@ internal static class GetSchemasCommandFactory
 
         catch (XboxPartnerApiException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine(XboxPartnerCommandErrorFormatter.Format(ex, compact));
+            XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;
         }
         catch (Exception ex) when (IsRequestFailure(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {TerminalText.Message(ex.Message)}");
+            XboxPartnerCommandSupport.WriteError(
+                $"Request failed: {TerminalText.Message(ex.Message)}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
         }
     }
@@ -517,6 +566,12 @@ internal static class GetSchemasCommandFactory
                     ]);
                 }
             }
+        }
+
+        if (output.IsTerminal)
+        {
+            ResultWriter.Write(JsonSerializer.Serialize(savedPaths), output, stdout, stderr, envelope: false);
+            return;
         }
 
         stdout.WriteLine(output.TableView is not null

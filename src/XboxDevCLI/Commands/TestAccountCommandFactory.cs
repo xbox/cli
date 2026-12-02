@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -110,8 +111,10 @@ internal static partial class TestAccountCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "XBOX test account batches for the selected seller.",
             Output:
-                "A JSON object with a batches array by default. Table output shows one row per batch and adds " +
-                "SANDBOXES with --include-sandboxes; the batch count goes to stderr. " + ListProgress.HelpOutput,
+                "Each batch's ID, email template, size, state, and access expiry, a row each, and with " +
+                "--include-sandboxes its sandboxes. --output json writes a JSON object with a batches array. " +
+                "--output table shows one row per batch and adds SANDBOXES with --include-sandboxes; the batch " +
+                "count goes to stderr. " + ListProgress.HelpOutput,
             Examples:
             [
                 "xbox test-account batch list --mine --limit 5",
@@ -124,7 +127,8 @@ internal static partial class TestAccountCommandFactory
                 "Reads the list a page at a time and prints every matching batch; a failed request prints no " +
                     "partial results.",
             ],
-            Table: XboxPartnerCommandSupport.TestAccountBatchesView));
+            Table: XboxPartnerCommandSupport.TestAccountBatchesView,
+            Terminal: TestAccountTerminalViews.BatchList));
         sellerOption.AddTo(command);
         command.Options.Add(mineOption);
         command.Options.Add(createdByOption);
@@ -174,15 +178,17 @@ internal static partial class TestAccountCommandFactory
         command.WithMetadata(XboxPartnerCommandSupport.ReadOnlyMetadata(
             scope: "One XBOX test account batch for the selected seller.",
             output:
-                "A JSON object with batch and accounts by default. Each account has xuid, email, gamertag, " +
-                "and isDeleted; passwords are never returned. Table output shows one row per account, " +
-                "and a summary of the batch goes to stderr.",
+                "The batch's ID, email template, state, sandboxes, tags, and access expiry, then each account's " +
+                "email, gamertag, and XUID. --output json writes a JSON object with batch and accounts. Each " +
+                "account has xuid, email, gamertag, and isDeleted; passwords are never returned. --output table " +
+                "shows one row per account, and a summary of the batch goes to stderr.",
             examples:
             [
                 "xbox test-account batch get 123456",
                 "xbox test-account batch get 123456 --output table",
             ],
-            table: XboxPartnerCommandSupport.TestAccountBatchView));
+            table: XboxPartnerCommandSupport.TestAccountBatchView,
+            terminal: TestAccountTerminalViews.Batch));
         command.Arguments.Add(batchIdArgument);
         sellerOption.AddTo(command);
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -251,8 +257,7 @@ internal static partial class TestAccountCommandFactory
                 }
                 catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
                 {
-                    XboxPartnerCommandSupport.WriteCorrelationId(ex, Console.Error);
-                    Console.Error.WriteLine($"Request failed: {ex.Message}");
+                    WriteFailure(Console.Error, $"Request failed: {ex.Message}", ex);
                     return 1;
                 }
             },
@@ -292,7 +297,7 @@ internal static partial class TestAccountCommandFactory
         }
         catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
         {
-            Console.Error.WriteLine($"Request failed: {ex.Message}");
+            WriteFailure(Console.Error, $"Request failed: {ex.Message}");
             return 1;
         }
 
@@ -311,6 +316,11 @@ internal static partial class TestAccountCommandFactory
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
+        if (filter.IncludeSandboxes && output.IsTerminal)
+        {
+            output = output with { Terminal = TestAccountTerminalViews.BatchListWithSandboxes };
+        }
+
         bool bounded = filter.IncludeSandboxes && filter.Top is null;
         if (bounded)
         {
@@ -332,7 +342,7 @@ internal static partial class TestAccountCommandFactory
             cancellationToken).ConfigureAwait(false);
         if (exitCode == 0 && bounded)
         {
-            stderr.WriteLine(
+            Steps(stderr).Note(
                 FormattableString.Invariant($"Listed at most the newest {IncludeSandboxesDefaultLimit} matching batches: ") +
                 "--include-sandboxes reads each batch's details, so set --limit to list more.");
         }
@@ -378,36 +388,62 @@ internal static partial class TestAccountCommandFactory
                     stderr.WriteLine(note);
                 }
             }
-            else
+            else if (output.IsJson)
             {
                 using (JsonDocument.Parse(response))
                 {
                     stdout.WriteLine(PlayFabApiClient.FormatJson(response, output.IsCompact));
                 }
             }
+            else
+            {
+                ResultWriter.Write(response, output, stdout, stderr, envelope: false);
+            }
 
             return 0;
         }
         catch (XboxPartnerApiException ex)
         {
-            stderr.WriteLine(FormatError(
+            WriteFailure(stderr, FormatError(
                 ex,
-                output.IsCompact,
                 describeFailure(ex)));
             return 1;
         }
         catch (XboxPartnerResponseException ex)
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex.CorrelationId, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            WriteFailure(stderr, $"Request failed: {ex.Message}", correlationId: ex.CorrelationId);
             return 1;
         }
         catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
         {
-            XboxPartnerCommandSupport.WriteCorrelationId(ex, stderr);
-            stderr.WriteLine($"Request failed: {ex.Message}");
+            WriteFailure(stderr, $"Request failed: {ex.Message}", ex);
             return 1;
         }
+    }
+
+    /// <summary>The steps, warnings, and guidance a test account command writes to <paramref name="stderr"/>.</summary>
+    private static StepLog Steps(TextWriter stderr) => new(TerminalStream.For(stderr));
+
+    /// <summary>
+    /// Writes a failure the error formatter described, <paramref name="formatted"/>, as a row naming
+    /// it, with a row for each of its details.
+    /// </summary>
+    private static void WriteFailure(TextWriter stderr, string formatted) =>
+        XboxPartnerCommandSupport.WriteProblem(formatted, stderr);
+
+    /// <summary>
+    /// Writes a failure's <paramref name="message"/> as a row, with the correlation ID of the request
+    /// it failed, from <paramref name="exception"/> or <paramref name="sentCorrelationId"/>, under it.
+    /// </summary>
+    private static void WriteFailure(
+        TextWriter stderr, string message, Exception? exception = null,
+        string? correlationId = null, string? sentCorrelationId = null)
+    {
+        var id = correlationId ?? (exception is null
+            ? null
+            : XboxPartnerClient.TransportCorrelationId(exception)
+                ?? (XboxPartnerClient.NeverReachedService(exception) ? null : sentCorrelationId));
+        XboxPartnerCommandSupport.WriteError(message, id, stderr);
     }
 
     internal enum TestAccountRequest
@@ -423,7 +459,6 @@ internal static partial class TestAccountCommandFactory
 
     private static string FormatError(
         XboxPartnerApiException exception,
-        bool compact,
         string? additionalDetail = null,
         bool includeValidationErrors = false)
     {
@@ -440,7 +475,7 @@ internal static partial class TestAccountCommandFactory
 
         return XboxPartnerCommandErrorFormatter.Format(
             exception,
-            compact,
+            compact: true,
             additionalDetail,
             includeValidationErrors: includeValidationErrors,
             fallbackTitle: "Test account request failed",
@@ -453,12 +488,14 @@ internal static partial class TestAccountCommandFactory
     /// </summary>
     /// <remarks>
     /// The status alone is ambiguous, so the response body narrows some hints: a 403 that already
-    /// tells the user to sign in again gets no hint that would contradict it.
+    /// tells the user to sign in again gets no hint that would contradict it. For a job read,
+    /// <c>batchGetCommand</c> is the command that shows the job's batch.
     /// </remarks>
     internal static string? DescribeFailure(
         HttpStatusCode statusCode,
         string? responseBody,
-        TestAccountRequest request)
+        TestAccountRequest request,
+        string? batchGetCommand = null)
     {
         // The formatter adds the Retry-After wait to every 429; these name only the cause.
         if (statusCode == HttpStatusCode.TooManyRequests)
@@ -473,7 +510,7 @@ internal static partial class TestAccountCommandFactory
 
         if (request is TestAccountRequest.Create or TestAccountRequest.Job)
         {
-            return DescribeCreationFailure(statusCode, responseBody, request);
+            return DescribeCreationFailure(statusCode, responseBody, request, batchGetCommand);
         }
 
         if (request == TestAccountRequest.Delete)

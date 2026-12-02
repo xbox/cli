@@ -25,7 +25,7 @@ public class XboxPartnerErrorGuidanceTests
         Assert.Null(Commands.TestAccountCommandFactory.ReadProblemString(body, "code"));
         Assert.Contains(
             "The request was throttled. Try again in 30 seconds.",
-            XboxPartnerErrorGuidance.Describe(exception, isAutomation: false),
+            Guidance(exception),
             StringComparison.Ordinal);
         Assert.Contains(
             "Try again in 30 seconds.",
@@ -48,7 +48,7 @@ public class XboxPartnerErrorGuidanceTests
 
         Assert.Contains(
             "Try again in 30 seconds.",
-            XboxPartnerErrorGuidance.Describe(exception, isAutomation: false),
+            Guidance(exception),
             StringComparison.Ordinal);
         Assert.Contains(
             "Try again in 30 seconds.",
@@ -74,7 +74,7 @@ public class XboxPartnerErrorGuidanceTests
             new Uri("https://nodpublishers.com/request"),
             retryAfter: seconds is { } value ? TimeSpan.FromSeconds(value) : null);
 
-        string guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
+        string guidance = Guidance(exception);
 
         Assert.Contains($"The request was throttled. {expected}", guidance, StringComparison.Ordinal);
     }
@@ -94,7 +94,7 @@ public class XboxPartnerErrorGuidanceTests
     {
         var exception = CreateException(statusCode, string.Empty);
 
-        var guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
+        var guidance = Guidance(exception);
 
         Assert.Contains(expected, guidance, StringComparison.Ordinal);
         Assert.Contains($"HTTP {(int)statusCode}", guidance, StringComparison.Ordinal);
@@ -103,8 +103,7 @@ public class XboxPartnerErrorGuidanceTests
     [Fact]
     public void Describe_SellerNotFoundIncludesConfigurationGuidance()
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
-            CreateException(HttpStatusCode.NotFound, string.Empty), isAutomation: false);
+        var guidance = Guidance(CreateException(HttpStatusCode.NotFound, string.Empty));
 
         Assert.Contains("The seller list could not be retrieved.", guidance, StringComparison.Ordinal);
         Assert.Contains("HTTP 404", guidance, StringComparison.Ordinal);
@@ -117,8 +116,7 @@ public class XboxPartnerErrorGuidanceTests
     [InlineData("https://gateway.example/xboxpartner/v1/jobs/sellers")]
     public void Describe_NotFoundOutsideSellersDoesNotBlameSellerEndpoint(string requestUri)
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
-            CreateException(HttpStatusCode.NotFound, string.Empty, new Uri(requestUri)), isAutomation: false);
+        var guidance = Guidance(CreateException(HttpStatusCode.NotFound, string.Empty, new Uri(requestUri)));
 
         Assert.Contains("HTTP 404", guidance, StringComparison.Ordinal);
         Assert.Contains("Check the IDs", guidance, StringComparison.Ordinal);
@@ -129,15 +127,12 @@ public class XboxPartnerErrorGuidanceTests
     [Fact]
     public void Describe_AppendsProblemDetail()
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
+        var parts = XboxPartnerErrorGuidance.DescribeParts(
             CreateException(
                 HttpStatusCode.BadRequest,
                 """{"detail":"Seller id has an invalid format."}"""), isAutomation: false);
 
-        Assert.Contains(
-            "Error detail: Seller id has an invalid format.",
-            guidance,
-            StringComparison.Ordinal);
+        Assert.Equal("Seller id has an invalid format.", parts.Detail);
     }
 
     [Theory]
@@ -156,32 +151,32 @@ public class XboxPartnerErrorGuidanceTests
             new Uri("https://nodpublishers.com/request"),
             innerException: inner);
 
-        string guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
+        var parts = XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation: false);
 
-        Assert.Single(guidance.Split(Environment.NewLine),
-            line => line.Contains("HTTP 503 (Service Unavailable).", StringComparison.Ordinal));
-        Assert.Contains("The response body could not be read.", guidance, StringComparison.Ordinal);
+        Assert.Equal("HTTP 503 (Service Unavailable)", parts.Status);
+        Assert.DoesNotContain("HTTP 503", parts.Diagnosis + parts.BodyReadFailure, StringComparison.Ordinal);
+        Assert.Contains("The response body could not be read.", parts.BodyReadFailure, StringComparison.Ordinal);
         if (oversized)
         {
-            Assert.Contains(limit, guidance, StringComparison.Ordinal);
+            Assert.Contains(limit, parts.BodyReadFailure, StringComparison.Ordinal);
         }
-        Assert.DoesNotContain("private", guidance, StringComparison.Ordinal);
+        Assert.DoesNotContain("private", Guidance(exception), StringComparison.Ordinal);
     }
 
     [Fact]
     public void Describe_IgnoresMalformedProblemBody()
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
+        var parts = XboxPartnerErrorGuidance.DescribeParts(
             CreateException(HttpStatusCode.BadRequest, "not-json"), isAutomation: false);
 
-        Assert.DoesNotContain("Error detail:", guidance, StringComparison.Ordinal);
+        Assert.Null(parts.Detail);
     }
 
     [Theory]
-    [InlineData("Maintenance until 12:00", "HTTP 503 (Maintenance until 12:00).")]
-    [InlineData(null, "HTTP 503.")]
-    [InlineData("", "HTTP 503.")]
-    [InlineData("   ", "HTTP 503.")]
+    [InlineData("Maintenance until 12:00", "HTTP 503 (Maintenance until 12:00)")]
+    [InlineData(null, "HTTP 503")]
+    [InlineData("", "HTTP 503")]
+    [InlineData("   ", "HTTP 503")]
     public void Describe_PreservesStatusAndServerReason(string? reason, string expected)
     {
         var exception = new XboxPartnerApiException(
@@ -190,9 +185,7 @@ public class XboxPartnerErrorGuidanceTests
             string.Empty,
             new Uri("https://nodpublishers.com/request"));
 
-        string guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
-
-        Assert.Contains(expected, guidance, StringComparison.Ordinal);
+        Assert.Equal(expected, XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation: false).Status);
         Assert.Equal(reason, exception.ReasonPhrase);
     }
 
@@ -205,11 +198,11 @@ public class XboxPartnerErrorGuidanceTests
             """{"detail":"The document could not be read."}""",
             new Uri("https://nodpublishers.com/request"));
 
-        string guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
+        var parts = XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation: false);
 
-        Assert.Contains("Error detail: The document could not be read.", guidance, StringComparison.Ordinal);
-        Assert.Contains("HTTP 502 (Unavailable[2JFAKE line).", guidance, StringComparison.Ordinal);
-        Assert.DoesNotContain("\u001b", guidance, StringComparison.Ordinal);
+        Assert.Equal("The document could not be read.", parts.Detail);
+        Assert.Equal("HTTP 502 (Unavailable[2JFAKE line)", parts.Status);
+        Assert.DoesNotContain("\u001b", Guidance(exception), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -219,8 +212,7 @@ public class XboxPartnerErrorGuidanceTests
     [Fact]
     public void Describe_UnauthorizedInAutomation_PointsAtCredentials()
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
-            CreateException(HttpStatusCode.Unauthorized, string.Empty), isAutomation: true);
+        var guidance = Guidance(CreateException(HttpStatusCode.Unauthorized, string.Empty), isAutomation: true);
 
         Assert.Contains("Check its credentials", guidance, StringComparison.Ordinal);
         Assert.Contains("xbox auth status", guidance, StringComparison.Ordinal);
@@ -238,7 +230,7 @@ public class XboxPartnerErrorGuidanceTests
             """{"code":"rate_limited","detail":"The caller made too many requests."}""",
             retryAfter: retryAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
 
-        var guidance = XboxPartnerErrorGuidance.Describe(exception, isAutomation: false);
+        var guidance = Guidance(exception);
 
         Assert.Contains("You sent too many requests", guidance, StringComparison.Ordinal);
         Assert.Contains(expected, guidance, StringComparison.Ordinal);
@@ -248,11 +240,16 @@ public class XboxPartnerErrorGuidanceTests
     [Fact]
     public void Describe_TooManyRequestsWithAnotherCode_KeepsTheGenericMessage()
     {
-        var guidance = XboxPartnerErrorGuidance.Describe(
-            CreateException(HttpStatusCode.TooManyRequests, """{"code":"downstream_throttled"}"""),
-            isAutomation: false);
+        var guidance = Guidance(CreateException(HttpStatusCode.TooManyRequests, """{"code":"downstream_throttled"}"""));
 
         Assert.Contains("The request was throttled", guidance, StringComparison.Ordinal);
+    }
+
+    /// <summary>Everything the guidance says about <paramref name="exception"/>, a part to a line.</summary>
+    internal static string Guidance(XboxPartnerApiException exception, bool isAutomation = false)
+    {
+        var parts = XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation);
+        return string.Join(Environment.NewLine, new[] { parts.Diagnosis, parts.Status, parts.BodyReadFailure, parts.Detail }.OfType<string>());
     }
 
     private static XboxPartnerApiException CreateException(

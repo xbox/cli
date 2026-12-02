@@ -7,11 +7,16 @@ using System.Net;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
 internal static partial class TestAccountCommandFactory
 {
+    private const string OlderJobHelp =
+        "Jobs are kept for a limited time after they start. To see how an older job ended, use " +
+        "'xbox test-account batch get'.";
+
     private static Command CreateJobCommand()
     {
         var group = new Command("job", "Follow XBOX test account creation jobs");
@@ -29,8 +34,9 @@ internal static partial class TestAccountCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "One test account creation job for the selected seller.",
             Output:
-                "The job as JSON: batchId, jobId, state, total, succeeded, failed, errorCode, errorMessage, " +
-                "and progress. Table output shows one row; progress and errors go to stderr.",
+                "The job's state and how many accounts it created, with its batch, job ID, progress, and error. " +
+                "--output json writes the job: batchId, jobId, state, total, succeeded, failed, errorCode, " +
+                "errorMessage, and progress. --output table shows one row; progress and errors go to stderr.",
             SafetyDetails:
                 "Read only; never creates accounts. Exits 0 for a running or succeeded job, 2 for a failed " +
                 "job, and 1 for request errors.",
@@ -42,8 +48,10 @@ internal static partial class TestAccountCommandFactory
             LearnMore:
             [
                 "Reads the job once. Use 'xbox test-account job wait' to poll until it stops.",
+                OlderJobHelp,
             ],
-            Table: XboxPartnerCommandSupport.TestAccountJobView));
+            Table: XboxPartnerCommandSupport.TestAccountJobView,
+            Terminal: TestAccountTerminalViews.Job("Succeeded")));
         command.Arguments.Add(jobIdArgument);
         command.Options.Add(batchIdOption);
         sellerOption.AddTo(command);
@@ -59,7 +67,7 @@ internal static partial class TestAccountCommandFactory
                 {
                     var recovery = new RecoveryCommands(parseResult, sellerId);
                     TestAccountJobResult? result = await ReadJobAsync(
-                        client, sellerId, batchId, jobId, output, stderr, token).ConfigureAwait(false);
+                        client, sellerId, batchId, jobId, recovery, output, stderr, token).ConfigureAwait(false);
                     if (result is null)
                     {
                         return 1;
@@ -68,7 +76,7 @@ internal static partial class TestAccountCommandFactory
                     string? running = result.RetryAfter is { } retryAfter
                         ? $"Check again in {FormatDuration(retryAfter)}, or wait for it with: {recovery.Wait(result.Job)}"
                         : $"Wait for it with: {recovery.Wait(result.Job)}";
-                    return Finish(result, recovery, output, stdout, stderr, $"Job {Clean(result.Job.JobId)} is still running. {running}");
+                    return Finish(result, recovery, output, stdout, stderr, running);
                 },
                 cancellationToken);
         });
@@ -84,8 +92,9 @@ internal static partial class TestAccountCommandFactory
             Safety: CommandSafety.ReadOnly,
             Scope: "One test account creation job for the selected seller.",
             Output:
-                "The last job read as JSON. Table output shows one row. Progress, errors, and the command " +
-                "to resume waiting go to stderr.",
+                "The last job read: its state and how many accounts it created, with its batch, job ID, " +
+                "progress, and error. --output json writes the job as 'test-account job get' does. --output " +
+                "table shows one row. Progress, errors, and the command to resume waiting go to stderr.",
             SafetyDetails:
                 "Read only; never creates accounts. Exits 0 when the job succeeded, 2 when it failed, 4 " +
                 "when the wait ends (timeout, Ctrl+C, or a read failure after waiting began) before the job " +
@@ -99,8 +108,10 @@ internal static partial class TestAccountCommandFactory
             [
                 "Polls as the service's Retry-After asks, 10 seconds when it does not say. A job can run " +
                 "for days; stopping the wait never stops the job.",
+                OlderJobHelp,
             ],
-            Table: XboxPartnerCommandSupport.TestAccountJobView));
+            Table: XboxPartnerCommandSupport.TestAccountJobView,
+            Terminal: TestAccountTerminalViews.Job("Succeeded")));
         command.Arguments.Add(jobIdArgument);
         command.Options.Add(batchIdOption);
         sellerOption.AddTo(command);
@@ -120,7 +131,7 @@ internal static partial class TestAccountCommandFactory
                 {
                     var recovery = new RecoveryCommands(parseResult, sellerId);
                     TestAccountJobResult? initial = await ReadJobAsync(
-                        client, sellerId, batchId, jobId, output, stderr, token).ConfigureAwait(false);
+                        client, sellerId, batchId, jobId, recovery, output, stderr, token).ConfigureAwait(false);
                     if (initial is null)
                     {
                         return 1;
@@ -128,7 +139,7 @@ internal static partial class TestAccountCommandFactory
 
                     if (!initial.Job.IsRunning)
                     {
-                        return Finish(initial, recovery, output, stdout, stderr, runningMessage: null);
+                        return Finish(initial, recovery, output, stdout, stderr, runningNote: null);
                     }
 
                     return await WaitAndFinishAsync(
@@ -175,6 +186,7 @@ internal static partial class TestAccountCommandFactory
         long? sellerId,
         long batchId,
         string jobId,
+        RecoveryCommands recovery,
         OutputOptions output,
         TextWriter stderr,
         CancellationToken cancellationToken)
@@ -185,7 +197,7 @@ internal static partial class TestAccountCommandFactory
         }
         catch (Exception exception) when (exception is XboxPartnerApiException or XboxPartnerResponseException)
         {
-            WriteJobReadError(exception, output, stderr);
+            WriteJobReadError(exception, output, stderr, batchGetCommand: recovery.GetBatch(batchId));
             return null;
         }
     }
@@ -210,97 +222,131 @@ internal static partial class TestAccountCommandFactory
     {
         TestAccountJob job = initial.Job;
         string jobId = Clean(job.JobId);
-        stderr.WriteLine($"Waiting up to {FormatDuration(timeout)} for job {jobId}...");
+        var log = Steps(stderr);
+        log.Write(StatusRow.Info("Wait", $"Up to {FormatDuration(timeout)}", $"Job {jobId}"));
+        // Off a terminal, where nothing redraws, each change in the counts gets its own row.
+        bool live = TerminalStream.For(stderr).Capabilities.Live;
+        string activity = DescribeJob(job);
         TestAccountJobResult last = initial;
         try
         {
-            TestAccountJobResult final = await TestAccountJobWaiter.WaitAsync(
-                initial,
-                token =>
-                {
-                    Program.WriteVerbose(verbose, () => FormattableString.Invariant(
-                        $"Reading test account job {jobId} of batch {job.BatchId}"));
-                    return client.GetTestAccountJobAsync(sellerId, job.BatchId, job.JobId, token);
-                },
-                timeout,
-                dependencies.DelayAsync,
-                dependencies.GetUtcNow,
-                result =>
-                {
-                    if (result.Job.IsRunning &&
-                        (result.Job.Succeeded != last.Job.Succeeded || result.Job.Failed != last.Job.Failed))
+            TestAccountJobResult final = await log.RunAsync(
+                "Status",
+                () => activity,
+                () => TestAccountJobWaiter.WaitAsync(
+                    initial,
+                    token =>
                     {
-                        stderr.WriteLine(FormattableString.Invariant(
-                            $"Job {jobId}: {result.Job.Succeeded} of {result.Job.Total} created, {result.Job.Failed} failed."));
-                    }
+                        Program.WriteVerbose(verbose, () => FormattableString.Invariant(
+                            $"Reading test account job {jobId} of batch {job.BatchId}"));
+                        return client.GetTestAccountJobAsync(sellerId, job.BatchId, job.JobId, token);
+                    },
+                    timeout,
+                    dependencies.DelayAsync,
+                    dependencies.GetUtcNow,
+                    result =>
+                    {
+                        activity = DescribeJob(result.Job);
+                        if (!live && result.Job.IsRunning &&
+                            (result.Job.Succeeded != last.Job.Succeeded || result.Job.Failed != last.Job.Failed))
+                        {
+                            log.Write(StatusRow.Info("Progress", CreatedCounts(result.Job), $"Job {jobId}"));
+                        }
 
-                    last = result;
-                },
-                cancellationToken).ConfigureAwait(false);
+                        last = result;
+                    },
+                    cancellationToken),
+                result => result.Job.IsRunning
+                    ? StatusRow.Warning(
+                        "Status",
+                        "Still running",
+                        Line.Join([CreatedCounts(result.Job), $"not finished within {FormatDuration(timeout)}"]))
+                    : null).ConfigureAwait(false);
+
             return Finish(
                 final,
                 recovery,
                 output,
                 stdout,
                 stderr,
-                FormattableString.Invariant(
-                    $"Job {jobId} is still running after {FormatDuration(timeout)} ({final.Job.Succeeded} of {final.Job.Total} created). ") +
-                    $"It keeps running on the service; resume waiting with: {recovery.Wait(final.Job)}",
-                runningExitCode: JobNotFinishedExitCode);
+                $"It keeps running on the service; resume waiting with: {recovery.Wait(final.Job)}",
+                runningExitCode: JobNotFinishedExitCode,
+                afterSteps: true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine(
-                $"Stopped waiting; job {jobId} keeps running on the service. Resume waiting with: {recovery.Wait(job)}");
+            ErrorWriter.WriteWarning($"Stopped waiting; job {jobId} keeps running on the service.", stderr);
+            log.Note($"Resume waiting with: {recovery.Wait(job)}");
         }
         // Any read failure, including a token that can no longer be refreshed, leaves the job running
         // on the service; report it with the resume command rather than crash.
         catch (Exception exception)
         {
-            WriteJobReadError(exception, output, stderr);
-            stderr.WriteLine(
-                $"Could not read job {jobId}; it may still be running. Resume waiting with: {recovery.Wait(job)}");
+            WriteJobReadError(exception, output, stderr, batchGetCommand: recovery.GetBatch(job));
+            ErrorWriter.WriteWarning($"Could not read job {jobId}; it may still be running.", stderr);
+            log.Note($"Resume waiting with: {recovery.Wait(job)}");
         }
 
         // No job JSON on stdout: the last read is stale, and the resume command on stderr is the
-        // way forward. After a create, the "accepted" line already told the user a batch exists.
+        // way forward. After a create, the Submit row already told the user a batch exists.
         return JobNotFinishedExitCode;
     }
 
+    private static string DescribeJob(TestAccountJob job) => FormattableString.Invariant(
+        $"Creating test accounts in batch {job.BatchId}: {job.Succeeded} of {job.Total} created, {job.Failed} failed");
+
+    private static string CreatedCounts(TestAccountJob job) => FormattableString.Invariant(
+        $"{job.Succeeded} of {job.Total} created, {job.Failed} failed");
+
+    /// <summary>
+    /// Writes the job and says what to do next. Its state heads the terminal format's result, so
+    /// only the other formats get a row saying how the job ended. A result after steps is set
+    /// apart from them by a blank line.
+    /// </summary>
     private static int Finish(
         TestAccountJobResult result,
         RecoveryCommands recovery,
         OutputOptions output,
         TextWriter stdout,
         TextWriter stderr,
-        string? runningMessage,
-        int runningExitCode = 0)
+        string? runningNote,
+        int runningExitCode = 0,
+        bool afterSteps = false)
     {
-        WriteJob(result, output, stdout, stderr);
+        var log = Steps(stderr);
         TestAccountJob job = result.Job;
-        string jobId = Clean(job.JobId);
-        if (job.IsFailed)
+        string accounts = FormattableString.Invariant($"{job.Succeeded} of {job.Total} accounts created");
+        if (!output.IsTerminal)
         {
             string reason = string.IsNullOrWhiteSpace(job.ErrorCode) && string.IsNullOrWhiteSpace(job.ErrorMessage)
                 ? string.Empty
-                : $": {Clean(XboxPartnerCommandSupport.TestAccountText(job.ErrorCode))}: " +
+                : $"{Clean(XboxPartnerCommandSupport.TestAccountText(job.ErrorCode))}: " +
                     Clean(XboxPartnerCommandSupport.TestAccountText(job.ErrorMessage));
-            stderr.WriteLine(FormattableString.Invariant(
-                $"Job {jobId} failed{reason}. {job.Succeeded} of {job.Total} accounts were created."));
-            stderr.WriteLine($"Inspect the batch with: {recovery.GetBatch(job)}");
+            log.Write(job.IsFailed
+                ? StatusRow.Failed("Status", "Failed", Line.Join([Line.Plain(reason), Line.Plain(accounts)]))
+                : job.IsSucceeded
+                    ? StatusRow.Done("Status", "Succeeded", accounts)
+                    : StatusRow.Info("Status", "Running", accounts));
+        }
+        else if (afterSteps)
+        {
+            stderr.WriteLine();
+        }
+
+        WriteJob(result, output, stdout, stderr);
+        if (job.IsFailed)
+        {
+            log.Note($"Inspect the batch with: {recovery.GetBatch(job)}");
             return JobFailedExitCode;
         }
 
         if (job.IsSucceeded)
         {
-            stderr.WriteLine(FormattableString.Invariant(
-                $"Job {jobId} succeeded: {job.Succeeded} of {job.Total} accounts created."));
-            stderr.WriteLine($"List the accounts with: {recovery.GetBatch(job)}");
+            log.Note($"List the accounts with: {recovery.GetBatch(job)}");
             return 0;
         }
 
-        stderr.WriteLine(runningMessage ?? FormattableString.Invariant(
-            $"Job {jobId} is running ({job.Succeeded} of {job.Total} created). Follow it with: ") + recovery.Wait(job));
+        log.Note(runningNote ?? $"Follow it with: {recovery.Wait(job)}");
         return runningExitCode;
     }
 
@@ -318,34 +364,38 @@ internal static partial class TestAccountCommandFactory
             return;
         }
 
-        stdout.WriteLine(PlayFabApiClient.FormatJson(result.RawResponse, output.IsCompact));
+        if (output.IsJson)
+        {
+            stdout.WriteLine(PlayFabApiClient.FormatJson(result.RawResponse, output.IsCompact));
+            return;
+        }
+
+        ResultWriter.Write(result.RawResponse, output, stdout, stderr, envelope: false);
     }
 
     private static void WriteJobReadError(
         Exception exception,
         OutputOptions output,
         TextWriter stderr,
-        TestAccountRequest request = TestAccountRequest.Job)
+        TestAccountRequest request = TestAccountRequest.Job,
+        string? batchGetCommand = null)
     {
         switch (exception)
         {
             case XboxPartnerApiException api:
-                stderr.WriteLine(FormatError(
+                WriteFailure(stderr, FormatError(
                     api,
-                    output.IsCompact,
-                    DescribeFailure(api.StatusCode, api.ResponseBody, request)));
+                    DescribeFailure(api.StatusCode, api.ResponseBody, request, batchGetCommand)));
                 break;
             case XboxPartnerResponseException response:
-                XboxPartnerCommandSupport.WriteCorrelationId(response.CorrelationId, stderr);
-                stderr.WriteLine($"Request failed: {TerminalText.Message(response.Message)}");
+                WriteFailure(
+                    stderr, $"Request failed: {TerminalText.Message(response.Message)}", correlationId: response.CorrelationId);
                 break;
             case OperationCanceledException:
-                XboxPartnerCommandSupport.WriteCorrelationId(exception, stderr);
-                stderr.WriteLine("Request timed out.");
+                WriteFailure(stderr, "Request timed out.", exception);
                 break;
             default:
-                XboxPartnerCommandSupport.WriteCorrelationId(exception, stderr);
-                stderr.WriteLine($"Request failed: {TerminalText.Message(exception.Message)}");
+                WriteFailure(stderr, $"Request failed: {TerminalText.Message(exception.Message)}", exception);
                 break;
         }
     }
@@ -368,7 +418,8 @@ internal static partial class TestAccountCommandFactory
     private static string? DescribeCreationFailure(
         HttpStatusCode statusCode,
         string? responseBody,
-        TestAccountRequest request)
+        TestAccountRequest request,
+        string? batchGetCommand)
     {
         bool isCreate = request == TestAccountRequest.Create;
         return ReadProblemString(responseBody, "code") switch
@@ -386,12 +437,6 @@ internal static partial class TestAccountCommandFactory
             "test_account_email_prefix_invalid" =>
                 "--email-prefix must be the sandbox group, a hyphen, and a template, for example ABCD-tester.",
             "test_account_name_invalid" => "Check --first-name and --last-name.",
-            "test_account_password_invalid" =>
-                "The password does not meet the test account password rules.",
-            "test_account_security_question_invalid" => "Check --security-question.",
-            "test_account_security_answer_invalid" =>
-                "Choose a security answer that differs from the password and does not appear in the security " +
-                "question.",
             "test_account_alternate_email_invalid" =>
                 "Check --alternate-email, or omit it to use your developer email.",
             "test_account_keyword_invalid" => "Check the --tag values.",
@@ -410,12 +455,12 @@ internal static partial class TestAccountCommandFactory
             "test_account_job_not_in_batch" => "Check the job ID and --batch-id.",
             TestAccountBatchWaiter.BatchNotFoundCode =>
                 "No such batch for this seller. Check --batch-id and --seller-id.",
-            "downstream_request_rejected" when isCreate =>
-                "The test account service rejected the request. Check that the --email-prefix group is one of " +
-                "your sandbox groups (the part of a sandbox ID before the dot), and the length of the security " +
-                "question and answer.",
+            "downstream_request_rejected" when isCreate => null,
+            // A batch the caller can't read, or another batch's job, fails with its own code first,
+            // so this 404 means only that the job ID is wrong or the job is no longer kept.
             "downstream_request_rejected" when statusCode == HttpStatusCode.NotFound =>
-                "No such job in this batch. Check the job ID and --batch-id.",
+                "No job with this ID was found. Check the job ID; jobs are kept for a limited time after " +
+                "they start." + (batchGetCommand is null ? string.Empty : $" To see how an older job ended, run: {batchGetCommand}"),
             "invalid_request" when isCreate =>
                 "The service rejected a field; see detail and errors.",
             null when statusCode == HttpStatusCode.BadRequest && isCreate =>

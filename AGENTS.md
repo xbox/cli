@@ -2,8 +2,8 @@
 
 This repository holds the source of the XBOX CLI (`xbox`), a .NET 10 command-line tool for building,
 releasing, and operating games on XBOX. It signs in with Microsoft Entra ID and calls
-PlayFab and Partner Center services. Data commands write machine-readable JSON; a few
-informational commands write text for people.
+PlayFab and Partner Center services. By default, commands show output designed for people;
+`--output json` and `--output json-compact` write machine-readable JSON.
 
 ## Names and brand
 
@@ -44,8 +44,8 @@ informational commands write text for people.
 ## Production safety
 
 Agents working here run `xbox` against production titles and sellers with the user's
-admin rights, and nothing on the server side stops a mistake. Before you run `xbox`, read
-[Using the XBOX CLI from agents](docs/cli-for-agents.md).
+admin rights, and nothing on the server side stops a mistake. Before you run `xbox`, run
+`xbox --skill` and follow it.
 
 - Only PlayFab operations whose name starts with `Get`, `List`, or `Search` are
   read-only. Treat every other operation, and every `xbox` command that creates, changes,
@@ -146,20 +146,67 @@ maintained.
   confirmation through. `ContextResolver` also refuses an operation whose direct target is
   a context value it filled in; today that's `/Admin/DeleteTitle` and
   `api-policy set --overwrite`, both on the title.
-- Data output stays machine-readable JSON and honors `--output` (`-o`) and `--data-only`.
-  Results go to stdout; failures and diagnostics go to stderr.
+- Every command honors `--output` (`-o`): `terminal`, the default, shows the command's
+  declared terminal view; `json` and `json-compact` write the response, and honor
+  `--data-only`; `table` shows its declared table view. The default is `terminal` even when
+  stdout is redirected. Results go to stdout; steps, progress, prompts, warnings, and
+  failures go to stderr. A failure is written as rows, except that with `json` or
+  `json-compact`, a failure with a JSON form, such as a service's error response, is written
+  as that JSON document.
 - Show progress for a long operation with `ProgressLine` in `src/XboxDevCLI/Output/`, which
   draws on stderr only when it's a terminal, and erases itself when disposed. A command that
   reads every page of a list uses `ListProgress`, and adds `ListProgress.HelpOutput` to its Help.
   A command that waits on a request with no partial results uses `RequestProgress`.
+- Ask questions only through `TerminalPrompt` in `src/XboxDevCLI/Presentation/`, from the
+  command's dependencies. It asks only when stdin and stderr are a terminal and `--no-input`
+  isn't set; `Program.Prepare` reads `--no-input` before the command runs, so every prompt
+  honors it. Check its `IsInteractive` before asking, and when it's false, fail and name the
+  option that supplies the answer, such as `--confirm`. It draws each question as a step row.
+  On Ctrl+C, a prompt ends its line and throws.
+- Ctrl+C cancels the `CancellationToken` System.CommandLine passes to the action; pass it to
+  every wait, and don't add signal handlers or `Environment.Exit`, except a handler that only
+  restores the terminal, as `Presentation/LogoAnimation.cs` does. Let the caller's
+  cancellation reach `CommandErrorBoundary`, which exits 130 and writes nothing, and tell it
+  apart from a timeout with `when (!cancellationToken.IsCancellationRequested)`. Say nothing
+  changed only when the request wasn't sent; after it might have been, never resubmit, and
+  print a read-only check and the correlation ID. Keep each command's documented exit codes,
+  listed in [Exit codes](docs/commands.md#exit-codes) and
+  [Safety](docs/safety.md#an-interrupted-write-reports-that-its-outcome-is-unknown).
+  `CtrlCConsistencyTests` and `TerminalPromptTests` show the tests to add.
 - Static offline data belongs in `src/XboxDevCLI/Resources/` as an `EmbeddedResource`.
+
+### Terminal output
+
+The terminal format is designed for each command, in one visual style: rows of a status
+glyph, a dim label, a value, and a dim detail, such as
+`✓ Readiness   Passed   Embargo date OK  [1s]`. The framework is in
+`src/XboxDevCLI/Terminal/`, and only that folder uses Spectre.Console; a test fails if any
+other file does.
+
+- Every leaf command declares `Terminal` in its `CommandMetadata`; a unit test fails for one
+  that doesn't. Use `TerminalView.Collection` or `TerminalView.List` for a list,
+  `TerminalView.Record` or `TerminalView.Rows` for one record, `TerminalView.Outcome` for a
+  change, and `TerminalView.Rendered` for a command that draws its own steps with `StepLog`.
+- Choose the few fields a reader needs, as for a table view, and write their paths with
+  `nameof`. Set `Redact: true` on a credential.
+- Name styles by purpose with `StyleNames`, never by color, and build text with `Line`, which
+  removes control characters from service data. Never build Spectre.Console markup.
+- Write a result through `ResultWriter`, so the format is chosen in one place, and a failure
+  through `ErrorWriter`, which writes rows, or the failure's JSON document for JSON output. A
+  new kind of failure with a JSON form builds it in one function and writes it with
+  `ErrorWriter.TryWriteJson`; a command never checks the format to choose how to write an
+  error. A command with steps writes them with `StepLog` on stderr, confirms with
+  `StepLog.ConfirmAsync` and its bound `TerminalPrompt`, and writes its result with
+  `ResultWriter.WriteAfterSteps`.
+- A test reads JSON only with `--output json` or `--output json-compact`, and checks a
+  terminal view at a fixed width with `TerminalStream.Simulate`.
 
 ### Table output
 
-JSON is the default for every data command. `--output table` is opt-in: a command
-declares a `TableView` in its `CommandMetadata`, and commands without one refuse `table`
-rather than quietly returning JSON. When adding a command that returns a list or a
-single record, decide whether it deserves a view, and if so:
+`--output table` is opt-in: a command declares a `TableView` in its `CommandMetadata`, and
+commands without one refuse `table` rather than quietly returning another format. When adding
+a command that returns a list or a single record, decide whether it deserves a view, and if
+so:
 
 - Write column and collection names as `nameof(SomeResponse.SomeField)`, never string
   literals. The generated models name properties exactly as the wire does, so `nameof`

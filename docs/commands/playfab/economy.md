@@ -8,12 +8,12 @@ description: Inspect and modify Economy v2 inventory items, collections, and tra
 Read and change PlayFab Economy v2 inventory with `playfab economy inventory`, including
 collections, transaction history, and batched inventory operations.
 
-Every inventory command requires `--entity-id` and `--entity-type`, which name the entity
-whose inventory to read or change. There's no default: PlayFab runs these commands as the
-title, which has no inventory and can change any player's; see
+Every inventory command requires the entity whose inventory to read or change, as
+`--entity <type>/<id>`, such as `--entity title_player_account/TITLEPLAYER123`. You can pass
+`--entity-type` and `--entity-id` instead, but not both forms. There's no default: PlayFab
+runs these commands as the title, which has no inventory and can change any player's; see
 [How PlayFab authentication works](../../authentication.md#how-playfab-authentication-works).
-For a player, pass their title player account ID with
-`--entity-type title_player_account`, not their master player account ID;
+For a player, pass their title player account ID, not their master player account ID;
 [`playfab player account get`](player.md) returns it as
 `UserInfo.TitleInfo.TitlePlayerAccount.Id`. `--collection-id` selects an inventory
 collection other than `default`.
@@ -26,27 +26,29 @@ See [Safety and destructive operations](../../safety.md).
 
 | Command | PlayFab API path | Options |
 | --- | --- | --- |
-| `playfab economy inventory list` | `/Inventory/GetInventoryItems` | `--entity-id` and `--entity-type` required; optional `--collection-id`, `--limit`, `--continuation-token`, `--filter`. |
-| `playfab economy inventory add` | `/Inventory/AddInventoryItems` | `--entity-id` and `--entity-type` required; optional `--collection-id`, `--idempotency-id`. The item: `--item-id` with optional `--stack-id`, or an `InventoryItemReference` JSON object with `--item`. `--amount` sets the quantity. |
+| `playfab economy inventory list` | `/Inventory/GetInventoryItems` | `--entity` required; optional `--collection-id`, `--limit`, `--continuation-token`, `--filter`. |
+| `playfab economy inventory add` | `/Inventory/AddInventoryItems` | `--entity` required; optional `--collection-id`, `--idempotency-id`. The item: `--item-id` with optional `--stack-id`, or an `InventoryItemReference` JSON object with `--item`. `--amount` sets the quantity. |
 
-- `inventory list` returns one page of `--limit` items, 10 by default. To get the next page,
-  pass the response's continuation token with `--continuation-token`.
+- `inventory list` returns one page of `--limit` items, 10 by default. When more exist, the
+  command says so on stderr and shows the `--continuation-token` that gets the next page.
+  With `--output json`, the token is the response's `ContinuationToken`.
 - `--filter` is an OData filter over the item properties `type`, `id`, and `stackId`.
-- `inventory add` returns `ETag`, `IdempotencyId`, and the `TransactionIds` it recorded, not
-  the changed inventory. Run `inventory list` to see the result.
+- `inventory add` shows the transactions it recorded, not the changed inventory. With
+  `--output json`, it writes `ETag`, `IdempotencyId`, and `TransactionIds`. Run
+  `inventory list` to see the result.
 
 ## Inventory collections
 
 | Command | PlayFab API path | Options |
 | --- | --- | --- |
-| `playfab economy inventory collection list` | `/Inventory/GetInventoryCollectionIds` | `--entity-id` and `--entity-type` required; optional `--limit`, `--continuation-token`. |
+| `playfab economy inventory collection list` | `/Inventory/GetInventoryCollectionIds` | `--entity` required; optional `--limit`, `--continuation-token`. |
 
 ## Inventory operations
 
 | Command | PlayFab API path | Options |
 | --- | --- | --- |
-| `playfab economy inventory operation execute` | `/Inventory/ExecuteInventoryOperations` | `--entity-id` and `--entity-type` required; optional `--collection-id`, `--idempotency-id`. The operations, as a JSON array, with exactly one of `--operations` or `--operations-file`. |
-| `playfab economy inventory operation status` | `/Inventory/GetInventoryOperationStatus` | `--operation-token`, `--entity-id`, and `--entity-type` required; optional `--collection-id`. |
+| `playfab economy inventory operation execute` | `/Inventory/ExecuteInventoryOperations` | `--entity` required; optional `--collection-id`, `--idempotency-id`. The operations, as a JSON array, with exactly one of `--operations` or `--operations-file`. |
+| `playfab economy inventory operation status` | `/Inventory/GetInventoryOperationStatus` | `--operation-token` and `--entity` required; optional `--collection-id`. |
 
 `operation execute` runs the batch as one transaction. Like `inventory add`, it returns
 `ETag`, `IdempotencyId`, and `TransactionIds` for the whole batch. Run `inventory list` or
@@ -55,7 +57,7 @@ See [Safety and destructive operations](../../safety.md).
 `operation status` checks an inventory transfer that hadn't finished when its request
 returned. `TransferInventoryItems` and `ExecuteTransferOperations` return an
 `OperationToken` while their `OperationStatus` is `InProgress`; pass that token, and the
-transfer's `GivingEntity` as `--entity-id` and `--entity-type`. The CLI has no command for
+transfer's `GivingEntity` as `--entity`. The CLI has no command for
 those transfer APIs, so call them with [`playfab api`](api.md). A transaction ID isn't an
 operation token, and PlayFab rejects one with `Bad OperationToken.`
 
@@ -63,7 +65,7 @@ operation token, and PlayFab rejects one with `Bad OperationToken.`
 
 | Command | PlayFab API path | Options |
 | --- | --- | --- |
-| `playfab economy inventory transaction list` | `/Inventory/GetTransactionHistory` | `--entity-id` and `--entity-type` required; optional `--collection-id`, `--limit`, `--continuation-token`, `--filter`, `--order-by`. |
+| `playfab economy inventory transaction list` | `/Inventory/GetTransactionHistory` | `--entity` required; optional `--collection-id`, `--limit`, `--continuation-token`, `--filter`, `--order-by`. |
 
 `--filter` can refer to `timestamp`, `transactionid`, `apiname`, and `operationtype`.
 `--order-by` accepts `timestamp asc` or `timestamp desc`.
@@ -80,11 +82,8 @@ These commands accept `--output table`; `inventory add` and `operation execute` 
 | `playfab economy inventory transaction list` | `TRANSACTION ID`, `TIMESTAMP`, `API`, `OPERATION` |
 | `playfab economy inventory operation status` | `STATUS` |
 
-A table doesn't show the continuation token, so use JSON output to page past the first
-page.
-
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory list --entity-id TITLEPLAYER123 --entity-type title_player_account --output table
+xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123 --output table --playfab-title-id ABC123
 ```
 
 ```text
@@ -99,32 +98,32 @@ ID                                    TYPE      STACK    AMOUNT
 Read one player's inventory, collections, and transaction history:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory list --entity-id TITLEPLAYER123 --entity-type title_player_account --limit 50 --data-only --output json-compact
-xbox --playfab-title-id ABC123 playfab economy inventory collection list --entity-id TITLEPLAYER123 --entity-type title_player_account
-xbox --playfab-title-id ABC123 playfab economy inventory transaction list --entity-id TITLEPLAYER123 --entity-type title_player_account --order-by "timestamp desc"
+xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123 --limit 50 --data-only --output json-compact --playfab-title-id ABC123
+xbox playfab economy inventory collection list --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123
+xbox playfab economy inventory transaction list --entity title_player_account/TITLEPLAYER123 --order-by "timestamp desc" --playfab-title-id ABC123
 ```
 
 Add one of an item to a player's inventory:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory add --entity-id TITLEPLAYER123 --entity-type title_player_account --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --idempotency-id 22222222-3333-4444-5555-666666666666
+xbox playfab economy inventory add --entity title_player_account/TITLEPLAYER123 --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --idempotency-id 22222222-3333-4444-5555-666666666666 --playfab-title-id ABC123
 ```
 
 Run a batch of inventory operations from `ops.json`:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory operation execute --entity-id TITLEPLAYER123 --entity-type title_player_account --operations-file ops.json --idempotency-id 33333333-4444-5555-6666-777777777777
+xbox playfab economy inventory operation execute --entity title_player_account/TITLEPLAYER123 --operations-file ops.json --idempotency-id 33333333-4444-5555-6666-777777777777 --playfab-title-id ABC123
 ```
 
 If `ops.json` contains a `Delete` operation, add `--confirm`:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory operation execute --entity-id TITLEPLAYER123 --entity-type title_player_account --operations-file ops.json --confirm
+xbox playfab economy inventory operation execute --entity title_player_account/TITLEPLAYER123 --operations-file ops.json --confirm --playfab-title-id ABC123
 ```
 
 Check a transfer that returned `"OperationStatus": "InProgress"`, using the
 `OperationToken` from its response and the player who gave the items:
 
 ```bash
-xbox --playfab-title-id ABC123 playfab economy inventory operation status --entity-id TITLEPLAYER123 --entity-type title_player_account --operation-token OPERATIONTOKEN123
+xbox playfab economy inventory operation status --entity title_player_account/TITLEPLAYER123 --operation-token OPERATIONTOKEN123 --playfab-title-id ABC123
 ```

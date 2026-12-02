@@ -32,6 +32,7 @@ public class CtrlCConsistencyTests
         { new[] { "xbl", "achievement-image", "get", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--asset-id", "11111111-2222-3333-4444-555555555555" } },
         { new[] { "package", "list", "--store-id", "9N0000000000" } },
         { new[] { "playtest", "list", "--store-id", "9N0000000000" } },
+        { new[] { "playtest", "get", "My sample playtest", "--store-id", "9N0000000000" } },
         { new[] { "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us" } },
         { new[] { "seller", "list" } },
         { new[] { "xbl", "config", "list", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" } },
@@ -43,6 +44,7 @@ public class CtrlCConsistencyTests
         { new[] { "xbl", "global-storage", "download", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1", "--path", "news/today.json", "--file-type", "json", "--dest", "{dir}" } },
         { new[] { "xbl", "web-service", "list" } },
         { new[] { "xbl", "web-service", "get", "11111111-2222-3333-4444-555555555555" } },
+        { new[] { "xbl", "web-service", "delete", "11111111-2222-3333-4444-555555555555", "--seller-id", "1234567", "-y" } },
         { new[] { "xbl", "relying-party", "list" } },
         { new[] { "xbl", "relying-party", "get", "rp://api.nodpublishers.com/" } },
         { new[] { "xbl", "business-partner", "list" } },
@@ -103,7 +105,7 @@ public class CtrlCConsistencyTests
         },
         {
             new[] { "xbl", "web-service", "delete", "11111111-2222-3333-4444-555555555555", "-y" },
-            1, "so web service 11111111-2222-3333-4444-555555555555 wasn't deleted."
+            2, "so web service 11111111-2222-3333-4444-555555555555 wasn't deleted."
         },
         {
             new[] { "xbl", "web-service", "certificate", "create", "--web-service-id", "11111111-2222-3333-4444-555555555555", "--dest", "{dir}.pfx", "--password-file", "{file}", "-y" },
@@ -156,15 +158,15 @@ public class CtrlCConsistencyTests
     }
 
     [Theory]
-    [InlineData("save", "Check with: xbox --tenant-id lucernepublishing.com xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --sandbox-id XDKS.1 --view draft --dest <directory>")]
-    [InlineData("publish", "Check with: xbox --tenant-id lucernepublishing.com xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --sandbox-id XDKS.1")]
+    [InlineData("save", "Check with: xbox xbl config download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --sandbox-id XDKS.1 --view draft --dest <directory> --tenant-id lucernepublishing.com")]
+    [InlineData("publish", "Check with: xbox xbl config status --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --sandbox-id XDKS.1 --tenant-id lucernepublishing.com")]
     public async Task CancelingAConfigWriteAfterItIsSentKeepsTheSignInOptionsInTheCheck(string action, string check)
     {
         string directory = Directory.CreateTempSubdirectory().FullName;
         try
         {
             string[] arguments = await PrepareAsync(
-                ["--tenant-id", "lucernepublishing.com", "xbl", "config", action,
+                ["xbl", "config", action, "--tenant-id", "lucernepublishing.com",
                     "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1",
                     .. action == "save" ? new[] { "--file", "{file}" } : [], "-y"],
                 directory);
