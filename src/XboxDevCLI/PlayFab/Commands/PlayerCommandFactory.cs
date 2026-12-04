@@ -75,16 +75,11 @@ internal static class PlayerCommandFactory
         var playFabIdOption = new Option<string>("--playfab-id")
         {
             Description =
-                "The player's unique PlayFab ID. This is the master player account ID — not the " +
-                "title player account ID, which looks the same but is a different value.",
+                "The player's PlayFab ID: the master player account ID, not the title player account ID.",
             Required = true,
         };
 
-        var command = new Command(
-            "get",
-            "Get a player's account info by PlayFab ID. The account returned includes the player's " +
-            "linked Steam, PSN, Nintendo, XBOX and other platform accounts, but looking a player up " +
-            "by those IDs is not supported.")
+        var command = new Command("get", "Get a player's account from their PlayFab ID")
         {
             playFabIdOption,
         };
@@ -101,10 +96,11 @@ internal static class PlayerCommandFactory
             ApiPaths: [GetUserAccountInfoPath],
             Output: "The player's display name, PlayFab ID, title player account ID, when they were created " +
                 "and last signed in, whether they're banned, and which platform accounts are linked. " +
-                "--output json writes the whole account, including each linked account's IDs.",
+                "--output json writes the whole account in UserInfo, including TitleInfo.TitlePlayerAccount.Id, " +
+                "the ID playfab file takes. It can hold personal information, such as an email address.",
             Examples:
             [
-                "xbox playfab player account get --playfab-id PLAYER123",
+                new("Get a player's account", "xbox playfab player account get --playfab-id PLAYER123"),
             ],
             Terminal: AccountView));
     }

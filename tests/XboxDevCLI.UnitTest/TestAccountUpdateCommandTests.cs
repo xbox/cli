@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -47,7 +48,7 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Equal("updating", output.RootElement.GetProperty("state").GetString());
         Assert.Equal("upd-1", output.RootElement.GetProperty("jobId").GetString());
         Assert.Matches("✓ Update +Batch 42 +Job upd-1", result.Stderr);
-        Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("· Next        xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -131,6 +132,17 @@ public class TestAccountUpdateCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_Unchanged_IsHeadedByItsOutcome()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(Update(state: "unchanged", jobId: null, status: HttpStatusCode.OK));
+
+        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--tag", "nightly"), handler);
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        Assert.Matches("● Unchanged +Batch 42 +Nothing needed to change", result.Stdout);
+    }
+
+    [Fact]
     public async Task Update_WaitsUntilTheJobClearsAndTheBatchShowsTheChange()
     {
         var handler = new XboxPartnerHttpMessageHandler(
@@ -146,8 +158,9 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Patch);
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal(TestAccountCommandFactory.UpdatedState, output.RootElement.GetProperty("state").GetString());
+        Assert.Matches("✓ Update +Batch 42 +Job upd-1", result.Stderr);
         Assert.Matches("· Wait +Up to 5 minutes +Batch 42 to be updated", result.Stderr);
-        Assert.Matches("✓ Updated +Batch 42", result.Stdout + result.Stderr);
+        Assert.Matches("● Updated +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -163,6 +176,29 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Equal(TestAccountCommandFactory.JobFailedExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("does not show the new keywords", result.Stderr, StringComparison.Ordinal);
+    }
+
+    // At a terminal that can redraw, an update that doesn't end with the batch showing it still names its
+    // job, before the step that failed.
+    [Theory]
+    [InlineData(false, TestAccountCommandFactory.JobFailedExitCode, "Change not shown")]
+    [InlineData(true, TestAccountCommandFactory.JobNotFinishedExitCode, "Status      Failed")]
+    public async Task Update_AtATerminal_ShowsTheJobUnlessTheBatchShowsTheChange(bool readFails, int exitCode, string status)
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = readFails
+            ? new XboxPartnerHttpMessageHandler(Update(), Problem(HttpStatusCode.NotFound, "test_account_batch_not_found"))
+            : new XboxPartnerHttpMessageHandler(
+                Update(), Batch(jobId: null, keywords: ["old"]), Batch(jobId: null, keywords: ["old"]));
+
+        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--tag", "nightly"), handler);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Matches("✓ Update +Batch 42 +Job upd-1", result.Stderr);
+        Assert.True(
+            result.Stderr.IndexOf("✓ Update", StringComparison.Ordinal)
+            < result.Stderr.IndexOf(status, StringComparison.Ordinal),
+            result.Stderr);
     }
 
     [Fact]
@@ -209,7 +245,7 @@ public class TestAccountUpdateCommandTests : IDisposable
             UpdateArgs("--confirm", "--add-sandbox-id", "abcd.1", "--access-expiration", "2030-01-15"), handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
-        Assert.Matches("✓ Updated +Batch 42", result.Stdout + result.Stderr);
+        Assert.Matches("● Updated +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -471,7 +507,7 @@ public class TestAccountUpdateCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("the service uses your only one", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Seller +Your only seller +Refused if you have several; pass --seller-id", result.Stderr);
         Assert.DoesNotContain("XboxPartner", result.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -546,12 +582,15 @@ public class TestAccountUpdateCommandTests : IDisposable
     {
         var handler = new XboxPartnerHttpMessageHandler();
 
-        Invocation result = await InvokeAsync(UpdateArgs("--add-sandbox-id", "ABCD.1"), handler);
+        Invocation result = await InvokeAsync(
+            UpdateArgs("--add-sandbox-id", "ABCD.1", "--access-expiration", "2030-06-30", "--clear-tags"), handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("This changes test account batch 42 for seller 1234567", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Give access to sandboxes: ABCD.1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(
+            "✓ Batch +42\n✓ Sandboxes +Add ABCD.1\n✓ Expires +Jun 30, 2030 00:00 UTC +Sandbox access\n✓ Tags +Remove every tag\n",
+            result.Stderr.ReplaceLineEndings("\n"));
+        Assert.Matches("✗ Confirm +Update batch 42\\? +Not confirmed", result.Stderr);
         Assert.Contains("Run again with --confirm (--yes, -y)", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -566,9 +605,45 @@ public class TestAccountUpdateCommandTests : IDisposable
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Equal([HttpMethod.Get, HttpMethod.Patch], handler.Requests.Select(request => request.Method));
-        Assert.Contains("This changes test account batch 42 (ABCD-tester, 5 accounts)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Add tags: nightly (now old)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Update this batch?", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Batch +ABCD-tester +Batch 42 · 5 accounts", result.Stderr);
+        Assert.Matches("✓ Tags +Add nightly +Now old", result.Stderr);
+        Assert.Contains("Update batch 42?", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Update_PromptSaysWhenTheBatchHasNoTags()
+    {
+        TestAccountCommandFactory.Dependencies =
+            TestAccountSecretReaderTests.Dependencies(interactive: true, confirmation: () => "n");
+        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null));
+
+        Invocation result = await InvokeAsync(UpdateArgs("--tag", "nightly"), handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Matches("✓ Tags +Add nightly +Now none", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Update_WithConfirmShowsTheRequestedChangesWithoutReadingTheBatch()
+    {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(interactive: true);
+        var handler = new XboxPartnerHttpMessageHandler(Update());
+
+        Invocation result = await InvokeAsync(UpdateArgs("--confirm", "--no-wait", "--tag", "nightly"), handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([HttpMethod.Patch], handler.Requests.Select(request => request.Method));
+        Assert.StartsWith(
+            """
+            ✓ Seller      1234567
+            ✓ Batch       42
+            ✓ Tags        Add nightly
+            ✓ Confirm     Update batch 42?            --confirm
+            ✓ Update      Batch 42
+            """.ReplaceLineEndings(),
+            result.Stderr);
     }
 
     [Fact]
@@ -589,23 +664,41 @@ public class TestAccountUpdateCommandTests : IDisposable
         Assert.Equal(130, result.ExitCode);
         Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
         Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Update this batch?          [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Update batch 42?            [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Update_PromptDeclinedChangesNothing()
+    public async Task Update_PromptShowsEachChangeBesideTheBatchAndDeclinedChangesNothing()
     {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
         TestAccountCommandFactory.Dependencies =
             TestAccountSecretReaderTests.Dependencies(interactive: true, confirmation: () => "n");
-        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: "create-1"));
+        var handler = new XboxPartnerHttpMessageHandler(
+            Batch(jobId: "create-1", keywords: ["old"], sandboxes: ["ABCD.1", "ABCD.3"]));
 
-        Invocation result = await InvokeAsync(UpdateArgs("--clear-tags"), handler);
+        Invocation result = await InvokeAsync(
+            UpdateArgs(
+                "--add-sandbox-id", "ABCD.2", "--remove-sandbox-id", "ABCD.3",
+                "--access-expiration", "2030-06-30", "--tag", "nightly", "--replace-tags"),
+            handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
-        Assert.Contains("Remove every tag", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("A job is running on this batch (create-1)", result.Stderr, StringComparison.Ordinal);
-        Assert.Matches("✗ Confirm +Canceled +Nothing was changed", result.Stderr);
+        Assert.Equal(
+            """
+            ✓ Seller      1234567
+            ✓ Batch       ABCD-tester                 Batch 42 · 5 accounts
+            ✓ Sandboxes   Add ABCD.2                  Now ABCD.1 · ABCD.3
+                          Remove ABCD.3
+            ✓ Expires     Jan 15, 2030 00:00 UTC → Jun 30, 2030 00:00 UTC  Sandbox access
+            ✓ Tags        Replace with nightly        Now old
+            ! Job         create-1                    Running; the service refuses the update until it stops
+
+            ? Confirm     Update batch 42?            [y/N] ✗ Confirm     Canceled                    Nothing was changed.
+
+            """.ReplaceLineEndings(),
+            result.Stderr);
     }
 
     [Fact]

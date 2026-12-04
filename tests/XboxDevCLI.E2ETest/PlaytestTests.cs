@@ -48,6 +48,23 @@ public class PlaytestTests(ITestOutputHelper output)
     }
 
     [LiveFact]
+    public async Task Get_ByName_ReturnsThePlaytest()
+    {
+        CliResult byId = await Cli.RunForSellerAsync(
+            "playtest", "get", Settings.PlaytestId, "--store-id", Settings.StoreId);
+        string? name = byId.Json().Field("details").Text("name");
+        byId.Check(
+            name is { Length: > 0 } && !Guid.TryParse(name.Trim(), out _),
+            "Expected the playtest's name, and not a GUID, which the CLI would read as an ID.");
+
+        CliResult byName = await Cli.RunForSellerAsync("playtest", "get", name, "--store-id", Settings.StoreId);
+
+        byName.Check(
+            byName.Json().Field("details").IsGuid("playtestId", Settings.PlaytestId),
+            $"Expected playtest {Settings.PlaytestId}, the game's only playtest named \"{name}\".");
+    }
+
+    [LiveFact]
     public async Task Diff_ShowsThePlaytestAsItIsNow()
     {
         CliResult result = await Cli.RunForSellerAsync(

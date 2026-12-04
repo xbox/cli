@@ -36,9 +36,6 @@ internal static class TitleDataCommandFactory
     internal static readonly IReadOnlyList<string> SetPaths =
         [SetTitleDataPath, SetTitleInternalDataPath];
 
-    private const string TierLearnMore =
-        "--internal selects the server-only internal tier; omit it for the client-readable tier.";
-
     private static readonly JsonSerializerOptions RequestOptionsIncludingNulls = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
@@ -89,7 +86,7 @@ internal static class TitleDataCommandFactory
 
     private static Option<bool> CreateInternalOption() => new("--internal")
     {
-        Description = "Use the server-only internal title data tier.",
+        Description = "Use internal title data, which game clients can't read, instead of client title data.",
     };
 
     /// <summary>
@@ -106,15 +103,13 @@ internal static class TitleDataCommandFactory
         var internalOption = CreateInternalOption();
         var keyArgument = new Argument<string?>("key")
         {
-            Description = "Single title data key to retrieve. Prints only that key's raw value " +
-                "unless -o/--output or --data-only asks for a format.",
+            Description = "A key to get, as with one --key.",
             Arity = ArgumentArity.ZeroOrOne,
         };
-        var keyOption = RepeatableOption(
+        var keyOption = OptionValues.RepeatableOption(
             "--key",
-            "key",
-            "Title data key to retrieve. Repeat for more keys. One key works like the positional " +
-                "key; omit both to get every key.");
+            "A key to get. Repeat for more. Default: every key.",
+            helpName: "key");
 
         var command = new Command("get", "Get title data values")
         {
@@ -139,15 +134,14 @@ internal static class TitleDataCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: GetPaths,
             Output: "With one key, that key's value as it's stored. Otherwise, a row for each key with its value. "
-                + "--output json writes the response as JSON, even for one key.",
+                + "--output json writes the keys and values as JSON, even for one key.",
             Terminal: TerminalView.Rows(context => KeyRows(context.Payload)),
             Examples:
             [
-                "xbox playfab title-data get MyKey",
-                "xbox playfab title-data get --key MyKey --key OtherKey",
-                "xbox playfab title-data get --internal",
-            ],
-            LearnMore: [TierLearnMore]));
+                new("Get the value of MyKey", "xbox playfab title-data get MyKey"),
+                new("Get two keys", "xbox playfab title-data get --key MyKey --key OtherKey"),
+                new("Get every internal title data key", "xbox playfab title-data get --internal"),
+            ]));
     }
 
     internal static async Task<int> RunGetAsync(
@@ -217,18 +211,18 @@ internal static class TitleDataCommandFactory
         var internalOption = CreateInternalOption();
         var keyOption = new Option<string?>("--key")
         {
-            Description = "The single title data key to set (use with --value).",
+            Description = "Key to set, with --value.",
         };
         var valueOption = new Option<string?>("--value")
         {
-            Description = "The value to set for --key. Stored verbatim (may contain any characters).",
+            Description = "Value for --key, stored as is.",
         };
         var dataOption = new Option<string?>("--data")
         {
-            Description = "JSON object of key/value pairs to set multiple keys at once. Mutually exclusive with --key/--value.",
+            Description = "JSON object of keys and values to set, instead of --key and --value.",
         };
 
-        var command = new Command("set", "Set one or more title data values")
+        var command = new Command("set", "Set one or more title data keys")
         {
             internalOption,
             keyOption,
@@ -253,10 +247,9 @@ internal static class TitleDataCommandFactory
             Terminal: MutationView("Saved", internalOption),
             Examples:
             [
-                "xbox playfab title-data set --key MyKey --value my-value --playfab-title-id ABC123",
-                "xbox playfab title-data set --internal --key MyKey --value my-value --playfab-title-id ABC123",
-            ],
-            LearnMore: [TierLearnMore]));
+                new("Set MyKey", "xbox playfab title-data set --key MyKey --value my-value --playfab-title-id ABC123"),
+                new("Set MyKey in internal title data", "xbox playfab title-data set --internal --key MyKey --value my-value --playfab-title-id ABC123"),
+            ]));
     }
 
     internal static async Task<int> RunSetAsync(
@@ -323,7 +316,7 @@ internal static class TitleDataCommandFactory
     private static Command CreateDeleteCommand()
     {
         var internalOption = CreateInternalOption();
-        var keyOption = RepeatableOption("--key", "key", "Title data key to remove. Repeat for more keys.", required: true);
+        var keyOption = OptionValues.RepeatableOption("--key", "Key to delete. Repeat for more.", helpName: "key", required: true);
 
         var command = new Command("delete", "Delete one or more title data keys")
         {
@@ -331,14 +324,28 @@ internal static class TitleDataCommandFactory
             keyOption,
         };
 
-        command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+        command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+        {
+            var internalTier = parseResult.GetValue(internalOption);
+            var keys = TrimValues(parseResult.GetValue(keyOption));
+            if (!await Program.ConfirmDestructiveOperationAsync(
+                parseResult,
+                internalTier ? SetTitleInternalDataPath : SetTitleDataPath,
+                [("Keys", string.Join(" · ", keys))],
+                cancellationToken,
+                $"Delete {KeysToDelete(keys)}"))
+            {
+                return 1;
+            }
+
+            return await WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
                 RunDeleteAsync(
                     client,
-                    parseResult.GetValue(internalOption),
+                    internalTier,
                     TrimValues(parseResult.GetValue(keyOption)),
                     output, stdout, stderr,
-                    cancellationToken)));
+                    cancellationToken));
+        });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
@@ -346,25 +353,17 @@ internal static class TitleDataCommandFactory
             Terminal: MutationView("Deleted", internalOption),
             Examples:
             [
-                "xbox playfab title-data delete --key MyKey --key OldKey --playfab-title-id ABC123",
+                new("Delete MyKey and OldKey", "xbox playfab title-data delete --key MyKey --key OldKey --playfab-title-id ABC123"),
             ],
-            SafetyDetails:
-                "The named keys are removed by writing a null value through SetTitleData or " +
-                "SetTitleInternalData, so --confirm does not apply; only the keys named with " +
-                "--key are affected.",
-            LearnMore: [TierLearnMore]));
+            Confirms: true));
     }
 
     /// <summary>
     /// Removes title data keys by calling <c>SetTitleData</c> with a <c>null</c> value for each key.
     /// </summary>
     /// <remarks>
-    /// This verb is intentionally <b>not</b> gated behind <c>--confirm</c>: it routes through
-    /// <c>SetTitleData</c>/<c>SetTitleInternalData</c> (not a <c>Delete*</c>/<c>Shutdown*</c>
-    /// path), so the catastrophic hard-gate in <see cref="PlayFabApiClient.CallApiAsync"/> does
-    /// not apply. Removing explicitly named keys is a targeted operation, no more destructive than
-    /// <c>set</c> overwriting an existing value, so it deliberately relies on the read-only
-    /// convention rather than requiring confirmation.
+    /// The command asks before calling this. The client's fail-closed check covers only the
+    /// operations <see cref="Safety.DestructiveOperations"/> names, so it doesn't apply to this call.
     /// </remarks>
     internal static async Task<int> RunDeleteAsync(
         PlayFabApiClient client,
@@ -509,6 +508,7 @@ internal static class TitleDataCommandFactory
         }
         else
         {
+            ResultWriter.SetApart(stderr);
             ResultWriter.Write(summary, output, stdout, stderr, envelope: false);
         }
 
@@ -517,17 +517,13 @@ internal static class TitleDataCommandFactory
 
     /// <summary>What <c>set</c> and <c>delete</c> write, for their Help.</summary>
     private static string MutationOutput(string change) =>
-        $"The keys {change}. Keys are sent one at a time; if one fails, stderr names the keys {change} before it, " +
-        "the key that failed and why, and the keys after it aren't sent. --output json writes a JSON object " +
-        $"whose applied lists the keys {change}; on failure it goes to stderr, with failed, unknown, or notSent " +
-        "naming the key that failed.";
+        $"The keys {change}. --output json writes them in applied.";
 
     /// <summary>The keys a change applied, read from its summary's <c>applied</c>.</summary>
     private static TerminalView MutationView(string change, Option<bool> internalOption) =>
-        TerminalView.Outcome(context => StatusRow.Done(
+        TerminalView.Outcome(context => StatusRow.Outcome(
             change,
-            (context.Field("applied") is { } applied ? TerminalValues.Text(applied) : TerminalValues.Missing)
-                .In(StyleNames.GridValueSubject),
+            context.Field("applied") is { } applied ? TerminalValues.Text(applied) : TerminalValues.Missing,
             context.ParseResult?.GetValue(internalOption) == true ? "Internal title data" : "Title data"));
 
     /// <summary>

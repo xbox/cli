@@ -52,14 +52,12 @@ internal sealed class EntityOptions
     private readonly Option<string?> _entity;
     private readonly Option<string?> _type;
     private readonly Option<string?> _id;
-    private readonly EntityRequirement _requirement;
 
-    private EntityOptions(Option<string?> entity, Option<string?> type, Option<string?> id, EntityRequirement requirement)
+    private EntityOptions(Option<string?> entity, Option<string?> type, Option<string?> id)
     {
         _entity = entity;
         _type = type;
         _id = id;
-        _requirement = requirement;
     }
 
     /// <summary>
@@ -67,29 +65,29 @@ internal sealed class EntityOptions
     /// <paramref name="command"/>, with the checks they share.
     /// </summary>
     /// <param name="command">The command to add the options to.</param>
-    /// <param name="purpose">What the entity is to the command, such as "The entity whose inventory to target".</param>
+    /// <param name="purpose">What the entity is to the command, such as "Entity whose inventory to use".</param>
     /// <param name="requirement">What the command does when it's given no entity.</param>
     /// <param name="titleTarget">Whether Help offers <c>title</c>, for operations PlayFab accepts the title as the target of.</param>
     internal static EntityOptions AddTo(Command command, string purpose, EntityRequirement requirement, bool titleTarget = true)
     {
         var suffix = requirement switch
         {
-            EntityRequirement.Required => " Required: --entity, or --entity-type and --entity-id.",
-            _ => " Or pass --entity-type and --entity-id. Defaults to the title.",
+            EntityRequirement.Required => " Required, or pass --entity-type and --entity-id.",
+            _ => " Default: the title.",
         };
 
         var entity = new Option<string?>(Name)
         {
-            Description = $"{purpose}, as type/id, such as title_player_account/TITLEPLAYER123{(titleTarget ? ", or title for this title" : "")}.{suffix}",
+            Description = $"{purpose}, such as title_player_account/TITLEPLAYER123{(titleTarget ? ", or title for this title" : "")}.{suffix}",
             HelpName = "type/id",
         };
         var type = new Option<string?>(TypeName)
         {
-            Description = "The entity's type, with --entity-id. Or pass --entity.",
+            Description = "Entity type, with --entity-id, instead of --entity.",
         };
         var id = new Option<string?>(IdName)
         {
-            Description = "The entity's ID, with --entity-type. Or pass --entity.",
+            Description = "Entity ID, with --entity-type, instead of --entity.",
         };
 
         // First, so the entity leads the command's options in Help.
@@ -112,7 +110,7 @@ internal sealed class EntityOptions
             }
         });
 
-        return new EntityOptions(entity, type, id, requirement);
+        return new EntityOptions(entity, type, id);
     }
 
     /// <summary>
@@ -138,7 +136,6 @@ internal sealed class EntityOptions
             parseResult.GetValue(_entity),
             parseResult.GetValue(_type),
             parseResult.GetValue(_id),
-            _requirement,
             () => Program.GetConfiguration(parseResult)["PlayFab:TitleId"]);
 
         if (resolution.Error is { } error)
@@ -161,7 +158,6 @@ internal sealed class EntityOptions
             parseResult.GetValue(_entity),
             parseResult.GetValue(_type),
             parseResult.GetValue(_id),
-            _requirement,
             () => Program.GetConfiguration(parseResult)["PlayFab:TitleId"]).Entity;
 
     /// <summary>
@@ -194,17 +190,12 @@ internal sealed class EntityOptions
     }
 
     /// <summary>
-    /// Resolves the entity from the option values. <paramref name="titleId"/> supplies the
-    /// PlayFab title the command runs against, and is read only when the entity is the title.
+    /// Resolves the entity from option values the parser has accepted. <paramref name="titleId"/>
+    /// supplies the PlayFab title the command runs against, and is read only when the entity is the
+    /// title.
     /// </summary>
-    internal static EntityResolution Resolve(
-        string? entity, string? type, string? id, EntityRequirement requirement, Func<string?> titleId)
+    internal static EntityResolution Resolve(string? entity, string? type, string? id, Func<string?> titleId)
     {
-        if (Validate(entity, type, id, requirement) is { } error)
-        {
-            return new EntityResolution(null, error);
-        }
-
         if (entity is not null)
         {
             TrySplit(entity, out var entityType, out var entityId);

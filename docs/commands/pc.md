@@ -24,7 +24,7 @@ describes.
 | --- | --- | --- |
 | `pc sandbox get` | `XblPCSandbox /get` | Get the sandbox this PC uses. |
 | `pc sandbox set <sandbox-id>` | `XblPCSandbox /set <sandbox-id>`, or `/retail` | Switch this PC to a sandbox, by ID or [number](#sandbox-numbers), or back to `RETAIL`. |
-| `pc sandbox launch-apps` | `XblPCSandbox /launchApps` | Close and reopen the Microsoft Store and XBOX app in this PC's sandbox. |
+| `pc sandbox launch-apps` | `XblPCSandbox /launchApps` | Close and reopen the Microsoft Store and XBOX app in this PC's sandbox, for the signed-in Windows user. Needs no administrator rights. |
 
 For the tool's `/feedback` command, run `XblPCSandbox /feedback` directly.
 

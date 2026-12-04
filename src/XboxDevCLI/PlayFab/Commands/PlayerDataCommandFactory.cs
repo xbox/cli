@@ -63,9 +63,6 @@ internal static class PlayerDataCommandFactory
     /// </summary>
     internal static readonly IReadOnlyList<string> SetPaths = BuildPaths("Update");
 
-    private const string TierLearnMore =
-        "--visibility and --publisher select which of these the command calls.";
-
     private static string BuildPath(string verb, string scope, string tier) =>
         $"/Admin/{verb}User{scope}{tier}Data";
 
@@ -84,13 +81,13 @@ internal static class PlayerDataCommandFactory
 
     private static Option<string?> VisibilityOption()
     {
-        var option = OptionalOption("--visibility", "Data tier: 'client' (default), 'read-only', or 'internal'.");
+        var option = OptionalOption("--visibility", "Data tier: client (default), read-only, or internal.");
         option.CompletionSources.Add(Visibilities);
         return option;
     }
 
     private static Option<bool> PublisherOption() =>
-        new("--publisher") { Description = "Target publisher-scoped data (shared across the publisher's titles) instead of title data." };
+        new("--publisher") { Description = "Use the player's publisher data, shared by the publisher's titles, instead of title data." };
 
     #region get
 
@@ -99,21 +96,20 @@ internal static class PlayerDataCommandFactory
         var playFabIdOption = PlayFabIdRequired();
         var visibilityOption = VisibilityOption();
         var publisherOption = PublisherOption();
-        var keyOption = RepeatableOption(
+        var keyOption = OptionValues.RepeatableOption(
             "--key",
-            "key",
-            "Optional: a key to return. Repeat for more keys; omit to get every key. With one key, " +
-                "--value-only prints just its value.");
+            "A key to get. Repeat for more. Default: every key.",
+            helpName: "key");
         var valueOnlyOption = new Option<bool>("--value-only")
         {
-            Description = "With one --key, write just that key's value to stdout (no JSON envelope). Pipe-friendly. Cannot be combined with --if-changed-from-version.",
+            Description = "Write only the value of the one --key, not JSON.",
         };
         var ifChangedOption = new Option<double?>("--if-changed-from-version")
         {
-            Description = "Optional: only return data if the current version differs from this value.",
+            Description = "Return the data only if its DataVersion differs from this one.",
         };
 
-        var command = new Command("get", "Get a player's custom data.")
+        var command = new Command("get", "Get a player's custom data")
         {
             playFabIdOption,
             visibilityOption,
@@ -139,14 +135,14 @@ internal static class PlayerDataCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: GetPaths,
             Output: "A row for each key with its value, its permission, and when it was last updated. With "
-                + "--value-only, just the key's value. --output json writes the response as JSON, with the data version.",
+                + "--value-only, the key's value as is. --output json writes each key's Value, LastUpdated, and "
+                + "Permission, and the data's DataVersion.",
             Terminal: TerminalView.Rows(context => KeyRows(context.Payload)),
             Examples:
             [
-                "xbox playfab player-data get --playfab-id PLAYER123",
-                "xbox playfab player-data get --playfab-id PLAYER123 --visibility read-only --key level --value-only",
-            ],
-            LearnMore: [TierLearnMore]));
+                new("Get every key in a player's client data", "xbox playfab player-data get --playfab-id PLAYER123"),
+                new("Get the value of level in a player's read-only data", "xbox playfab player-data get --playfab-id PLAYER123 --visibility read-only --key level --value-only"),
+            ]));
     }
 
     /// <summary>
@@ -226,14 +222,14 @@ internal static class PlayerDataCommandFactory
         var playFabIdOption = PlayFabIdRequired();
         var visibilityOption = VisibilityOption();
         var publisherOption = PublisherOption();
-        var keyOption = OptionalOption("--key", "The single custom data key to set (use with --value).");
-        var valueOption = OptionalOption("--value", "The value to set for --key. Stored verbatim (may contain any characters).");
-        var dataOption = OptionalOption("--data", "A JSON object to set multiple keys at once, e.g. '{\"level\":\"5\",\"profile\":{\"name\":\"Bob\"}}'. Object/array values are stored as JSON strings. Mutually exclusive with --key/--value.");
+        var keyOption = OptionalOption("--key", "Key to set, with --value.");
+        var valueOption = OptionalOption("--value", "Value for --key, stored as is.");
+        var dataOption = OptionalOption("--data", "JSON object of keys and values to set, instead of --key and --value.");
         var permissionOption = OptionalOption("--permission",
-            "Required, except with '--visibility internal', where it isn't valid. Who can read the keys: " +
-            "'Private' (only the player) or 'Public' (other players too). Replaces the permission of every key written.");
+            "Who can read the keys: Private (the player) or Public (other players too). Replaces each " +
+            "key's permission. Required, except with --visibility internal.");
 
-        var command = new Command("set", "Set a player's custom data from a --key/--value pair or a JSON object.")
+        var command = new Command("set", "Set keys in a player's custom data")
         {
             playFabIdOption,
             visibilityOption,
@@ -260,19 +256,16 @@ internal static class PlayerDataCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
-            Output: "The keys set, and the player's new data version. --output json writes the response as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Output: "The keys set, and the player's new data version. --output json writes DataVersion.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Saved",
-                SetKeys(context.ParseResult?.GetValue(keyOption), context.ParseResult?.GetValue(dataOption)).In(StyleNames.GridValueSubject),
+                SetKeys(context.ParseResult?.GetValue(keyOption), context.ParseResult?.GetValue(dataOption)),
                 DataVersion(context.Payload))),
             Examples:
             [
-                "xbox playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public --playfab-title-id ABC123",
-            ],
-            SafetyDetails:
-                "PlayFab gives every key the request writes the same permission, replacing the one it had, " +
-                "so a Public key set again with '--permission Private' can no longer be read by other players.",
-            LearnMore: [TierLearnMore]));
+                new("Set level in a player's read-only data, readable by other players", "xbox playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public --playfab-title-id ABC123"),
+                new("Set rating in a player's internal data", "xbox playfab player-data set --playfab-id PLAYER123 --visibility internal --key rating --value 1500 --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>
@@ -385,9 +378,9 @@ internal static class PlayerDataCommandFactory
         var playFabIdOption = PlayFabIdRequired();
         var visibilityOption = VisibilityOption();
         var publisherOption = PublisherOption();
-        var keyOption = RepeatableOption("--key", "key", "Key to delete. Repeat for more keys.", required: true);
+        var keyOption = OptionValues.RepeatableOption("--key", "Key to delete. Repeat for more.", helpName: "key", required: true);
 
-        var command = new Command("delete", "Delete one or more keys from a player's custom data.")
+        var command = new Command("delete", "Delete keys from a player's custom data")
         {
             playFabIdOption,
             visibilityOption,
@@ -395,33 +388,54 @@ internal static class PlayerDataCommandFactory
             keyOption,
         };
 
-        command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+        command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+        {
+            var visibility = parseResult.GetValue(visibilityOption);
+            var publisher = parseResult.GetValue(publisherOption);
+            if (!TryResolvePaths(visibility, publisher, out _, out var setPath, out _, out var pathError))
+            {
+                ErrorWriter.WriteMessage(pathError!, Console.Error);
+                return 1;
+            }
+
+            var playFabId = parseResult.GetValue(playFabIdOption);
+            var keys = TrimValues(parseResult.GetValue(keyOption));
+            if (!await Program.ConfirmDestructiveOperationAsync(
+                parseResult,
+                setPath!,
+                [
+                    ("Player", playFabId),
+                    ("Keys", string.Join(" · ", keys)),
+                ],
+                cancellationToken,
+                $"Delete {KeysToDelete(keys)} of player {playFabId}"))
+            {
+                return 1;
+            }
+
+            return await WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
                 RunDeleteAsync(
                     client,
                     parseResult.GetValue(playFabIdOption)!,
-                    parseResult.GetValue(visibilityOption),
-                    parseResult.GetValue(publisherOption),
+                    visibility,
+                    publisher,
                     TrimValues(parseResult.GetValue(keyOption)),
                     output, stdout, stderr,
-                    cancellationToken)));
+                    cancellationToken));
+        });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
-            Output: "The keys deleted, and the player's new data version. --output json writes the response as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Output: "The keys deleted, and the player's new data version. --output json writes DataVersion.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Deleted",
-                Line.Join(TrimValues(context.ParseResult?.GetValue(keyOption)).Select(key => (Line?)Line.Plain(key)))
-                    .In(StyleNames.GridValueSubject),
+                Line.Join(TrimValues(context.ParseResult?.GetValue(keyOption)).Select(key => (Line?)Line.Plain(key))),
                 DataVersion(context.Payload))),
             Examples:
             [
-                "xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123",
+                new("Delete a player's level and legacyFlag keys", "xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123"),
             ],
-            SafetyDetails:
-                "The named keys are removed through the update endpoint's KeysToRemove, so " +
-                "--confirm does not apply; only the keys named with --key are affected.",
-            LearnMore: [TierLearnMore]));
+            Confirms: true));
     }
 
     /// <summary>
@@ -429,12 +443,8 @@ internal static class PlayerDataCommandFactory
     /// <c>KeysToRemove</c>. Returns 1 (with an error on stderr) on invalid input.
     /// </summary>
     /// <remarks>
-    /// This verb is intentionally <b>not</b> gated behind <c>--confirm</c>: it routes through
-    /// <c>UpdateUser*Data</c> (not a <c>Delete*</c>/<c>Shutdown*</c> path), so the catastrophic
-    /// hard-gate in <see cref="PlayFabApiClient.CallApiAsync"/> does not apply. Removing explicitly
-    /// named keys is a targeted operation, no more destructive than <c>set</c> overwriting an
-    /// existing value (also ungated), so it deliberately relies on the read-only convention rather
-    /// than requiring confirmation.
+    /// The command asks before calling this. The client's fail-closed check covers only the
+    /// operations <see cref="Safety.DestructiveOperations"/> names, so it doesn't apply to this call.
     /// </remarks>
     internal static async Task<int> RunDeleteAsync(
         PlayFabApiClient client, string playFabId, string? visibility, bool publisher, IReadOnlyList<string> keys,

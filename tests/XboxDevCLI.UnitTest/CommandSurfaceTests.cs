@@ -239,22 +239,6 @@ public class CommandSurfaceTests
     }
 
     [Theory]
-    [InlineData("playfab mps title status", "Read-only")]
-    [InlineData("playfab mps title enable", "Mutates")]
-    [InlineData("playfab mps build delete", "Destructive")]
-    public void HelpSafety_IsDerivedFromTheApiPath(string path, string expected)
-    {
-        var root = Program.BuildRootCommand();
-
-        Assert.True(TryResolveRegisteredPath(root, path.Split(' '), out var command));
-
-        var safety = CommandMetadataRegistry.DescribeSafety(
-            CommandMetadataRegistry.GetMetadata(command!));
-        Assert.NotNull(safety);
-        Assert.Contains(expected, safety, StringComparison.Ordinal);
-    }
-
-    [Theory]
     [InlineData("playfab file delete", "/File/DeleteFiles")]
     [InlineData("playfab group delete", "/Group/DeleteGroup")]
     [InlineData("playfab group role delete", "/Group/DeleteRole")]
@@ -269,10 +253,9 @@ public class CommandSurfaceTests
 
         var metadata = CommandMetadataRegistry.GetMetadata(command!);
         Assert.Contains(expectedApiPath, metadata.ApiPaths ?? []);
-        Assert.Contains(
-            "--confirm",
-            CommandMetadataRegistry.DescribeSafety(metadata),
-            StringComparison.Ordinal);
+        using var help = new StringWriter();
+        CommandHelpWriter.Write(help, root, command!, "xbox", width: 200);
+        Assert.Contains("--confirm", help.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -379,16 +362,17 @@ public class CommandSurfaceTests
         {
             foreach (var example in CommandMetadataRegistry.GetMetadata(command).Examples ?? [])
             {
-                var tokens = SplitHelpExample(example);
+                Assert.False(string.IsNullOrWhiteSpace(example.Caption), $"'{example.Command}' has no caption.");
+                var tokens = SplitHelpExample(example.Command);
                 Assert.Equal("xbox", tokens[0]);
 
                 var parsed = root.Parse(tokens[1..], Program.NoResponseFileConfig);
                 Assert.True(parsed.Errors.Count == 0,
-                    $"'{example}' doesn't parse: {string.Join("; ", parsed.Errors.Select(error => error.Message))}");
+                    $"'{example.Command}' doesn't parse: {string.Join("; ", parsed.Errors.Select(error => error.Message))}");
 
                 // Many commands share a name such as list or get, so compare the command itself.
                 Assert.True(ReferenceEquals(command, parsed.CommandResult.Command),
-                    $"'{example}' runs '{parsed.CommandResult.Command.Name}' under "
+                    $"'{example.Command}' runs '{parsed.CommandResult.Command.Name}' under "
                     + $"'{parsed.CommandResult.Command.Parents.OfType<Command>().FirstOrDefault()?.Name}', "
                     + $"not the command that shows it.");
                 checkedExamples++;
@@ -413,7 +397,7 @@ public class CommandSurfaceTests
         var examples = CommandMetadataRegistry.GetMetadata(create).Examples ?? [];
 
         Assert.True(examples.Count > 1);
-        Assert.Single(examples, example => SplitHelpExample(example).Contains("--confirm"));
+        Assert.Single(examples, example => SplitHelpExample(example.Command).Contains("--confirm"));
     }
 
     /// <summary>

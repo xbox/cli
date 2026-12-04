@@ -107,8 +107,8 @@ public class ServicePrincipalCommandTests
         Assert.Equal(CommandStage.Experimental, CommandMetadataRegistry.GetMetadata(family).Stage);
 
         var set = family.Subcommands.Single(c => c.Name == "set");
-        Assert.Contains("REPLACE", set.Description, StringComparison.Ordinal);
-        Assert.Contains("removed", CommandMetadataRegistry.GetMetadata(set).SafetyDetails, StringComparison.Ordinal);
+        Assert.Contains("replace", set.Description, StringComparison.Ordinal);
+        Assert.Contains("removed", CommandMetadataRegistry.GetMetadata(set).Details, StringComparison.Ordinal);
 
         foreach (var command in family.Subcommands)
         {

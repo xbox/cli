@@ -555,10 +555,9 @@ public class SandboxCommandTests
 
         Assert.Equal(accepted ? 0 : 1, result.ExitCode);
         Assert.Equal(accepted ? 2 : 0, handler.Requests.Count);
-        Assert.Contains(
-            "The Shared sandbox 'ABCDEF.1' under seller seller-1 cannot be deleted after it is created.",
-            result.Stderr);
-        Assert.Matches("Confirm +Create this sandbox?", result.Stderr);
+        Assert.Contains("✓ Sandbox | ABCDEF.1 | Shared · seller seller-1", StepRowText.Flat(result.Stderr));
+        Assert.Contains("! Create | Can't be undone | A sandbox can't be deleted", StepRowText.Flat(result.Stderr));
+        Assert.Matches("Confirm +Create sandbox ABCDEF\\.1\\?", result.Stderr);
         Assert.Equal(interactive, result.Stderr.Contains("[y/N]", StringComparison.Ordinal));
         if (!accepted)
         {
@@ -581,7 +580,7 @@ public class SandboxCommandTests
         Assert.Equal(1, reader.Reads);
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Create this sandbox?        [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Create sandbox ABCDEF.1?    [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1086,6 +1085,46 @@ public class SandboxCommandTests
         Assert.Contains("Still not.", result.Stderr);
     }
 
+    // At a terminal that can redraw, a create that doesn't end in the new sandbox still names its job.
+    [Theory]
+    [InlineData("read fails", SandboxCommandFactory.WaitEndedExitCode)]
+    [InlineData("job fails", SandboxCommandFactory.JobFailedExitCode)]
+    [InlineData("times out", SandboxCommandFactory.WaitEndedExitCode)]
+    [InlineData("read-back fails", SandboxCommandFactory.WaitEndedExitCode)]
+    public async Task Create_AtATerminal_ShowsTheJobUnlessTheSandboxIsCreated(string ending, int exitCode)
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = ending switch
+        {
+            "read fails" => new XboxPartnerHttpMessageHandler(
+                Response(Accepted), Response("""{"detail":"Down."}""", HttpStatusCode.InternalServerError)),
+            "job fails" => Handler(Accepted, Failed),
+            "times out" => Handler(Enumerable.Repeat(Running, 25).ToArray()),
+            _ => new XboxPartnerHttpMessageHandler(
+                Response(Succeeded),
+                Response("""{"detail":"Not yet."}""", HttpStatusCode.NotFound),
+                Response("""{"detail":"Still not."}""", HttpStatusCode.NotFound)),
+        };
+
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Matches(
+            "✓ Submit +Job a1b2c3d4-0000-4000-8000-000000000001 +Correlation ID response-correlation", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Create_AtATerminal_ShowsAJobItCantFollow()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = Handler("""{"jobId":"job-1","status":"running","result":"pending"}""");
+
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
+    }
+
     /// <summary>
     /// Cancelling during the pause before the read-back retry must still say the sandbox was
     /// created and how to check it, rather than only "Request canceled.".
@@ -1249,7 +1288,6 @@ public class SandboxCommandTests
         if (command == "create")
         {
             Assert.Contains("--confirm", result.Stdout);
-            Assert.Contains("Mutates production state.", result.Stdout);
         }
     }
 
@@ -1280,7 +1318,8 @@ public class SandboxCommandTests
         var result = await InvokeAsync(handler, args);
 
         Assert.Equal("/xboxpartner/v1/xboxlive/account", handler.Requests[0].RequestUri!.AbsolutePath);
-        Assert.Contains("Sandbox number 2 is sandbox ABCDEF.2.", result.Stderr);
+        Assert.Contains("✓ Sandbox | ABCDEF.2 | number 2 · Shared · seller seller-1", StepRowText.Flat(result.Stderr));
+        Assert.DoesNotContain("· Sandbox", result.Stderr);
         if (confirmed)
         {
             Assert.Equal(0, result.ExitCode);
@@ -1290,7 +1329,6 @@ public class SandboxCommandTests
         {
             Assert.Equal(1, result.ExitCode);
             Assert.Single(handler.Requests);
-            Assert.Contains("The Shared sandbox 'ABCDEF.2' under seller seller-1 cannot be deleted", result.Stderr);
         }
     }
 
@@ -1442,12 +1480,20 @@ public class SandboxCommandTests
     public async Task Create_FreeNumberWithoutConfirmationPinsTheChosenIdInTheRerun()
     {
         var handler = Handler("""{"moniker":"ABCDEF"}""", """{"sandboxes":[]}""");
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
         var result = await InvokeAsync(handler, ["sandbox", "create", "--free-number"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains(
-            "Re-run with: xbox sandbox create ABCDEF.0 --confirm --seller-id seller-1 --base-url https://gateway.example",
-            result.Stderr);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                "✓ Sandbox     ABCDEF.0                    lowest free number · Shared · seller seller-1",
+                "! Create      Can't be undone             A sandbox can't be deleted",
+                string.Empty,
+                "✗ Confirm     Create sandbox ABCDEF.0?    Not confirmed",
+                "              Re-run with: xbox sandbox create ABCDEF.0 --confirm --seller-id seller-1 --base-url https://gateway.example",
+            }.Select(line => line + Environment.NewLine)),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
     [Fact]
@@ -1462,7 +1508,7 @@ public class SandboxCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("""{"sandboxId":"ABCDEF.2","type":"Shared","sellerId":"seller-1"}""", result.Stdout.Trim());
-        Assert.Contains("Sandbox number 2 is the seller's lowest free number, so the new sandbox is ABCDEF.2.", result.Stderr);
+        Assert.Contains("✓ Sandbox | ABCDEF.2 | lowest free number · Shared · seller seller-1", StepRowText.Flat(result.Stderr));
         Assert.Equal("/xboxpartner/v1/xboxlive/account", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Equal("/xboxpartner/v1/sandboxes", handler.Requests[1].RequestUri!.AbsolutePath);
         Assert.Equal("?continuationToken=t1", handler.Requests[2].RequestUri!.Query);
@@ -1479,7 +1525,7 @@ public class SandboxCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
-        Assert.Contains("The Shared sandbox 'ABCDEF.0' under seller seller-1 cannot be deleted", result.Stderr);
+        Assert.Contains("✓ Sandbox | ABCDEF.0 | lowest free number · Shared · seller seller-1", StepRowText.Flat(result.Stderr));
     }
 
     [Fact]

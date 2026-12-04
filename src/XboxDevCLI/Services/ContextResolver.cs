@@ -40,10 +40,16 @@ internal enum ContextEndpoint
 /// </remarks>
 internal static class ContextResolver
 {
-    private sealed record ContextOption(ContextEndpoint Endpoint, Func<ParseResult, bool>? Applies);
+    private sealed record ContextOption(ContextEndpoint Endpoint, Func<ParseResult, bool>? Applies, bool AnnouncedByCommand = false);
 
     /// <summary>The endpoint and optional invocation condition of each marked option.</summary>
     private static readonly ConditionalWeakTable<Option, ContextOption> MarkedOptions = new();
+
+    /// <summary>Values filled in by <see cref="ResolveAsync"/>, attached to the resolved <see cref="ParseResult"/>.</summary>
+    private static readonly ConditionalWeakTable<ParseResult, IReadOnlyDictionary<Option, ContextValue>> ResolvedValues = new();
+
+    /// <summary>Origins whose <c>Context</c> row was deferred to the command's own step row.</summary>
+    private static readonly ConditionalWeakTable<ParseResult, IReadOnlyDictionary<Option, string>> DeferredOrigins = new();
 
     /// <summary>
     /// Options whose inline value is a request body or part of one, which a suggested command
@@ -71,17 +77,39 @@ internal static class ContextResolver
     /// else the value <c>context set</c> saved under the option's name for the host of
     /// <paramref name="endpoint"/>. So the command only reads the option.
     /// An optional <paramref name="applies"/> condition suppresses lookup for alternative selectors.
+    /// Set <paramref name="announcedByCommand"/> when the command's own step row announces the
+    /// resolved value and its origin (via <see cref="GetContextSource"/>) before making any change.
     /// </summary>
     internal static TOption AsContextValue<TOption>(
         this TOption option,
         ContextEndpoint endpoint,
-        Func<ParseResult, bool>? applies = null)
+        Func<ParseResult, bool>? applies = null,
+        bool announcedByCommand = false)
         where TOption : Option
     {
-        MarkedOptions.AddOrUpdate(option, new ContextOption(endpoint, applies));
+        MarkedOptions.AddOrUpdate(option, new ContextOption(endpoint, applies, announcedByCommand));
         return option;
     }
 
+    /// <summary>
+    /// Short label for where <see cref="ResolveAsync"/> filled <paramref name="option"/> in from
+    /// (<c>saved</c>, <c>profile &lt;name&gt;</c>, or the environment variable name), or <c>null</c>
+    /// when the option came from the command line.
+    /// </summary>
+    internal static string? GetContextSource(ParseResult parseResult, Option option) =>
+        ResolvedValues.TryGetValue(parseResult, out var map) && map.TryGetValue(option, out var value)
+            ? value.ShortOrigin
+            : null;
+
+    /// <summary>
+    /// Full origin text (such as <c>saved context</c> or <c>XBOX_TITLE_ID</c>) when
+    /// <see cref="ResolveAsync"/> deferred writing a <c>Context</c> row for <paramref name="option"/>
+    /// to the command, so the command can still announce it if it fails before writing that row.
+    /// </summary>
+    internal static string? GetDeferredOrigin(ParseResult parseResult, Option option) =>
+        DeferredOrigins.TryGetValue(parseResult, out var map) && map.TryGetValue(option, out var origin)
+            ? origin
+            : null;
 
     /// <summary>The endpoint a marked option's saved value belongs to, or <c>null</c> when it isn't marked.</summary>
     internal static ContextEndpoint? GetEndpoint(Option option) =>
@@ -98,8 +126,7 @@ internal static class ContextResolver
     internal static string Describe(Option option) =>
         GetEndpoint(option) is null
             ? option.Description ?? string.Empty
-            : $"{option.Description} Defaults to {GetVariable(option)}, then the value saved by "
-              + $"'context set {GetKey(option)}'.";
+            : $"{option.Description} Default: {GetVariable(option)}, then saved context.";
 
     /// <summary>Every marked option under <paramref name="command"/>, with the command it's on.</summary>
     internal static IEnumerable<(Command Command, Option Option)> FindAll(Command command) =>
@@ -226,6 +253,7 @@ internal static class ContextResolver
         }
 
         Program.ShareConfiguration(parseResult, resolved);
+        ResolvedValues.AddOrUpdate(resolved, values.ToDictionary(value => value.Option));
         WriteSources(resolved, values, explicitProfile);
         // Recorded first, so a refused implicit target still reports the key that caused it.
         foreach (var value in values)
@@ -239,9 +267,9 @@ internal static class ContextResolver
     }
 
     /// <summary>
-    /// The marked options the command takes, its own and those it inherits, except that a PlayFab
-    /// value, the title, applies only when the command calls PlayFab for a title. So
-    /// <c>playfab api</c> with a studio path never looks it up.
+    /// The marked options the command takes, except that a PlayFab value, the title, applies only
+    /// when the command calls PlayFab for a title. So <c>playfab api</c> with a studio path never
+    /// looks it up.
     /// </summary>
     private static IEnumerable<Option> GetOptions(ParseResult parseResult) =>
         GetMarkedOptions(
@@ -252,27 +280,15 @@ internal static class ContextResolver
 
     /// <summary>
     /// Returns whether <paramref name="command"/> takes a context value, judged as
-    /// <see cref="ResolveAsync"/> judges it. <paramref name="apiPath"/> is the PlayFab path for a
-    /// command that takes it at run time, or <c>null</c> when it isn't known yet.
+    /// <see cref="ResolveAsync"/> judges it, counting a command that takes its PlayFab path at run
+    /// time as calling a title.
     /// </summary>
-    internal static bool TakesContextValue(Command command, string? apiPath = null) =>
-        GetMarkedOptions(command, CommandMetadataRegistry.CallsPlayFabTitle(command, apiPath)).Any();
+    internal static bool TakesContextValue(Command command) =>
+        GetMarkedOptions(command, CommandMetadataRegistry.CallsPlayFabTitle(command)).Any();
 
-    private static IEnumerable<Option> GetMarkedOptions(Command command, bool callsPlayFab)
-    {
-        var inherited = new List<Option>();
-        for (var parent = command.Parents.OfType<Command>().FirstOrDefault();
-             parent is not null;
-             parent = parent.Parents.OfType<Command>().FirstOrDefault())
-        {
-            inherited.AddRange(parent.Options.Where(option => option.Recursive));
-        }
-
-        return command.Options.Concat(inherited)
-            .Where(option => GetEndpoint(option) is { } endpoint
-                && (callsPlayFab || endpoint != ContextEndpoint.PlayFab))
-            .Distinct();
-    }
+    private static IEnumerable<Option> GetMarkedOptions(Command command, bool callsPlayFab) =>
+        command.Options.Where(option => GetEndpoint(option) is { } endpoint
+            && (callsPlayFab || endpoint != ContextEndpoint.PlayFab));
 
     /// <summary>
     /// The values for <paramref name="missing"/>: each option's variable, else its saved value. The
@@ -404,6 +420,9 @@ internal static class ContextResolver
     private static void WriteContextRow(string target, string origin) =>
         Terminal.StepLog.Start().Write(Terminal.StatusRow.Info("Context", target, origin));
 
+    private static bool IsAnnouncedByCommand(Option option) =>
+        MarkedOptions.TryGetValue(option, out var context) && context.AnnouncedByCommand;
+
     /// <summary>
     /// Names each value the command didn't get from its command line on stderr: always for a
     /// command that changes something, including this PC, and with <c>--verbose</c> for the rest.
@@ -415,6 +434,7 @@ internal static class ContextResolver
         var changes = CommandMetadataRegistry.IsMutation(command, GetApiPath(parseResult))
             || CommandMetadataRegistry.GetMetadata(command).Safety == CommandSafety.MachineState;
         var verbose = parseResult.GetValue(Program.VerboseOption);
+        Dictionary<Option, string>? deferred = null;
         foreach (var value in values)
         {
             var target = $"{value.Option.Name} {TerminalText.SingleLine(value.Value)}";
@@ -424,12 +444,25 @@ internal static class ContextResolver
             }
             else if (changes)
             {
-                WriteContextRow(target, value.Origin);
+                if (IsAnnouncedByCommand(value.Option))
+                {
+                    deferred ??= [];
+                    deferred[value.Option] = value.Origin;
+                }
+                else
+                {
+                    WriteContextRow(target, value.Origin);
+                }
             }
             else
             {
                 Program.WriteVerbose(verbose, () => $"Using {target} from {value.Origin}.");
             }
+        }
+
+        if (deferred is not null)
+        {
+            DeferredOrigins.AddOrUpdate(parseResult, deferred);
         }
     }
 
@@ -454,20 +487,36 @@ internal static class ContextResolver
                 continue;
             }
 
-            var (command, omitted) = WithOption(original, target.Option.Name, target.Value);
-            var operation = rule.Mode is null ? $"'{apiPath}'" : $"'{apiPath}' with {rule.Mode}";
-            var message = $"{operation} acts on {GetKey(target.Option)} {target.Value}, which comes from "
-                + $"{target.Origin}.{Environment.NewLine}"
-                + "The target of a destructive operation must be named on the command line. To proceed, run:"
-                + $"{Environment.NewLine}  {command}";
-            foreach (var option in omitted)
-            {
-                message += Environment.NewLine
-                    + $"The {option} value isn't repeated, since a request body can hold secrets; put it in place of {Placeholder(option)}.";
-            }
-
-            throw new InvalidOperationException(message);
+            throw new InvalidOperationException(DescribeImplicitTarget(original, target, apiPath, rule.Mode));
         }
+    }
+
+    /// <summary>
+    /// The refusal for a destructive operation in <paramref name="mode"/> whose target,
+    /// <paramref name="option"/>, was filled in from context, as <see cref="ResolveAsync"/> words it,
+    /// or <c>null</c> when the option came from the command line. For a mode only the request body
+    /// shows, which is read after the resolver has run.
+    /// </summary>
+    internal static string? DescribeImplicitTarget(ParseResult parseResult, Option option, string apiPath, string mode) =>
+        ResolvedValues.TryGetValue(parseResult, out var map) && map.TryGetValue(option, out var target)
+            ? DescribeImplicitTarget(parseResult, target, apiPath, mode)
+            : null;
+
+    private static string DescribeImplicitTarget(ParseResult parseResult, ContextValue target, string apiPath, string? mode)
+    {
+        var (command, omitted) = WithOption(parseResult, target.Option.Name, target.Value);
+        var operation = mode is null ? $"'{apiPath}'" : $"'{apiPath}' with {mode}";
+        var message = $"{operation} acts on {GetKey(target.Option)} {target.Value}, which comes from "
+            + $"{target.Origin}.{Environment.NewLine}"
+            + "The target of a destructive operation must be named on the command line. To proceed, run:"
+            + $"{Environment.NewLine}  {command}";
+        foreach (var option in omitted)
+        {
+            message += Environment.NewLine
+                + $"The {option} value isn't repeated, since a request body can hold secrets; put it in place of {Placeholder(option)}.";
+        }
+
+        return message;
     }
 
     /// <summary>
@@ -517,6 +566,13 @@ internal static class ContextResolver
         var added = false;
         for (var index = 0; index < tokens.Count; index++)
         {
+            // A resolved invocation already holds the value the resolver filled in.
+            if (tokens[index].Type == TokenType.Option && tokens[index].Value == option)
+            {
+                index++;
+                continue;
+            }
+
             if (tokens[index].Type == TokenType.DoubleDash && !added)
             {
                 arguments.AddRange(target);
@@ -576,5 +632,8 @@ internal static class ContextResolver
             Profile is null ? GetVariable(Option)
             : Profile == ContextProfiles.Default ? "saved context"
             : $"profile {Profile}";
+
+        /// <summary>The origin within a row about something else, as in <c>title 1234ABCD (saved)</c>.</summary>
+        public string ShortOrigin => Profile == ContextProfiles.Default ? "saved" : Origin;
     }
 }

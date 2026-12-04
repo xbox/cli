@@ -82,7 +82,7 @@ internal static class FileCommandFactory
 
     private static Command CreateListCommand()
     {
-        var command = new Command("list", "List files associated with an entity");
+        var command = new Command("list", "List an entity's files");
         var entityOptions = EntityOptions.AddTo(command, EntityPurpose, EntityRequirement.Required);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -100,13 +100,13 @@ internal static class FileCommandFactory
             ApiPaths: [GetFilesPath],
             Examples:
             [
-                "xbox playfab file list --entity title_player_account/TITLEPLAYER123",
-                "xbox playfab file list --entity title_player_account/TITLEPLAYER123 --output table",
-                "xbox playfab file list --entity-id TITLEPLAYER123 --entity-type title_player_account",
-                "xbox playfab file list --entity title --playfab-title-id ABC123",
+                new("List a player's files", "xbox playfab file list --entity title_player_account/TITLEPLAYER123"),
+                new("List a player's files as a table", "xbox playfab file list --entity title_player_account/TITLEPLAYER123 --output table"),
+                new("List the title's own files", "xbox playfab file list --entity title --playfab-title-id ABC123"),
             ],
             Output: "A row for each of the entity's files, with its name, size, and when it was last modified. "
-                + "--output json writes each file's metadata as JSON, keyed by file name, including its download URL.",
+                + "--output json writes the files keyed by name, each with its FileName, Size, LastModified, "
+                + "Checksum, and DownloadUrl.",
             Terminal: TerminalView.Collection(
                 nameof(GetFilesResponse.Metadata),
                 "file",
@@ -176,16 +176,16 @@ internal static class FileCommandFactory
     {
         var nameOption = new Option<string>("--name")
         {
-            Description = "Name of the file to download",
+            Description = "Name of the file to download.",
             Required = true,
         };
 
         var outputPathOption = new Option<string?>("--dest")
         {
-            Description = "Local destination file path (defaults to the PlayFab file name in the current directory; required when that name is not valid locally)",
+            Description = "Local path to write. Default: the file's name, in the current directory.",
         };
 
-        var command = new Command("download", "Download a file from an entity's profile")
+        var command = new Command("download", "Download one of an entity's files")
         {
             nameOption,
             outputPathOption,
@@ -220,22 +220,18 @@ internal static class FileCommandFactory
         });
 
         // Only GetFiles is a PlayFab call; the bytes come from the storage URL it returns. The
-        // detail names the local write because that is the part of the effect the read-only
+        // details name the local write because that is the part of the effect the read-only
         // classification does not cover.
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetFilesPath],
+            Details: "Replaces a local file already at the destination.",
             Examples:
             [
-                "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json",
-                "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json --dest backup/save.json",
-                "xbox playfab file download --entity-id TITLEPLAYER123 --entity-type title_player_account --name save.json",
+                new("Download a player's save.json to the current directory", "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json"),
+                new("Download it to another path", "xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name save.json --dest backup/save.json"),
             ],
-            Output: DescribeFileOperationOutput(
-                "the file it downloaded, its size, and where it saved it, when it succeeds"),
-            Terminal: TerminalView.Rendered,
-            SafetyDetails:
-                "Writes the downloaded bytes to the local destination, replacing an existing " +
-                "file there."));
+            Output: FileOperationOutput("where it wrote the file"),
+            Terminal: TerminalView.Rendered));
     }
 
     /// <summary>
@@ -243,13 +239,8 @@ internal static class FileCommandFactory
     /// remove a file, like <c>cp</c> and <c>rm</c>; they aren't data commands, so they return no
     /// JSON and leave stdout empty, which keeps a script from reading their message as data.
     /// </summary>
-    private static string DescribeFileOperationOutput(string stderrMessages) =>
-        "Writes nothing to stdout. On stderr, writes " + stderrMessages +
-        ". Messages are for people and may change, so scripts should check the exit " +
-        "code: 0 on success, or nonzero on failure, with the error on stderr. --output and " +
-        "--data-only don't change the success output; --output json writes a PlayFab error as " +
-        "JSON, and --output table is refused. Use 'file list --output json' to get the files' " +
-        "metadata as JSON.";
+    private static string FileOperationOutput(string stderrMessage) =>
+        "Nothing on stdout. stderr says " + stderrMessage + ".";
 
     /// <summary>
     /// The <c>file list</c> invocation that shows the files on the same entity of the same title,
@@ -345,7 +336,7 @@ internal static class FileCommandFactory
 
             WriteRows(
                 stderr,
-                StatusRow.Done("Downloaded", Line.Styled(fileName, StyleNames.GridValueSubject), Bytes(bytesWritten)),
+                StatusRow.Downloaded(fileName, Bytes(bytesWritten)),
                 StatusRow.Field("Saved to", resolvedOutputPath));
             return 0;
         }
@@ -473,16 +464,16 @@ internal static class FileCommandFactory
     {
         var fileOption = new Option<string>("--file")
         {
-            Description = "Path to the local file to upload",
+            Description = "Local file to upload.",
             Required = true,
         };
 
         var nameOption = new Option<string?>("--name")
         {
-            Description = "Remote file name (defaults to the local file name)",
+            Description = "Name to store the file under. Default: the local file's name.",
         };
 
-        var command = new Command("upload", "Upload a file to an entity's profile")
+        var command = new Command("upload", "Upload a file to an entity, adding or replacing it")
         {
             fileOption,
             nameOption,
@@ -518,22 +509,16 @@ internal static class FileCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [InitiateFileUploadsPath, FinalizeFileUploadsPath, AbortFileUploadsPath],
-            Scope: "PlayFab runs the call as the title, which can add or replace any player's files.",
+            Details:
+                "Until the upload finishes, the game's own uploads to the entity's files fail. If the " +
+                "upload fails or you press Ctrl+C, the CLI cancels it.",
             Examples:
             [
-                "xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123",
-                "xbox playfab file upload --entity-id TITLEPLAYER123 --entity-type title_player_account --file save.json --playfab-title-id ABC123",
+                new("Upload save.json to a player's files", "xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123"),
+                new("Upload save.json as slot1.json", "xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --name slot1.json --playfab-title-id ABC123"),
             ],
-            Output: DescribeFileOperationOutput(
-                "the local file it's uploading when it starts, and the file it uploaded and its size when it succeeds"),
-            Terminal: TerminalView.Rendered,
-            SafetyDetails:
-                "PlayFab holds an upload pending from its start until it's finalized, and a pending " +
-                "upload blocks later uploads to the entity's files, including the game's own. If " +
-                "the upload fails or is canceled with Ctrl-C after it starts, the CLI cancels the " +
-                "pending upload with /File/AbortFileUploads and says whether that worked. The " +
-                "cancel applies only if the entity's files haven't changed since the upload " +
-                "started, so it can't undo an upload PlayFab finalized."));
+            Output: FileOperationOutput("what it uploaded"),
+            Terminal: TerminalView.Rendered));
     }
 
     /// <summary>
@@ -730,7 +715,7 @@ internal static class FileCommandFactory
 
         WriteRows(
             stderr,
-            StatusRow.Done("Uploaded", Line.Styled(pending.FileName, StyleNames.GridValueSubject), Bytes(new FileInfo(resolvedFilePath).Length)));
+            StatusRow.Uploaded(pending.FileName, Bytes(new FileInfo(resolvedFilePath).Length)));
         return 0;
     }
 
@@ -852,11 +837,11 @@ internal static class FileCommandFactory
     {
         var namesArgument = new Argument<string[]>("names")
         {
-            Description = "Names of the files to delete",
+            Description = "Names of the files to delete.",
             Arity = ArgumentArity.OneOrMore,
         };
 
-        var command = new Command("delete", "Delete files from an entity's profile")
+        var command = new Command("delete", "Delete one or more of an entity's files")
         {
             namesArgument,
         };
@@ -872,8 +857,14 @@ internal static class FileCommandFactory
             // /File/DeleteFiles is a destructive operation. Resolve confirmation
             // (via --confirm or an interactive prompt) before calling, then pass
             // confirmedDestructive so the client's fail-closed guard allows it.
-            var confirmedDestructive = parseResult.GetValue(Program.ConfirmOption)
-                || await Program.ConfirmDestructiveOperationAsync(DeleteFilesPath, cancellationToken);
+            var confirmedDestructive = await Program.ConfirmDestructiveOperationAsync(
+                parseResult,
+                DeleteFilesPath,
+                [
+                    ("Entity", $"{entity!.Value.Type} {entity.Value.Id}"),
+                    ("Files", string.Join(" · ", parseResult.GetValue(namesArgument)!)),
+                ],
+                cancellationToken);
             if (!confirmedDestructive)
             {
                 return 1;
@@ -891,14 +882,13 @@ internal static class FileCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [DeleteFilesPath],
+            Details: "With --entity title, pass --playfab-title-id on the command line.",
             Examples:
             [
-                "xbox playfab file delete save.json --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123 --confirm",
-                "xbox playfab file delete save.json --entity-id TITLEPLAYER123 --entity-type title_player_account --playfab-title-id ABC123 --confirm",
-                "xbox playfab file delete save.json --entity title --playfab-title-id ABC123 --confirm",
+                new("Delete a player's save.json", "xbox playfab file delete save.json --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123 --confirm"),
+                new("Delete the title's own save.json", "xbox playfab file delete save.json --entity title --playfab-title-id ABC123 --confirm"),
             ],
-            Scope: "PlayFab runs the call as the title, which can delete any player's files.",
-            Output: DescribeFileOperationOutput("the files it deleted, when it succeeds"),
+            Output: FileOperationOutput("which files it deleted"),
             Terminal: TerminalView.Rendered));
     }
 
@@ -930,11 +920,12 @@ internal static class FileCommandFactory
         {
             await client.CallApiAsync(apiPath, jsonBody, confirmedDestructive: true, cancellationToken: cancellationToken);
 
+            ResultWriter.SetApart(stderr);
             WriteRows(
                 stderr,
-                StatusRow.Done(
+                StatusRow.Outcome(
                     "Deleted",
-                    Line.Join(names.Select(name => (Line?)Line.Plain(name))).In(StyleNames.GridValueSubject),
+                    Line.Join(names.Select(name => (Line?)Line.Plain(name))),
                     TerminalValues.Count(names.Length, "file")));
             return 0;
         }

@@ -23,9 +23,8 @@ internal static class CommitDocumentsCommandFactory
         var filesOption = new Option<string[]>("--file")
         {
             Description =
-                "Local file or filename glob pattern. Repeat --file to select multiple inputs. " +
-                "Each base filename is sent as the " +
-                "document name. Every supplied value must match at least one file.",
+                "File to save, or a quoted pattern such as \"xbox-config/*.xml\". Repeat for more. Each file's " +
+                "name is its document name.",
             Required = true,
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
@@ -41,20 +40,19 @@ internal static class CommitDocumentsCommandFactory
         });
         var validateOnlyOption = new Option<bool>("--validate-only")
         {
-            Description = "Validate without saving. Default: false, which saves documents.",
+            Description = "Validate without saving.",
         };
         var eTagOption = new Option<string?>("--etag")
         {
-            Description = "ETag for optimistic concurrency. Default: the saved ETag.",
+            Description = "ETag the draft must still have. Default: the ETag file config download saved.",
         };
         var forceOption = new Option<bool>("--force")
         {
-            Description =
-                "Save over changes made since the saved ETag, using the server's current ETag. Default: false.",
+            Description = "Save over changes made to the draft since that ETag.",
         };
         var messageOption = new Option<string?>("--message")
         {
-            Description = "Save message. Default: omitted.",
+            Description = "Save message.",
         };
         var allowSharedOption = XboxLiveConfigurationTarget.CreateAllowSharedConfigurationOption();
 
@@ -63,25 +61,23 @@ internal static class CommitDocumentsCommandFactory
             "Validate or save XBOX services configuration documents to the draft");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: "A sandbox's, the title's, or the seller account's XBOX services configuration draft.",
-            Output: "By default, whether the documents were saved, or with --validate-only validated, the "
-                + "configuration, and the ETag file it updated. With --output json, a JSON object with result, the "
-                + "service's validation or save result; etagFile; and files. Validation errors go to stderr.",
+            Details: "Players and test accounts see the draft only after xbox xbl config publish.",
+            Output:
+                "Whether the documents were saved, or with --validate-only validated, the configuration, and the " +
+                "ETag file a save updates. --output json writes result, what XBOX services returned; etagFile; " +
+                "and files. Validation messages go to stderr.",
             Examples:
             [
-                "xbox xbl config save --sandbox-id XDKS.1 --file \"xbox-config/*.xml\" --validate-only",
-                "xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml --output table",
-                "xbox xbl config save --title-id 1234ABCD --scope title --file xbox-config-title/productdeveloper.xml --validate-only",
-                "xbox xbl config save --scope account --file \"xbox-config-account/*.xml\" --message \"Update account configuration\"",
+                new("Check that edited documents would save", "xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file \"xbox-config/*.xml\" --validate-only"),
+                new("Save two documents to a sandbox's draft", "xbox xbl config save --title-id 1234ABCD --sandbox-id XDKS.1 --file xbox-config/achievements2017.xml --file xbox-config/localization.xml"),
+                new("Save to the seller account's draft, with a message", "xbox xbl config save --scope account --seller-id 1234567 --file \"xbox-config-account/*.xml\" --message \"Update account configuration\""),
             ],
-            SafetyDetails:
-                "Without --validate-only, saves the selected documents to the draft. " +
-                "Players and test accounts see them only after config publish. " +
-                "Every title bound to a primary title shares its configuration. A --title-id that selects a " +
-                "bound title is refused, even with --validate-only; rerun with the primary's --scid. A write by " +
-                "--title-id, validation included, to configuration other titles are bound to lists them and " +
-                "asks before changing it; without a terminal it's refused unless you pass " +
-                "--allow-shared-configuration. A write by --scid isn't checked.",
+            ExitCodes:
+            [
+                new(0, "Saved or validated, or nothing differed from the draft."),
+                new(1, "Not saved: XBOX services rejected the documents, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+            ],
             Terminal: TerminalView.Rendered,
             Table: XboxPartnerCommandSupport.DocumentCommitTableView));
         sellerOption.AddTo(command);
@@ -190,6 +186,7 @@ internal static class CommitDocumentsCommandFactory
         var sent = false;
         string? sentCorrelationId = null;
         XboxLiveResolvedConfigurationTarget? resolved = null;
+        StatusRow? targetField = null;
         try
         {
             string normalizedDocumentType = documentType.Trim().ToLowerInvariant();
@@ -260,11 +257,12 @@ internal static class CommitDocumentsCommandFactory
                 XboxLiveCommitDocumentsRequest body)
             {
                 resolved = null;
+                var answered = false;
                 try
                 {
                     using (RequestProgress.Start(DescribeCommit(body), stderr))
                     {
-                        return await client.CommitXboxLiveDocumentsAsync(
+                        var answer = await client.CommitXboxLiveDocumentsAsync(
                             sellerId, body, cancellationToken,
                             target => resolved = target,
                             onSending: correlationId =>
@@ -273,11 +271,18 @@ internal static class CommitDocumentsCommandFactory
                                 sentCorrelationId = correlationId;
                             })
                             .ConfigureAwait(false);
+                        answered = true;
+                        return answer;
                     }
                 }
                 finally
                 {
-                    if (resolved is not null)
+                    // In the terminal format, the configuration a save used is part of its result.
+                    if (resolved is not null && answered && output.IsTerminal)
+                    {
+                        targetField = XboxLiveConfigurationTarget.Row(resolved, sellerId);
+                    }
+                    else if (resolved is not null)
                     {
                         XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
                     }
@@ -302,18 +307,31 @@ internal static class CommitDocumentsCommandFactory
                     validateOnly ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
             }
 
+            string json = JsonSerializer.Serialize(
+                new
+                {
+                    result,
+                    etagFile = savedEtagPath,
+                    files,
+                },
+                compact ? CompactJsonOptions : PrettyJsonOptions);
             if (output.IsTerminal)
             {
-                ResultWriter.WriteRows(
-                    XboxLiveTerminalViews.Saved(
+                ResultWriter.WriteAfterSteps(
+                    json,
+                    output,
+                    () => XboxLiveTerminalViews.Saved(
                         scope,
                         scope == XboxLiveScope.Sandbox ? normalizedSandbox : null,
                         validateOnly,
                         failed,
                         !validateOnly && result.Committed == true,
                         files.Length,
-                        savedEtagPath),
-                    stdout);
+                        savedEtagPath,
+                        targetField),
+                    stdout,
+                    stderr,
+                    envelope: false);
             }
             else
             {
@@ -332,21 +350,15 @@ internal static class CommitDocumentsCommandFactory
                                 savedEtagPath ?? "",
                             ],
                         ])
-                    : JsonSerializer.Serialize(
-                        new
-                        {
-                            result,
-                            etagFile = savedEtagPath,
-                            files,
-                        },
-                        compact ? CompactJsonOptions : PrettyJsonOptions));
+                    : json);
             }
 
             if (!failed)
             {
                 if (!validateOnly && result.Committed == true)
                 {
-                    new StepLog(TerminalStream.For(stderr)).Note(
+                    ChangeSteps.WriteNext(
+                        new StepLog(TerminalStream.For(stderr)),
                         DescribeSaved(recoveryOptions, sellerId, scid, normalizedSandbox, titleId));
                 }
 
@@ -383,13 +395,12 @@ internal static class CommitDocumentsCommandFactory
     }
 
     /// <summary>
-    /// The line every save ends with: where the documents went, that they aren't published, and the
-    /// command that shows or publishes them. <paramref name="recoveryOptions"/> holds the caller's
-    /// sign-in and profile options, so the command acts as the same account and seller.
-    /// The command names the title the way the save did: by <paramref name="scid"/>, or else by
-    /// <paramref name="titleId"/>.
+    /// What to run after a save: the command that publishes the documents, or, for a draft that isn't published on
+    /// its own, the command that shows them. <paramref name="recoveryOptions"/> holds the caller's sign-in and profile
+    /// options, so the command acts as the same account and seller. The command names the title the way the save
+    /// did: by <paramref name="scid"/>, or else by <paramref name="titleId"/>.
     /// </summary>
-    internal static string DescribeSaved(string recoveryOptions, long? sellerId, Guid? scid, string? sandbox, string? titleId = null)
+    internal static ChangeSteps.NextStep DescribeSaved(string recoveryOptions, long? sellerId, Guid? scid, string? sandbox, string? titleId = null)
     {
         string seller = sellerId is { } id
             ? FormattableString.Invariant($" --seller-id {id}")
@@ -397,21 +408,25 @@ internal static class CommitDocumentsCommandFactory
         string target = scid is { } value ? $"--scid {value:D}" : $"--title-id {titleId}";
         if (sandbox is null)
         {
-            return $"Saved to the account draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish --scope account{seller}{recoveryOptions}' to publish it.";
+            return new($"{CliIdentity.CommandName} xbl config publish --scope account{seller}{recoveryOptions}");
         }
 
         if (string.Equals(sandbox, XboxLiveConfigurationScope.TitleDraftSandbox, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Saved to the title draft. Not published yet. Run '{CliIdentity.CommandName} xbl config status --scope title {target}{seller}{recoveryOptions}' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.";
+            return new(
+                $"{CliIdentity.CommandName} xbl config status --scope title {target}{seller}{recoveryOptions}",
+                "It shows where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each "
+                    + "sandbox's own publish, so check them with --sandbox-id <sandbox>.");
         }
 
         if (XboxLiveConfigurationScopes.IsTitleSandbox(sandbox))
         {
-            // A publish to HIDDEN takes the title draft in ALL, not HIDDEN's own draft.
-            return $"Saved to the {sandbox} draft. Not published yet. Run '{FormatDownloadCheck("sandbox", scid, sandbox, sellerId, titleId, recoveryOptions: recoveryOptions)}' to check it.";
+            return new(
+                FormatDownloadCheck("sandbox", scid, sandbox, sellerId, titleId, recoveryOptions: recoveryOptions),
+                $"A publish to HIDDEN takes the title-wide draft in ALL, not {sandbox.ToUpperInvariant()}'s own.");
         }
 
-        return $"Saved to the {sandbox} draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}{seller}{recoveryOptions}' to publish it.";
+        return new($"{CliIdentity.CommandName} xbl config publish {target} --sandbox-id {ShellQuoting.Quote(sandbox)}{seller}{recoveryOptions}");
     }
 
     /// <summary>

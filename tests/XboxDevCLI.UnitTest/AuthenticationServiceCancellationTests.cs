@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Services;
@@ -26,7 +25,7 @@ public class AuthenticationServiceCancellationTests
         var app = new Mock<IPublicClientApplication>();
         app.SetupGet(application => application.UserTokenCache).Returns(Mock.Of<ITokenCache>());
         app.Setup(application => application.GetAccountsAsync()).Returns(lookup.Task);
-        var auth = new AuthenticationService(CreateAuthConfig(), app.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), app.Object);
         using var cts = new CancellationTokenSource();
 
         Task pending = read switch
@@ -52,7 +51,7 @@ public class AuthenticationServiceCancellationTests
     public async Task CancelingLogoutWhileAnAccountRemovalIsPending_StopsWithoutRemovingMore()
     {
         var (app, removal) = CreateAppWithPendingRemoval();
-        var auth = new AuthenticationService(CreateAuthConfig(), app.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), app.Object);
         using var cts = new CancellationTokenSource();
 
         Task pending = auth.LogoutAsync(cts.Token);
@@ -100,7 +99,7 @@ public class AuthenticationServiceCancellationTests
     }
 
     private sealed class BrowserlessAuthenticationService(IPublicClientApplication app, IAccount account)
-        : AuthenticationService(CreateAuthConfig(), app)
+        : AuthenticationService(TestSettings.SignIn(), app)
     {
         protected override Task<AuthenticationResult> AcquireTokenInteractiveAsync(
             CancellationToken cancellationToken) =>
@@ -114,13 +113,4 @@ public class AuthenticationServiceCancellationTests
         Mock.Of<IAccount>(account =>
             account.Username == $"{objectId}@example.com"
             && account.HomeAccountId == new AccountId($"{objectId}.tenant", objectId, "tenant"));
-
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
 }

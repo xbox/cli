@@ -94,6 +94,23 @@ public class FeedbackCommandTests
         Assert.Contains("Enter Y to open the draft, or N to cancel.", result.Stderr);
     }
 
+    [Fact]
+    public async Task Question_FollowsTheNoteWithoutABlankLine()
+    {
+        var answers = new Queue<string?>(["maybe", "n"]);
+        var result = await InvokeAsync(["feedback"], Feedback(
+            () => true,
+            () => answers.Dequeue(),
+            _ => Assert.Fail("A declined prompt must not open a browser."),
+            () => EnvironmentSummary));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.DoesNotContain(Environment.NewLine + Environment.NewLine, result.Stderr);
+        Assert.Contains(
+            "No issue is submitted automatically." + Environment.NewLine + "? Confirm",
+            result.Stderr);
+    }
+
     [Theory]
     [InlineData("feedback")]
     [InlineData("report-issue")]
@@ -249,7 +266,7 @@ public class FeedbackCommandTests
         Assert.Equal(canonical.Stdout, result.Stdout);
         Assert.Contains("xbox feedback", result.Stdout);
         Assert.Contains("--no-browser", result.Stdout);
-        Assert.Contains("Never submits an issue", result.Stdout);
+        Assert.Contains("never submits an issue", result.Stdout);
         Assert.DoesNotContain("report-issue", result.Stdout);
     }
 

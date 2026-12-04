@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -22,58 +23,44 @@ internal static partial class TestAccountCommandFactory
 
     private static Command CreateDeleteCommand()
     {
-        var sellerOption = new XdtsSellerOption();
+        var sellerOption = new XdtsSellerOption(announcedByCommand: true);
         var batchIdArgument = CreateBatchIdArgument();
         var allowNotMineOption = new Option<bool>("--allow-not-mine")
         {
-            Description =
-                "Allow deleting a batch another developer created. Without it, the service refuses " +
-                "batches you did not create. The test account service may still refuse, depending on " +
-                "your permissions. Your own batches are deleted either way.",
+            Description = "Allow deleting a batch another developer created. Your permissions might still refuse it.",
         };
         var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm deleting the batch without prompting.",
+            Description = "Delete without asking first.",
         };
         var noWaitOption = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the service accepts the delete, without waiting for it.",
+            Description = "Return once the service accepts the delete.",
         };
         var timeoutOption = CreateTimeoutOption();
 
-        var command = new Command("delete", "Delete an XBOX test account batch and wait until it is gone");
+        var command = new Command("delete", "Delete an XBOX test account batch, and wait until it's gone");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope:
-                "Deletes one test account batch for --seller-id, XBOX_SELLER_ID, or the seller saved by " +
-                "'context set'. With none of them, the service uses your only seller and refuses when you " +
-                "have more than one.",
+            Details:
+                "Every account in the batch loses its sandbox access, and its test account record is deleted. Their " +
+                "Microsoft accounts and XBOX profiles stay. You can't undo a delete.",
             Output:
                 "Whether the batch is deleted or still deleting, with its email template, size, and job ID. " +
-                "--output json writes the delete: batchId, jobId, state, emailTemplate, and batchSize. state is deleted " +
-                "once the batch is gone, or deleting with --no-wait or when --timeout passes first. stdout " +
-                "is empty after Ctrl+C or a failed read while waiting. --output table " +
-                "shows one row. Progress, recovery commands, and errors go to stderr.",
-            SafetyDetails:
-                "Removes every account in the batch from its sandboxes and deletes the test account " +
-                "service's records of them; their Microsoft accounts and XBOX profiles are not closed. " +
-                "Cannot be undone. Requires --confirm (--yes, -y) or terminal confirmation. The delete " +
-                "is sent once and never retried.",
-            LearnMore:
-            [
-                "Reads the batch while waiting, until the service reports " +
-                    $"404 {TestAccountBatchWaiter.BatchNotFoundCode}.",
-                "Waits up to 5 minutes by default, polling as the service's Retry-After asks. Exit codes: 0 " +
-                "deleted or accepted with --no-wait; 1 nothing was deleted; 2 the delete stopped and the " +
-                "batch still exists; 3 the outcome is unknown, so read the batch before deleting again; 4 " +
-                "the wait ended while the batch was still being deleted.",
-                "There is no bulk delete. To remove several batches, delete them one at a time; every " +
-                "seller shares the test account service's rate limit.",
-            ],
+                "--output json writes its batchId, jobId, state, emailTemplate, and batchSize. state is deleted, or " +
+                "deleting with --no-wait or when the wait ends first.",
             Examples:
             [
-                "xbox test-account batch delete 123456 --confirm",
-                "xbox test-account batch delete 123456 --allow-not-mine --no-wait",
+                new("Delete a batch", "xbox test-account batch delete 123456 --seller-id 1234567"),
+                new("Delete a batch another developer created, without waiting", "xbox test-account batch delete 123456 --allow-not-mine --no-wait --seller-id 1234567"),
+            ],
+            ExitCodes:
+            [
+                new(0, "Deleted, or accepted with --no-wait."),
+                new(1, "Not deleted: the request was rejected, or nothing was sent."),
+                new(2, "The delete job stopped, but the batch still exists."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to check it."),
             ],
             Table: XboxPartnerCommandSupport.TestAccountBatchDeletionView,
             Terminal: TestAccountTerminalViews.Deletion));
@@ -104,7 +91,7 @@ internal static partial class TestAccountCommandFactory
                 parseResult,
                 sellerOption,
                 (client, sellerId, token) => DeleteAsync(
-                    parseResult, client, sellerId, batchId, allowNotMine, confirmed, noWait, timeout, dependencies, token),
+                    parseResult, client, sellerId, sellerOption.GetSource(parseResult), batchId, allowNotMine, confirmed, noWait, timeout, dependencies, token),
                 cancellationToken);
         });
         return command;
@@ -114,6 +101,7 @@ internal static partial class TestAccountCommandFactory
         ParseResult parseResult,
         XboxPartnerClient client,
         long? sellerId,
+        string? sellerSource,
         long batchId,
         bool allowNotMine,
         bool confirmed,
@@ -130,14 +118,17 @@ internal static partial class TestAccountCommandFactory
         string id = batchId.ToString(CultureInfo.InvariantCulture);
         string getBatch = recovery.Build("batch", "get", id);
 
-        if (!confirmed && !await ConfirmDeleteAsync(
-                client, sellerId, batchId, output, dependencies, stderr, cancellationToken).ConfigureAwait(false))
+        if (!await ConfirmDeleteAsync(
+                client, sellerId, sellerSource, batchId, confirmed, output, dependencies, stderr, cancellationToken).ConfigureAwait(false))
         {
             return 1;
         }
 
         Program.WriteVerbose(verbose, () => $"Deleting test account batch {id} using the signed in Entra ID token");
         var log = Steps(stderr);
+        var deleting = Stopwatch.StartNew();
+        bool showsJob = XboxPartnerCommandSupport.ShowsJob(parseResult, noWait, stderr);
+        StatusRow? sentRow = null;
         string? sentCorrelationId = null;
         TestAccountBatchDeletionResult accepted;
         try
@@ -149,7 +140,11 @@ internal static partial class TestAccountCommandFactory
                 $"Deleting test account batch {id}",
                 () => client.DeleteTestAccountBatchAsync(
                     sellerId, batchId, allowNotMine, cancellationToken, correlationId => sentCorrelationId = correlationId),
-                result => StatusRow.Done("Delete", $"Batch {id}", Accepted(result.Deletion.JobId, result.CorrelationId)),
+                result =>
+                {
+                    sentRow = StatusRow.Done("Delete", $"Batch {id}", Accepted(result.Deletion.JobId, result.CorrelationId));
+                    return showsJob ? sentRow : null;
+                },
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception))
                 .ConfigureAwait(false);
         }
@@ -224,11 +219,31 @@ internal static partial class TestAccountCommandFactory
         if (noWait)
         {
             WriteDeletionAfterSteps(accepted, state: null, output, stdout, stderr);
-            log.Note($"Deletion continues on the service. {checkBatch}");
+            log.Note(
+                "Deletion continues on the service. Reading the batch answers " +
+                $"{TestAccountBatchWaiter.BatchNotFoundCode} once it's gone.");
+            log.Write(StatusRow.Info("Next", getBatch));
             return 0;
         }
 
-        log.Write(StatusRow.Info("Wait", $"Up to {FormatDuration(timeout)}", $"Batch {id} to be deleted"));
+        // A wait that doesn't end in the delete's success writes its held row first.
+        StatusRow? held = showsJob ? null : sentRow;
+        void ShowSent()
+        {
+            if (held is not null)
+            {
+                log.Write(held);
+                held = null;
+            }
+        }
+
+        StatusRow? Unfinished(StatusRow? row)
+        {
+            ShowSent();
+            return row;
+        }
+
+        var waiting = Stopwatch.StartNew();
         try
         {
             TestAccountBatchWait wait = await log.RunAsync(
@@ -250,14 +265,18 @@ internal static partial class TestAccountCommandFactory
                 {
                     TestAccountBatchWaitOutcome.Deleted => null,
                     TestAccountBatchWaitOutcome.JobEnded =>
-                        StatusRow.Failed("Status", "Batch still exists", $"Delete job {jobId} stopped"),
-                    _ => StatusRow.Warning("Status", "Not deleted yet", $"not deleted within {FormatDuration(timeout)}"),
-                }).ConfigureAwait(false);
+                        Unfinished(StatusRow.Failed("Status", "Batch still exists", $"Delete job {jobId} stopped")),
+                    _ => Unfinished(StatusRow.Warning("Status", "Not deleted yet", $"not deleted within {FormatDuration(timeout)}")),
+                },
+                settleFailure: false,
+                waiting: showsJob
+                    ? StatusRow.Info("Wait", $"Up to {FormatDuration(timeout)}", $"Batch {id} to be deleted")
+                    : null).ConfigureAwait(false);
 
             switch (wait.Outcome)
             {
                 case TestAccountBatchWaitOutcome.Deleted:
-                    WriteDeletionAfterSteps(accepted, DeletedState, output, stdout, stderr);
+                    WriteDeletionAfterSteps(accepted, DeletedState, output, stdout, stderr, deleting.Elapsed);
                     return 0;
                 case TestAccountBatchWaitOutcome.JobEnded:
                     log.Note($"Delete job {jobId} stopped, but batch {id} still exists. Inspect it with: {getBatch}");
@@ -272,6 +291,7 @@ internal static partial class TestAccountCommandFactory
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            ShowSent();
             ErrorWriter.WriteWarning($"Stopped waiting. {StillDeleting}", stderr);
             log.Note(checkBatch);
         }
@@ -279,6 +299,12 @@ internal static partial class TestAccountCommandFactory
         // check rather than crash.
         catch (Exception exception)
         {
+            ShowSent();
+            if (exception is not OperationCanceledException)
+            {
+                log.Write(StepLog.WithElapsed(StatusRow.Failed("Status", "Failed"), waiting.Elapsed));
+            }
+
             WriteJobReadError(exception, output, stderr, TestAccountRequest.Get);
             ErrorWriter.WriteWarning($"Could not read batch {id}. {StillDeleting}", stderr);
             log.Note(checkBatch);
@@ -304,49 +330,55 @@ internal static partial class TestAccountCommandFactory
         string? state,
         OutputOptions output,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        TimeSpan? elapsed = null)
     {
         if (output.IsTerminal)
         {
-            stderr.WriteLine();
+            ResultWriter.SetApart(stderr);
         }
         else if (state == DeletedState)
         {
-            Steps(stderr).Write(StatusRow.Done("Deleted", FormattableString.Invariant($"Batch {result.Deletion.BatchId}")));
+            Steps(stderr).Write(StatusRow.Outcome("Deleted", FormattableString.Invariant($"Batch {result.Deletion.BatchId}")));
         }
 
-        WriteDeletion(result, state, output, stdout, stderr);
+        WriteDeletion(result, state, output, stdout, stderr, elapsed);
     }
 
     /// <summary>
-    /// Asks before deleting. In a terminal the batch is read first, so the prompt names what will
-    /// be deleted; a batch that cannot be read is not deleted. Outside a terminal the CLI refuses
-    /// without reading anything.
+    /// Shows what the delete changes and asks. In a terminal the batch is read first, so the prompt
+    /// names what will be deleted; a batch that cannot be read is not deleted. With
+    /// <paramref name="confirmed"/>, or outside a terminal, nothing is read: the rows name the batch
+    /// by its ID, and the CLI goes ahead or refuses.
     /// </summary>
     private static async Task<bool> ConfirmDeleteAsync(
         XboxPartnerClient client,
         long? sellerId,
+        string? sellerSource,
         long batchId,
+        bool confirmed,
         OutputOptions output,
         TestAccountCommandDependencies dependencies,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
         string id = batchId.ToString(CultureInfo.InvariantCulture);
-        string seller = sellerId is { } sellerValue
-            ? $"seller {sellerValue.ToString(CultureInfo.InvariantCulture)}"
-            : "your only seller (no seller was given, so the service uses your only one and refuses if " +
-                "you have several; pass --seller-id to choose)";
-        const string effect =
-            "Its accounts lose access to their sandboxes and the test account service deletes its records " +
-            "of them. Their Microsoft accounts and XBOX profiles are not closed. This cannot be undone.";
         var log = Steps(stderr);
-        const string Question = "Delete this batch?";
-        if (!dependencies.Prompt.IsInteractive)
+        string question = $"Delete batch {id}?";
+        void WriteChange(TestAccountBatch? batch)
         {
-            log.Write(StatusRow.Info("Change", $"This deletes test account batch {id} for {seller}. {effect}"));
+            log.Write(SellerRow(sellerId, sellerSource));
+            log.Write(BatchRow(batchId, batch, creator: true));
+            log.Write(StatusRow.Warning("Accounts", "Lose sandbox access", "The test account service deletes its records of them"));
+            log.Write(StatusRow.Info("Not closed", Line.Join([Line.Plain("Microsoft accounts"), Line.Plain("XBOX profiles")])));
+            log.Write(StatusRow.Warning("Delete", "Can't be undone"));
+        }
+
+        if (confirmed || !dependencies.Prompt.IsInteractive)
+        {
+            WriteChange(batch: null);
             return await log.ConfirmAsync(
-                confirmed: false, dependencies.Prompt, Question, cancellationToken)
+                confirmed, dependencies.Prompt, question, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -368,25 +400,18 @@ internal static partial class TestAccountCommandFactory
             return false;
         }
 
-        string creator = batch.CreatedBy > 0
-            ? $"user {batch.CreatedBy.ToString(CultureInfo.InvariantCulture)}"
-            : "an unknown user";
-        log.Write(StatusRow.Info("Change", FormattableString.Invariant(
-            $"This deletes test account batch {id} ({Clean(XboxPartnerCommandSupport.TestAccountText(batch.EmailTemplate))}, ") +
-            FormattableString.Invariant($"{batch.BatchSize} accounts, created by {creator}) for {seller}. {effect}")));
+        WriteChange(batch);
         if (!string.IsNullOrWhiteSpace(batch.JobId))
         {
-            ErrorWriter.WriteWarning(
-                $"A job is running on this batch ({Clean(batch.JobId)}); the service refuses the delete until it stops.",
-                stderr);
+            log.Write(RunningJobRow(batch.JobId, "delete"));
         }
 
         return await log.ConfirmAsync(
             confirmed: false,
             dependencies.Prompt,
-            Question,
+            question,
             cancellationToken,
-            "Nothing was deleted").ConfigureAwait(false);
+            "Nothing was deleted.").ConfigureAwait(false);
     }
 
     /// <summary>
@@ -431,7 +456,8 @@ internal static partial class TestAccountCommandFactory
         string? state,
         OutputOptions output,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        TimeSpan? elapsed)
     {
         if (output.TableView is not null)
         {
@@ -459,7 +485,7 @@ internal static partial class TestAccountCommandFactory
             return;
         }
 
-        ResultWriter.Write(body, output, stdout, stderr, envelope: false);
+        ResultWriter.Write(body, output, stdout, stderr, envelope: false, elapsed: elapsed);
     }
 
     /// <summary>Hints for delete failures, keyed on the problem <c>code</c> only, never the detail.</summary>

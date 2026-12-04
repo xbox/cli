@@ -51,7 +51,7 @@ public class TitleDataCommandTests
             TerminalOptions("playfab", "title-data", "set", "--internal", "--data", "{}"), stdout, new StringWriter(), CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Equal(Lines("✓ Saved       MOTD · Limits               Internal title data"), stdout.ToString());
+        Assert.Equal(Lines("● Saved       MOTD · Limits               Internal title data"), stdout.ToString());
     }
 
     [Fact]

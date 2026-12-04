@@ -114,12 +114,13 @@ Each account has only `xuid`, `email`, `gamertag`, and `isDeleted`. `xuid` is a 
 
 ## Errors when reading batches
 
-`batch list`, `batch get`, and `test-account get` exit 1 on failure. When the service returns
-an error, stderr gets a row each for its title, its `Detail`, which most failures add a hint to,
-its HTTP `Status`, its `Code` when the response includes one, and its `Correlation ID`. With
-`--output json` or `json-compact`, stderr gets a JSON error instead, with `status`, `title`,
-`detail`, `code` when the response includes one, and `correlationId`. Other failures write their
-message as rows, with the correlation ID when the request was sent, whatever `--output` is.
+`batch list`, `batch get`, and `test-account get` exit 1 on failure, and `batch list` then prints
+no partial results. When the service returns an error, stderr gets a row each for its title, its
+`Detail`, which most failures add a hint to, its HTTP `Status`, its `Code` when the response
+includes one, and its `Correlation ID`. With `--output json` or `json-compact`, stderr gets a JSON
+error instead, with `status`, `title`, `detail`, `code` when the response includes one, and
+`correlationId`. Other failures write their message as rows, with the correlation ID when the
+request was sent, whatever `--output` is.
 
 | Status | Meaning |
 | --- | --- |
@@ -203,7 +204,7 @@ Without a terminal, pass `--password-file`, `--security-answer-file`, and `--con
 | `--access-expiration <date>` | When sandbox access expires, such as `2026-12-31`, read as UTC. Defaults to three months from now. |
 | `--tag <tag>` | A tag to store on the batch, which `batch list --tag` can find later. Repeat for more tags. |
 | `--locale <locale>` | Defaults to `en-US`. |
-| `--subscription <name>` | The accounts' tier for XBOX services, `Silver` or `Gold`, ignoring case. Defaults to `Gold`. |
+| `--subscription <name>` | The accounts' subscription for XBOX services, `Silver` or `Gold`, ignoring case. Defaults to `Gold`. |
 | `--seller-id <id>` | Seller to create the accounts for. |
 | `--confirm`, `--yes`, `-y` | Create without the confirmation prompt. |
 | `--no-wait` | Return as soon as the service accepts the job. Can't be combined with `--timeout`. |
@@ -244,7 +245,8 @@ and the security answer can't contain each other.
 ### Waiting and exit codes
 
 While it waits, the command prints progress to stderr. It writes the final job to stdout, in
-the same shape as [`job get`](#following-a-creation-job).
+the same shape as [`job get`](#following-a-creation-job). stdout is empty after exit 1 or 3, and
+after exit 4 from Ctrl+C or a failed read.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -308,12 +310,12 @@ detail might change.
 
 ## Following a creation job
 
-`batch create` prints the batch and job IDs as soon as the job is accepted. A job can run for
-days, so you can stop waiting at any time and follow it later. The service keeps a job for a
-limited time after it starts; after that, `job get` and `job wait` can't find it. To see how an
-older job ended, read its batch with `xbox test-account batch get <batch-id>`: `isComplete`
-says whether the job stopped, and comparing the number of accounts with `batchSize` says
-whether every account was created. See [Response shape](#response-shape).
+If `batch create` stops waiting before the job finishes, it prints the batch and job IDs on stderr.
+A job can run for days, so you can stop waiting at any time and follow it later. The service keeps a
+job for a limited time after it starts; after that, `job get` and `job wait` can't find it. To see
+how an older job ended, read its batch with `xbox test-account batch get <batch-id>`: `isComplete`
+says whether the job stopped, and comparing the number of accounts with `batchSize` says whether
+every account was created. See [Response shape](#response-shape).
 
 `job get` and `job wait` take these options:
 
@@ -415,6 +417,8 @@ followed with `job get` or `job wait`.
 
 ### Waiting and exit codes when updating
 
+stdout is empty on exit 1 or 3, and on exit 4 from Ctrl+C or a failed read.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The batch shows the change, it already had these values, or the update was accepted with `--no-wait`. |
@@ -450,7 +454,8 @@ accounts and XBOX profiles aren't closed.
 In a terminal, the command first shows the batch's email template, size, and creator, warns
 when a job is still running on it, and asks. Pass `--confirm` (`--yes`, `-y`) to skip the
 prompt. Without a terminal and without `--confirm`, it prints what it would delete, refuses,
-and sends nothing. There's no bulk delete; delete batches one at a time.
+and sends nothing. There's no bulk delete; delete batches one at a time. Every seller shares the
+service's [rate limit](../cli-for-agents.md#rate-limits).
 
 | Option | Description |
 | --- | --- |
@@ -479,6 +484,8 @@ ends first. Delete jobs can't be followed with `job get` or `job wait`; while th
 the batch shows its `jobId`.
 
 ### Waiting and exit codes when deleting
+
+stdout is empty on exit 1 or 3, and on exit 4 from Ctrl+C or a failed read.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -548,7 +555,7 @@ xbox test-account batch list --expired --limit 10
 
 xbox test-account get ABCD-tester00007@xboxtest.com --output table
 
-xbox test-account batch get 123456 --seller-id 1234567 --output json-compact
+xbox test-account batch get 123456 --output json-compact
 
 xbox test-account job get 0f8e5b2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b --batch-id 123456 --output table
 ```

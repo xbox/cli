@@ -5,8 +5,8 @@ description: Download and install the CLI for Windows, Linux, or macOS.
 
 # Installation
 
-Install the XBOX CLI with WinGet on Windows, with the install script on Linux or macOS, or from
-a release archive on any platform. To build it from source instead, see
+Install the XBOX CLI with WinGet on Windows, with Homebrew or the install script on Linux or macOS,
+or from a release archive on any platform. To build it from source instead, see
 [Building from source](contributing/building-from-source.md).
 
 ## Windows: install with WinGet
@@ -39,6 +39,32 @@ Uninstalling leaves your saved settings and sign-in data in `%LOCALAPPDATA%\Xbox
 WinGet installation only with WinGet, not with the ZIP steps on this page. Continue with
 [Next steps](#next-steps).
 
+## Linux and macOS: install with Homebrew
+
+On macOS, or on Linux x64, install the CLI with [Homebrew](https://brew.sh), from the XBOX tap,
+[xbox/homebrew-tap](https://github.com/xbox/homebrew-tap):
+
+```bash
+brew install xbox/tap/cli
+xbox --version
+```
+
+To update the CLI:
+
+```bash
+brew update
+brew upgrade xbox/tap/cli
+```
+
+To remove it:
+
+```bash
+brew uninstall xbox/tap/cli
+```
+
+Uninstalling leaves your saved settings and sign-in data in place. Update a Homebrew installation
+only with Homebrew, not with the ZIP steps on this page. Continue with [Next steps](#next-steps).
+
 ## Linux and macOS: install with a script
 
 On Linux x64 or macOS, the install script downloads the latest release into
@@ -55,8 +81,8 @@ The script prints the startup file it changed. Open a new terminal, and check th
 
 ## Download a release
 
-Install from a release archive when WinGet and the install script don't fit, such as on a
-Windows PC without WinGet.
+Install from a release archive when WinGet, Homebrew, and the install script don't fit, such as on
+a Windows PC without WinGet.
 
 Download the archive for your operating system and CPU from the
 [GitHub Releases page](https://github.com/xbox/cli/releases/latest):
@@ -137,9 +163,11 @@ If it shows an older version, another copy of `xbox` comes first on your `PATH`.
 xbox upgrade
 ```
 
-To update a WinGet installation, run `winget upgrade XBOX.cli`. To
-update a script installation, run the [install script](#linux-and-macos-install-with-a-script)
-again. To update a ZIP installation, follow the next section.
+To update a WinGet or Homebrew installation, run `xbox upgrade --install`, which has WinGet or
+Homebrew install the newer release, or run `winget upgrade XBOX.cli`, or `brew update` and then
+`brew upgrade xbox/tap/cli`, yourself. To update a script installation, run the
+[install script](#linux-and-macos-install-with-a-script) again. To update a ZIP installation,
+follow the next section.
 
 ## Update a ZIP installation
 

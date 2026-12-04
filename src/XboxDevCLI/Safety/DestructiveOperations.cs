@@ -1,12 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System.Text.Json;
+
 namespace XboxDevCLI.Safety;
 
 /// <summary>
-/// Identifies catastrophic, irreversible PlayFab operations (such as deleting a
-/// title, store, build, segment, or master player account, or shutting down a
-/// running multiplayer server session) that must not be executed without explicit
+/// Identifies PlayFab operations that remove something, or replace something in a way that can't
+/// be put back and can break what's live, such as deleting a title, shutting down a server
+/// session, or rolling over registry credentials. They must not run without explicit
 /// confirmation from the user.
 /// </summary>
 /// <remarks>
@@ -26,6 +28,20 @@ internal static class DestructiveOperations
     private static readonly string[] DestructivePrefixes = { "Delete", "Shutdown" };
 
     /// <summary>
+    /// Other operations with the same effect. Rolling over credentials breaks every pipeline that
+    /// uses the old ones; untagging removes an image tag, which only a new push restores; updating a
+    /// build's regions can shut down servers hosting players; unregistering a function stops its
+    /// trigger, and the CLI can register only HTTP triggers again.
+    /// </summary>
+    private static readonly HashSet<string> DestructiveOperationNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "RolloverContainerRegistryCredentials",
+        "UntagContainerImage",
+        "UpdateBuildRegions",
+        "UnregisterFunction",
+    };
+
+    /// <summary>
     /// Destructive operations whose direct target, what they delete, shut down, or replace, is a
     /// context value rather than something named in the request body, with the option that names
     /// it. Their target has to come from the command line: saved context and environment variables
@@ -35,6 +51,9 @@ internal static class DestructiveOperations
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["DeleteTitle"] = new("--playfab-title-id"),
+
+            // The request names nothing else, so rolling over takes the title's credentials.
+            ["RolloverContainerRegistryCredentials"] = new("--playfab-title-id"),
 
             // Appending is the default and leaves the policy in place; overwriting replaces the
             // title's whole API access policy, and a wrong one can lock every player out.
@@ -56,10 +75,9 @@ internal static class DestructiveOperations
     /// destructive operation.
     /// </summary>
     /// <remarks>
-    /// Detection is based on the operation name (the final segment of the path):
-    /// any operation whose name begins with a known destructive prefix
-    /// (<c>Delete</c>, <c>Shutdown</c>) is treated as destructive because the
-    /// effect is irreversible.
+    /// Detection is based on the operation name (the final segment of the path): an operation
+    /// whose name begins with <c>Delete</c> or <c>Shutdown</c>, or is one of
+    /// <see cref="DestructiveOperationNames"/>.
     /// </remarks>
     public static bool IsDestructive(string? apiPath)
     {
@@ -69,6 +87,11 @@ internal static class DestructiveOperations
         }
 
         var operation = GetOperationName(apiPath);
+        if (DestructiveOperationNames.Contains(operation))
+        {
+            return true;
+        }
+
         foreach (var prefix in DestructivePrefixes)
         {
             if (operation.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
@@ -78,6 +101,42 @@ internal static class DestructiveOperations
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Returns <c>true</c> when the request is destructive: its operation is, or it's an
+    /// <c>/Admin/UpdatePolicy</c> whose body sets <c>OverwritePolicy</c>, which removes every
+    /// statement the body leaves out.
+    /// </summary>
+    public static bool IsDestructive(string? apiPath, string? jsonBody) =>
+        IsDestructive(apiPath) || OverwritesPolicy(apiPath, jsonBody);
+
+    /// <summary>
+    /// Whether <paramref name="jsonBody"/> might ask <c>/Admin/UpdatePolicy</c> to replace the whole
+    /// policy. It fails closed, since the service might read leniently what this can't: any spelling
+    /// of the field with any value but <c>false</c> or <c>null</c> counts, and so does a body that
+    /// isn't valid JSON.
+    /// </summary>
+    internal static bool OverwritesPolicy(string? apiPath, string? jsonBody)
+    {
+        if (string.IsNullOrWhiteSpace(apiPath) || string.IsNullOrWhiteSpace(jsonBody)
+            || !GetOperationName(apiPath).Equals("UpdatePolicy", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(jsonBody);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.EnumerateObject().Any(property =>
+                    property.Name.Equals("OverwritePolicy", StringComparison.OrdinalIgnoreCase)
+                    && property.Value.ValueKind is not (JsonValueKind.False or JsonValueKind.Null));
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
     }
 
     /// <summary>

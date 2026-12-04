@@ -25,10 +25,10 @@ internal sealed record StatusRow(Glyph? Glyph, Line Label, Line Value, Line? Det
     /// <summary>A field of a record, or a row under a result's heading.</summary>
     internal static StatusRow Field(string label, Line value, Line? detail = null) => Of(null, label, value, detail);
 
-    /// <summary>A fact that needed no check, such as the context a command used.</summary>
+    /// <summary>A note beside the steps, such as where a value came from or what to run next.</summary>
     internal static StatusRow Info(string label, Line value, Line? detail = null) => Of(Glyph.Info, label, value, detail);
 
-    /// <summary>A step that passed.</summary>
+    /// <summary>A step that passed, or a part of the change that's settled, such as the game it acts on.</summary>
     internal static StatusRow Done(string label, Line value, Line? detail = null) => Of(Glyph.Done, label, value, detail);
 
     /// <summary>A step that passed with something to review.</summary>
@@ -42,7 +42,18 @@ internal sealed record StatusRow(Glyph? Glyph, Line Label, Line Value, Line? Det
     /// <c>● Live   First Look   Open to audiences</c>.
     /// </summary>
     internal static StatusRow Outcome(string state, Line subject, Line? detail = null) =>
-        new(Glyph.Outcome, Line.Styled(state, StyleNames.GridLabelOutcome), subject.In(StyleNames.GridValueSubject), detail?.In(StyleNames.GridDetail));
+        Outcome(Glyph.Outcome, state, subject, detail);
+
+    /// <summary>The row that heads a download's result, as in <c>↓ Downloaded  save.json  1 KB</c>.</summary>
+    internal static StatusRow Downloaded(Line subject, Line? detail = null) =>
+        Outcome(Glyph.Download, "Downloaded", subject, detail);
+
+    /// <summary>The row that heads an upload's result, as in <c>↑ Uploaded  save.json  1 KB</c>.</summary>
+    internal static StatusRow Uploaded(Line subject, Line? detail = null) =>
+        Outcome(Glyph.Upload, "Uploaded", subject, detail);
+
+    private static StatusRow Outcome(Glyph glyph, string state, Line subject, Line? detail) =>
+        new(glyph, Line.Styled(state, StyleNames.GridLabelOutcome), subject.In(StyleNames.GridValueSubject), detail?.In(StyleNames.GridDetail));
 
     /// <summary>This row with how long it took appended to its detail, as in <c>[12s]</c>.</summary>
     internal StatusRow WithElapsed(TimeSpan elapsed)

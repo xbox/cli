@@ -55,7 +55,7 @@ internal static class DownloadAchievementImagesCommandFactory
         var target = new XboxLiveConfigurationTarget();
         var assetIdOption = new Option<Guid?>("--asset-id")
         {
-            Description = "Download one achievement image by asset ID. No default.",
+            Description = "Download the image with this asset ID.",
         };
         assetIdOption.Validators.Add(result =>
         {
@@ -68,13 +68,12 @@ internal static class DownloadAchievementImagesCommandFactory
         });
         var allOption = new Option<bool>("--all")
         {
-            Description =
-                "Download every achievement image of the title or SCID. False by default.",
+            Description = "Download every image of the title.",
         };
         var destinationOption = new Option<string>("--dest")
         {
-            Description =
-                "Required destination directory. Each asset is saved under an AssetId subfolder.",
+            HelpName = "directory",
+            Description = "Directory to save in. Each image and its thumbnail go in a folder named for its asset ID.",
             Required = true,
         };
         destinationOption.Validators.Add(result =>
@@ -91,25 +90,15 @@ internal static class DownloadAchievementImagesCommandFactory
             "Download achievement images and thumbnails");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title's service configuration, chosen by --scid or --title-id.",
             Output:
-                "By default, how many images it saved, and each one's asset ID and folder. Table output shows " +
-                "asset ID and destination folder. With --output json, the download manifest: for each image, its " +
-                "assetId, destination, imagePath, thumbnailPath, imageBytes, and thumbnailBytes; an object for " +
-                "--asset-id, and an array for --all. " + ListProgress.HelpOutput,
+                "How many images it saved, and each one's asset ID and folder. --output json writes each " +
+                "image's assetId, destination, imagePath, thumbnailPath, imageBytes, and thumbnailBytes: an " +
+                "object with --asset-id, or an array with --all.",
             Examples:
             [
-                "xbox xbl achievement-image download --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images",
-                "xbox xbl achievement-image download --all --dest achievement-images --output table",
-                "xbox xbl achievement-image download --title-id 1234ABCD --all --dest achievement-images",
+                new("Download one image and its thumbnail", "xbox xbl achievement-image download --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images"),
+                new("Download every image of a title", "xbox xbl achievement-image download --title-id 1234ABCD --all --dest achievement-images"),
             ],
-            LearnMore:
-            [
-                "Downloads image and thumbnail CDN files into separate asset ID folders.",
-            ],
-            SafetyDetails:
-                "Writes downloaded image files under the local --dest directory, replacing an " +
-                "existing file only when its CDN filename matches.",
             Terminal: XboxLiveTerminalViews.ImagesDownloaded,
             Table: DownloadTable));
         sellerOption.AddTo(command);

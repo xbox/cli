@@ -28,6 +28,13 @@ internal static class TestEnvironment
         Environment.SetEnvironmentVariable("XBOX_XBLPCSANDBOX__PATH", null);
         // A developer's default output format must not change what tests read.
         Environment.SetEnvironmentVariable(OutputOptions.SettingVariable, null);
+        // Nor must the context values and profile a developer exports, such as XBOX_TITLE_ID.
+        foreach (var (_, option) in ContextResolver.FindAll(Program.BuildRootCommand()))
+        {
+            Environment.SetEnvironmentVariable(ContextResolver.GetVariable(option), null);
+        }
+
+        Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, null);
         // Tests never ask the developer's terminal for its background, nor read COLORFGBG.
         TerminalTheme.DetectBackground = () => TerminalBackground.Dark;
 
@@ -63,6 +70,14 @@ internal static class TestEnvironment
     // A developer who exports XBOX_AUTHENTICATION__MODE must not put user-mode tests into automation.
     private static void UseUserSignIn() =>
         AutomationAuthenticationSettings.ReadEnvironment = () => new Dictionary<string, string>();
+
+    /// <summary>
+    /// Makes stderr a terminal that can redraw, as most are, so a wait shows as a spinner, and stdout
+    /// the same terminal without animation, so a result's rows compare as plain text.
+    /// </summary>
+    public static IDisposable SimulateLiveTerminal() => TerminalStream.Simulate(
+        new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100),
+        new TerminalCapabilities(IsTerminal: true, Color: false, Live: true, Unicode: true, Width: 100));
 
     /// <summary>
     /// <paramref name="stderr"/> without the changed-endpoint warnings, which a command that calls a

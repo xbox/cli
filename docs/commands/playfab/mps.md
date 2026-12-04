@@ -37,7 +37,7 @@ Each command runs under `xbox playfab mps`.
 | `build alias update` | `/MultiplayerServer/UpdateBuildAlias` | Update a build alias. |
 | `build alias delete` | `/MultiplayerServer/DeleteBuildAlias` | Delete a build alias. |
 | `build region update` | `/MultiplayerServer/UpdateBuildRegion` | Update one of a build's regions. |
-| `build region update-all` | `/MultiplayerServer/UpdateBuildRegions` | Update all of a build's regions. |
+| `build region update-all` | `/MultiplayerServer/UpdateBuildRegions` | Replace a build's regions. |
 | `build region delete` | `/MultiplayerServer/DeleteBuildRegion` | Remove a region from a build. |
 | `server get` | `/MultiplayerServer/GetMultiplayerServerDetails` | Get a server session's details. |
 | `server list` | `/MultiplayerServer/ListMultiplayerServers` | List one page of a build's server sessions in a region. |
@@ -121,9 +121,10 @@ echo '{ "BuildName": "nod-arena-1.0.3" }' | xbox playfab mps build update-name -
 ## Destructive commands
 
 These commands ask first in a terminal, and need `--confirm` (`--yes`, `-y`) elsewhere:
-`build delete`, `build alias delete`, `build region delete`, `server shutdown`,
-`asset delete`, `certificate delete`, `secret delete`,
-`container-image repository delete`, and `remote-user delete`. With `--body-file -`, they
+`build delete`, `build alias delete`, `build region update-all`, `build region delete`,
+`server shutdown`, `asset delete`, `certificate delete`, `secret delete`,
+`container-image repository delete`, `container-image untag`,
+`container-registry credentials rollover`, and `remote-user delete`. With `--body-file -`, they
 need `--confirm` even in a terminal. Other MPS commands that change things run without
 asking. See [Safety and destructive operations](../../safety.md).
 

@@ -28,7 +28,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
     // What 'delete' writes to stderr about the web service before it asks.
     private const string Named =
-        $"· Web service | Nod Arena matchmaker | {Id} · acts for business partner 22222222-3333-4444-5555-666666666666";
+        $"✓ Web service | Nod Arena matchmaker | {Id} · seller 1234567";
 
     private static readonly string[] Seller = ["--seller-id", "1234567"];
 
@@ -93,6 +93,56 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_WithABusinessPartner_SendsItsId()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service, HttpStatusCode.Created));
+
+        var run = await InvokeAsync(
+            handler,
+            ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "22222222-3333-4444-5555-666666666666",
+                .. Seller, "--output", "json-compact"]);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(
+            """{"sellerId":1234567,"name":"Nod Arena matchmaker","telemetryAccess":false,"appChannelsAccess":false,"businessPartnerId":"22222222-3333-4444-5555-666666666666"}""",
+            Assert.Single(handler.Requests).Text);
+    }
+
+    [Fact]
+    public async Task Create_WithABusinessPartnerTheSellerDoesNotHave_SaysWhereToFindThem()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(
+            """{"status":400,"title":"Business partner not found.","code":"business_partner_not_found"}""",
+            HttpStatusCode.BadRequest));
+
+        var run = await InvokeAsync(
+            handler,
+            ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "22222222-3333-4444-5555-666666666666",
+                .. Seller]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Contains("business_partner_not_found", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            "To see the seller's business partners, run: xbox xbl business-partner list --seller-id 1234567",
+            run.Stderr,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_WithABusinessPartnerIdThatIsNotAGuid_SendsNothing()
+    {
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service, HttpStatusCode.Created));
+
+        var run = await InvokeAsync(
+            handler, ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "nod", .. Seller]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("Invalid --business-partner-id 'nod': it must be a GUID", run.Stderr, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public async Task ListAndCreate_ByDefault_ShowTheWebServicesAndWhatWasCreated()
     {
         using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
@@ -114,10 +164,10 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         Assert.Equal(0, create.ExitCode);
         Assert.Equal(
             Lines(
-                "✓ Created           Nod Arena matchmaker        11111111-2222-3333-4444-555555555555",
-                "  Business partner  22222222-3333-4444-5555-666666666666",
-                "  Telemetry         No",
-                "  App channels      No"),
+                "● Created     Nod Arena matchmaker        11111111-2222-3333-4444-555555555555",
+                "  Partner ID  22222222-3333-4444-5555-666666666666",
+                "  Telemetry   No",
+                "  App channels  No"),
             create.Stdout);
     }
 
@@ -138,20 +188,33 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
     public async Task Delete_WithoutConfirmOutsideATerminal_NamesTheWebServiceAndDeletesNothing()
     {
         var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service));
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
 
         var run = await InvokeAsync(handler, ["delete", Id, .. Seller]);
 
         Assert.Equal(1, run.ExitCode);
         Assert.Empty(run.Stdout);
-        Assert.Contains(Named, StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
-        Assert.Contains(
-            $"This deletes web service {Id} of seller 1234567, which can't be undone.", run.Stderr, StringComparison.Ordinal);
-        Assert.Contains(
-            "To stop using a web service, keep it: remove it from your games' access policies, and turn off its "
-                + "telemetry and app channels access with 'xbox xbl web-service update'.",
-            run.Stderr,
-            StringComparison.Ordinal);
-        Assert.Contains("Run again with --confirm (--yes, -y)", run.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                $"✓ Web service  Nod Arena matchmaker        {Id} · seller 1234567",
+                "  Partner ID  22222222-3333-4444-5555-666666666666",
+                "! Delete      Can't be undone             Deleting the service takes away none of its access:",
+                "                                          certificates created for it keep working, with that",
+                "                                          access, until they expire",
+                "! Games       Fail validation             A game whose access policies name the service fails its",
+                "                                          next configuration validation until you remove the service",
+                "                                          from them",
+                "· Instead     Keep the service            Take away its access instead",
+                "              Remove the service from your games' access policies. Access is revoked in the",
+                "              background; deleting the service stops that revocation.",
+                "              To turn off its telemetry and app channels access, run:",
+                $"              xbox xbl web-service update {Id} --telemetry-access false --app-channels-access false --seller-id 1234567",
+                string.Empty,
+                "✗ Confirm     Delete \"Nod Arena matchmaker\"?  Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
+            }.Select(line => line + Environment.NewLine)),
+            run.Stderr);
         var request = Assert.Single(handler.Requests);
         Assert.Equal($"{Route}/get", request.Path);
         Assert.Equal($$"""{"sellerId":1234567,"webServiceId":"{{Id}}"}""", request.Text);
@@ -178,6 +241,8 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(Service, run.Stdout.Trim());
         Assert.Contains(Named, StepRowText.Flat(beforeDeleting!), StringComparison.Ordinal);
+        Assert.DoesNotContain("Instead", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("web-service update", run.Stderr, StringComparison.Ordinal);
         Assert.Contains($"Deleted web service {Id} (Nod Arena matchmaker).", run.Stderr, StringComparison.Ordinal);
         Assert.Equal([$"{Route}/get", $"{Route}/delete"], handler.Requests.Select(request => request.Path));
         Assert.Equal($$"""{"sellerId":1234567,"webServiceId":"{{Id}}"}""", handler.Requests[1].Text);
@@ -202,9 +267,14 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         }
 
         Assert.Equal(exitCode, run.ExitCode);
-        Assert.Contains($"Delete web service {Id} (Nod Arena matchmaker)?", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("· Instead | Keep the service", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
+        Assert.Contains("Delete \"Nod Arena matchmaker\"?", run.Stderr, StringComparison.Ordinal);
         Assert.Contains("[y/N]", run.Stderr, StringComparison.Ordinal);
         Assert.Equal(requests, handler.Requests.Count);
+        if (exitCode == 1)
+        {
+            Assert.Contains("✗ Confirm | Canceled | Nothing was deleted.", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>--no-input turns the question off at a terminal: the delete is refused, and a waiting answer isn't read.</summary>
@@ -253,7 +323,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         Assert.Equal(1, reader.Reads);
         Assert.Empty(run.Stdout);
         Assert.EndsWith(
-            $"Delete web service {Id} (Nod Arena matchmaker)?  [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+            "Delete \"Nod Arena matchmaker\"?  [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
         Assert.Equal([$"{Route}/get"], handler.Requests.Select(request => request.Path));
     }
 
@@ -283,7 +353,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         Assert.Equal(130, run.ExitCode);
         Assert.Equal(1, reader.Reads);
         Assert.Empty(run.Stdout);
-        Assert.EndsWith("? Confirm     Create the certificate?     [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Create certificate \"matchmaker.pem\"?  [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
         Assert.False(File.Exists(destination));
     }
@@ -587,13 +657,42 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
         string file = Path.Combine(_directory, "matchmaker.pem");
         var handler = new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected."));
 
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
         var run = await InvokeAsync(handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, .. Seller]);
 
         Assert.Equal(1, run.ExitCode);
-        Assert.Contains("valid in every sandbox, RETAIL included,", run.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Run again with --confirm (--yes, -y)", run.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                $"✓ Web service  {Id}  seller 1234567",
+                "! Sandbox     Every sandbox               RETAIL included, for about 18 months",
+                "! Key         Acts as the web service     Whoever has the private key can call XBOX services as it,",
+                "                                          until it expires",
+                "! Revoke      Only by XBOX                Neither the CLI nor Partner Center can. If the key leaks,",
+                "                                          ask your developer account manager (DAM) to have XBOX",
+                "                                          revoke it",
+                string.Empty,
+                "✗ Confirm     Create certificate \"matchmaker.pem\"?  Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
+            }.Select(line => line + Environment.NewLine)),
+            run.Stderr);
         Assert.Empty(handler.Requests);
         Assert.False(File.Exists(file));
+    }
+
+    [Theory]
+    [InlineData("RETAIL", "! Sandbox | RETAIL | Only this one, for about 18 months")]
+    [InlineData("XDKS.1", "✓ Sandbox | XDKS.1 | Only this one, for about 18 months")]
+    public async Task CertificateCreate_ForOneSandbox_WarnsOnlyForRetail(string sandbox, string expected)
+    {
+        string file = Path.Combine(_directory, "matchmaker.pem");
+        var handler = new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected."));
+
+        var run = await InvokeAsync(
+            handler, ["certificate", "create", "--web-service-id", Id, "--dest", file, "--sandbox-id", sandbox, .. Seller]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains(expected, StepRowText.FlatLines(run.Stderr));
     }
 
     [Fact]

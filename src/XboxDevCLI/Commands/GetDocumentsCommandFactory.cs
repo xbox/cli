@@ -25,12 +25,12 @@ internal static class GetDocumentsCommandFactory
         var scope = new XboxLiveConfigurationScope("Case-sensitive sandbox ID.", account: true);
         var destinationOption = new Option<string>("--dest")
         {
-            Description = "Directory where downloaded documents and ETag metadata are saved.",
+            Description = "Directory to save the documents and their ETag file in.",
             Required = true,
         };
         var viewOption = new Option<string>("--view")
         {
-            Description = "Document set to download: 'draft' (the working set) or 'published' (the live set).",
+            Description = "draft, the documents config save changes, or published, the live ones.",
             Required = true,
         };
         viewOption.Validators.Add(result =>
@@ -38,7 +38,7 @@ internal static class GetDocumentsCommandFactory
         viewOption.CompletionSources.Add("draft", "published");
         var versionOption = new Option<ulong?>("--version")
         {
-            Description = "Historical document-set version. Default: latest version.",
+            Description = "Version to download. Default: the latest.",
         };
         versionOption.Validators.Add(result =>
         {
@@ -53,7 +53,7 @@ internal static class GetDocumentsCommandFactory
         });
         var documentOption = new Option<string[]>("--document")
         {
-            Description = "Document filename filter. Default: all documents. May be repeated.",
+            Description = "Download only this document, such as achievements2017.xml. Repeat for more. Default: every document.",
             Arity = ArgumentArity.ZeroOrMore,
             AllowMultipleArgumentsPerToken = true,
         };
@@ -63,16 +63,15 @@ internal static class GetDocumentsCommandFactory
             "Download XBOX services configuration documents");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "A sandbox's, the title-wide, or the account's XBOX services configuration document set.",
-            Output: "Saves the documents and ETag metadata under --dest. By default, writes the version downloaded, "
-                + "how many files, and where they and the ETag metadata are. With --output json, a JSON object with "
-                + "scope, view, version, etag, etagFile, and files, each file's path.",
+            Output:
+                "The version downloaded, how many files, and where they are. The documents and an ETag file, " +
+                "which config save reads, go in --dest. --output json writes scope, view, version, etag, " +
+                "etagFile, and files, each file's path.",
             Examples:
             [
-                "xbox xbl config download --sandbox-id XDKS.1 --view draft --dest xbox-config",
-                "xbox xbl config download --sandbox-id XDKS.1 --view published --dest xbox-config --output table",
-                "xbox xbl config download --title-id 1234ABCD --scope title --view draft --dest xbox-config-title",
-                "xbox xbl config download --scope account --view draft --dest xbox-config-account",
+                new("Download a sandbox's draft to edit", "xbox xbl config download --title-id 1234ABCD --sandbox-id XDKS.1 --view draft --dest xbox-config"),
+                new("Download the title-wide draft", "xbox xbl config download --title-id 1234ABCD --scope title --view draft --dest xbox-config-title"),
+                new("Download the seller account's published configuration", "xbox xbl config download --scope account --view published --dest xbox-config-account"),
             ],
             Terminal: TerminalView.Rendered,
             Table: XboxPartnerCommandSupport.DocumentDownloadTableView));
@@ -201,6 +200,7 @@ internal static class GetDocumentsCommandFactory
 
             if (output.IsTerminal)
             {
+                ResultWriter.SetApart(stderr);
                 ResultWriter.WriteRows(
                     XboxLiveTerminalViews.Downloaded(
                         scope,

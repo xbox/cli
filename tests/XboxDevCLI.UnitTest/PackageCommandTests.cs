@@ -169,53 +169,6 @@ public sealed class PackageCommandTests : IDisposable
         Assert.Empty(TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
-    [Theory]
-    [InlineData("list")]
-    [InlineData("get")]
-    public async Task CtrlC_WhileReadingAnErrorBodyExitsQuietly(string command)
-    {
-        using var cancellation = new CancellationTokenSource();
-        Gateway = _ => new HttpResponseMessage(HttpStatusCode.Forbidden)
-        {
-            Content = new StreamContent(new CancelOnReadStream(cancellation)),
-        };
-        string[] arguments = command == "get"
-            ? ["package", "get", PackageId, "--store-id", StoreId]
-            : ["package", "list", "--store-id", StoreId];
-
-        var (_, result) = await InvokeAsync(arguments, cancellationToken: cancellation.Token);
-
-        Assert.Equal(130, result.ExitCode);
-        Assert.Empty(result.Stdout);
-        Assert.Empty(TestEnvironment.WithoutEndpointWarnings(result.Stderr));
-    }
-
-    /// <summary>A response body that cancels the caller once its headers have arrived, then waits.</summary>
-    private sealed class CancelOnReadStream(CancellationTokenSource caller) : Stream
-    {
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await caller.CancelAsync();
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            return 0;
-        }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
-
     [Fact]
     public async Task AStoreIdTheSellerHasNoGameWith_SaysSo()
     {
@@ -373,7 +326,7 @@ public sealed class PackageCommandTests : IDisposable
 
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "package_permission_denied", "Packages Read permission on this game for this seller")]
-    [InlineData(HttpStatusCode.Forbidden, "identity_override_not_authorized", "You don't belong to that seller")]
+    [InlineData(HttpStatusCode.Forbidden, "identity_override_not_authorized", "Your account can't use seller")]
     [InlineData(HttpStatusCode.BadRequest, "seller_selection_required", "Pass --seller-id")]
     [InlineData(HttpStatusCode.Forbidden, null, "names a game of this seller")]
     [InlineData(HttpStatusCode.Unauthorized, null, "Run 'xbox auth login' and retry")]

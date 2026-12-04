@@ -32,6 +32,7 @@ public class DisplayWidthTests
     [InlineData("αβγ", 3)]
     [InlineData("Привет", 6)]
     [InlineData("│─┼", 3)]
+    [InlineData("●↓↑", 3)]
     // Korean, composed and decomposed. The conjoining jamo compose onto their leading consonant
     // rather than advancing the cursor themselves.
     [InlineData("한글", 4)]

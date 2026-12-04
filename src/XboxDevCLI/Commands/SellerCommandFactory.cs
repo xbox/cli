@@ -26,21 +26,16 @@ internal static class SellerCommandFactory
         Func<IConfiguration, IXboxPartnerClient>? clientFactory)
     {
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("list", "List sellers available to the signed-in developer");
+        var command = new Command("list", "List the Partner Center sellers the signed-in developer belongs to");
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "The sellers associated with the signed-in Partner Center developer.",
-            Output: "Each seller's name and seller ID, a row each. --output json writes a JSON object with a sellers "
-                + "array; --output table has SELLER ID and NAME columns.",
+            Output: "A row for each seller: its name and seller ID. --output json writes a sellers array, each with "
+                + "its sellerId and name.",
             Examples:
             [
-                "xbox seller list",
-                "xbox seller list --output table",
-            ],
-            LearnMore:
-            [
-                "Save one for later commands with 'xbox context set seller-id <id>'.",
+                new("List your sellers", "xbox seller list"),
+                new("List your sellers as a table", "xbox seller list --output table"),
             ],
             Table: XboxPartnerCommandSupport.SellerTableView,
             Terminal: XboxPartnerCommandSupport.SellerTerminalView));

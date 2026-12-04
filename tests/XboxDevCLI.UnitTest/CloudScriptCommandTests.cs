@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Terminal;
@@ -65,10 +66,9 @@ public class CloudScriptCommandTests
 
         foreach (var name in new[] { "register", "unregister" })
         {
-            var description = function.Subcommands.First(c => c.Name == name).Description;
-            Assert.NotNull(description);
-            Assert.Contains("does not", description, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("Azure Function itself", description, StringComparison.Ordinal);
+            var details = CommandMetadataRegistry.GetMetadata(function.Subcommands.First(c => c.Name == name)).Details;
+            Assert.NotNull(details);
+            Assert.Contains("Azure Function itself", details, StringComparison.Ordinal);
         }
     }
 
@@ -397,7 +397,7 @@ public class CloudScriptCommandTests
 
         var exit = await CloudScriptFunctionCommandFactory.RunUnregisterAsync(
             client, "OldFunc", OutputOptions.Json, new StringWriter(), new StringWriter(),
-            CancellationToken.None);
+            CancellationToken.None, confirmedDestructive: true);
 
         Assert.Equal(0, exit);
         Assert.Contains("/CloudScript/UnregisterFunction", handler.LastRequestUri);

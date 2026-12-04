@@ -70,14 +70,17 @@ internal static class ServicePrincipalCommandFactory
 
     #region Shared options
 
+    private const string PermissionDetails =
+        "Needs a person signed in with Admin permission on the studio, not a service principal.";
+
     private static Option<string> StudioIdOption() =>
-        RequiredOption("--studio-id", "Id of the studio that owns the grants. Always required; never taken from saved context.");
+        RequiredOption("--studio-id", "ID of the PlayFab studio that owns the grants.");
 
     private static Option<string> TenantIdOption() =>
-        RequiredOption("--principal-tenant-id", "Entra tenant id (GUID) of the service principal.");
+        RequiredOption("--principal-tenant-id", "The service principal's Microsoft Entra tenant ID.");
 
     private static Option<string> ObjectIdOption() =>
-        RequiredOption("--principal-object-id", "Entra object id (GUID) of the service principal (its enterprise application object, not the application id).");
+        RequiredOption("--principal-object-id", "Object ID of the service principal's enterprise application, not its application ID.");
 
     #endregion
 
@@ -88,12 +91,12 @@ internal static class ServicePrincipalCommandFactory
         var studioIdOption = StudioIdOption();
         var limitOption = new Option<int?>("--limit")
         {
-            Description = $"Maximum number of service principals to return (1-{MaxPageSize}; PlayFab defaults to 50). Use --continuation-token for further pages.",
+            Description = $"Most service principals to return, 1-{MaxPageSize}. Default: 50.",
         };
         var continuationTokenOption = OptionalOption(
-            "--continuation-token", "Opaque token from a previous page's response to retrieve the next page.");
+            "--continuation-token", "ContinuationToken from the previous page, to get the next.");
 
-        var command = new Command("list", "List the service principals registered in a studio.")
+        var command = new Command("list", "List the service principals registered in a studio")
         {
             studioIdOption,
             limitOption,
@@ -112,10 +115,9 @@ internal static class ServicePrincipalCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ListPath],
-            Scope: "Reads the service principals registered in one studio.",
-            Output: "A row for each service principal in the page, with its display name, client ID, and object ID. "
-                + "--output json writes the response as JSON, with each one's tenant ID and the continuation token "
-                + "for the next page.",
+            Details: PermissionDetails,
+            Output: "A row for each of the studio's service principals, with its display name, client ID, and object "
+                + "ID. --output json writes ServicePrincipals, with each one's tenant ID.",
             Terminal: TerminalView.Collection(
                 nameof(ListServicePrincipalsResult.ServicePrincipals),
                 "service principal",
@@ -136,7 +138,7 @@ internal static class ServicePrincipalCommandFactory
                 PageSizeOption: limitOption.Name,
                 TokenOption: continuationTokenOption.Name),
             Examples: [
-                "xbox playfab service-principal list --studio-id 1234567890ABCDEF",
+                new("List a studio's service principals", "xbox playfab service-principal list --studio-id 1234567890ABCDEF"),
             ]));
     }
 
@@ -172,7 +174,7 @@ internal static class ServicePrincipalCommandFactory
         var tenantIdOption = TenantIdOption();
         var objectIdOption = ObjectIdOption();
 
-        var command = new Command("get", "Show a service principal's complete grant set in a studio.")
+        var command = new Command("get", "Show a service principal's grants in a studio")
         {
             studioIdOption,
             tenantIdOption,
@@ -191,13 +193,13 @@ internal static class ServicePrincipalCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetPath],
-            Scope: "Reads one service principal's studio and title grants.",
+            Details: PermissionDetails,
             Output: "The service principal's display name and IDs, its grant version, its studio permissions, and a row "
-                + "for each title it's granted with that title's permissions. --output json writes the response as "
-                + "JSON, which 'service-principal set' accepts as its grants file.",
+                + "for each title it's granted with that title's permissions. --output json writes its registration, "
+                + "StudioPermissions, TitleGrants, and Version, which set takes as --expected-version.",
             Terminal: TerminalView.Rows(context => AccessRows(context.Payload, name: true)),
             Examples: [
-                "xbox playfab service-principal get --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777",
+                new("Show a service principal's grants", "xbox playfab service-principal get --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777"),
             ]));
     }
 
@@ -230,22 +232,17 @@ internal static class ServicePrincipalCommandFactory
             "--display-name", "Display name for the service principal in this studio.");
         var grantsFileOption = RequiredOption(
             "--grants-file",
-            "Path to a JSON file holding the complete grant set: " +
-            "{\"StudioPermissions\":[...],\"TitleGrants\":[{\"TitleId\":\"...\",\"Permissions\":[...]}]}, " +
-            "or the output of 'playfab service-principal get' with its grants edited. " +
-            "Both properties are required; StudioPermissions may be empty, and each title needs at least one permission.");
+            "JSON file holding the complete grant set, such as the output of get with its grants edited.");
         var expectedVersionOption = new Option<double?>("--expected-version")
         {
             Description =
-                "Replace the grants only if they're still at this version, the Version that 'get' returned. " +
-                "Use 0 to require that the service principal has no access yet. Without it, the grants are replaced " +
-                "whatever they are now. Required when the grants file has a Version, and must equal it.",
+                "Replace the grants only if they're still at this Version, from get. 0 requires that the " +
+                "service principal has no access yet. Required when the grants file has a Version.",
         };
 
         var command = new Command(
             "set",
-            "Register a service principal in a studio if needed and REPLACE its complete grant set. " +
-            "Studio permissions and title grants not in the grants file are removed.")
+            "Register a service principal in a studio if needed, and replace its grants")
         {
             studioIdOption,
             tenantIdOption,
@@ -270,28 +267,20 @@ internal static class ServicePrincipalCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [SetPath],
-            Scope: "Replaces one service principal's studio and title grants.",
-            Output: "The service principal's access after the replacement, as 'service-principal get' shows it, "
-                + "including the new grant version. --output json writes the response as JSON.",
+            Details:
+                "The grants file replaces the whole grant set: studio permissions and title grants it " +
+                "leaves out are removed. With --expected-version, set changes nothing if someone changed " +
+                "the grants since you read them.\n\n" + PermissionDetails,
+            Output: "The service principal's access after the change, as service-principal get shows it, with the "
+                + "new grant version. --output json writes the grants after the change, with their new Version.",
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Replaced",
-                    Line.Styled("Grants", StyleNames.GridValueSubject),
+                    "Grants",
                     context.ParseResult?.GetValue(displayNameOption)?.Trim()),
                 context => AccessRows(context.Payload, name: false)),
-            SafetyDetails:
-                "The grants file is the complete grant set, not a change to it: any studio permission " +
-                "or title grant it omits is removed. Start from the current grants: save the output of " +
-                "'playfab service-principal get', edit its StudioPermissions and TitleGrants, and pass its Version " +
-                "as --expected-version, so the replacement fails instead of undoing a change someone made since. " +
-                "Without --expected-version, the grants are replaced whatever they are now. " +
-                "If set fails, the service principal might have no access in the studio until a set " +
-                "succeeds, and the grants might or might not have changed. Run 'playfab service-principal get', " +
-                "check its grants and Version, and if needed run set again with that Version. " +
-                "Unrecognized fields in the grants file are rejected rather than ignored, and its " +
-                "TenantId, ObjectId, and DisplayName, when present, must match the options.",
             Examples: [
-                "xbox playfab service-principal set --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 --display-name \"Nod Publishers build\" --grants-file grants.json --expected-version 3",
+                new("Replace a service principal's grants with grants.json, if they're still at version 3", "xbox playfab service-principal set --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 --display-name \"Nod Publishers build\" --grants-file grants.json --expected-version 3"),
             ]));
     }
 
@@ -566,7 +555,7 @@ internal static class ServicePrincipalCommandFactory
 
         var command = new Command(
             "revoke",
-            "Remove a service principal and all of its grants from a studio. Succeeds when it has no access.")
+            "Remove a service principal and all its grants from a studio")
         {
             studioIdOption,
             tenantIdOption,
@@ -586,18 +575,15 @@ internal static class ServicePrincipalCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [DeletePath],
-            Scope: "Removes one service principal's access to one studio.",
+            Details: "Fails without --confirm, even at a terminal. " + PermissionDetails,
             Output: "The service principal whose access was revoked. --output json writes the response, which is "
-                + "empty, as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                + "empty.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Revoked",
-                Line.Styled(context.ParseResult?.GetValue(objectIdOption)?.Trim() ?? "Access", StyleNames.GridValueSubject),
+                context.ParseResult?.GetValue(objectIdOption)?.Trim() ?? "Access",
                 context.ParseResult?.GetValue(studioIdOption) is { } studioId ? $"studio {studioId.Trim()}" : null)),
-            SafetyDetails:
-                "The service principal's next PlayFab request in this studio fails. Restoring access " +
-                "needs 'playfab service-principal set' with the complete grant set.",
             Examples: [
-                "xbox playfab service-principal revoke --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 --confirm",
+                new("Remove a service principal from a studio", "xbox playfab service-principal revoke --studio-id 1234567890ABCDEF --principal-tenant-id 22222222-3333-4444-5555-666666666666 --principal-object-id 33333333-4444-5555-6666-777777777777 --confirm"),
             ]));
     }
 

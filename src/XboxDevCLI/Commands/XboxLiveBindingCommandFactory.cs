@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Diagnostics;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
@@ -22,14 +23,6 @@ internal static class XboxLiveBindingCommandFactory
 
     /// <summary>Exit code when the bind or unbind started, but the wait ended before it finished.</summary>
     internal const int NotFinishedExitCode = 4;
-
-    private const string Scope =
-        "One game, named by --store-id, of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set', "
-        + "or of your only seller.";
-
-    private const string GuideLink =
-        "How binding works, and what a bound game's builds need: "
-        + "https://docs.xbox.com/services/xbox-services/fundamentals/game-binding/game-binding-overview";
 
     private static readonly TableView BindingTable = TableView.Record(
     [
@@ -55,7 +48,7 @@ internal static class XboxLiveBindingCommandFactory
     private static Command CreateGet()
     {
         var seller = new XdtsSellerOption();
-        var storeId = CreateStoreIdOption("The game's Store ID.");
+        var storeId = CreateStoreIdOption("Store ID of the game, such as 9N0000000000.");
         var command = new Command("get", "Get a game's binding to another game's XBOX services configuration");
         seller.AddTo(command);
         command.Options.Add(storeId);
@@ -76,20 +69,14 @@ internal static class XboxLiveBindingCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: Scope,
-            Output: "By default, the game's binding: its own XBOX title ID, the title ID of the game it's bound to, the "
-                + "games bound to it, and the status of its last bind or unbind. With --output json, a JSON object with "
-                + "storeId; titleId, the game's own XBOX title ID; primaryTitleId, the XBOX "
-                + "title ID of the game it's bound to, or null; boundStoreIds, the Store IDs of the games bound to "
-                + "it; status, Running, Success, or Failed for the last bind or unbind, or null when the game isn't "
-                + "bound; and statusMessage, "
-                + "why it failed.",
+            Output: "The game's own XBOX title ID, the game it's bound to, the games bound to it, and the status of its "
+                + "last bind or unbind. --output json writes storeId; titleId; primaryTitleId, or null; boundStoreIds; "
+                + "and the status and statusMessage of the last bind or unbind.",
             Examples:
             [
-                "xbox xbl binding get --store-id 9N0000000000",
-                "xbox xbl binding get --store-id 9N0000000000 --output table",
+                new("Check whether a game is bound", "xbox xbl binding get --store-id 9N0000000000"),
+                new("Show its binding as a table", "xbox xbl binding get --store-id 9N0000000000 --output table"),
             ],
-            LearnMore: [GuideLink],
             Terminal: XboxLiveTerminalViews.Binding,
             Table: BindingTable));
     }
@@ -97,12 +84,12 @@ internal static class XboxLiveBindingCommandFactory
     private static Command CreateCreate(XboxPartnerJobDependencies dependencies)
     {
         var seller = new XdtsSellerOption();
-        var storeId = CreateStoreIdOption("The Store ID of the game to bind.");
+        var storeId = CreateStoreIdOption("Store ID of the game to bind, such as 9N0000000000.");
         var primaryTitleId = new Option<string>("--primary-title-id")
         {
             HelpName = "id",
-            Description = "The XBOX title ID, not the PlayFab title ID, of the game whose configuration to use. "
-                + XboxPartnerGameResolver.TitleIdFormat,
+            Description = "XBOX title ID, not PlayFab title ID, of the game whose configuration to use, such as "
+                + "1234ABCD.",
             Required = true,
         };
         primaryTitleId.Validators.Add(XboxPartnerGameResolver.ValidateTitleId);
@@ -130,12 +117,18 @@ internal static class XboxLiveBindingCommandFactory
                                 : IsStatus(binding, "Failed") ? FailedExitCode
                                 : string.Equals(binding.PrimaryTitleId, primary, StringComparison.OrdinalIgnoreCase) ? 0
                                 : FailedExitCode,
-                            $"Once it's bound, game {store} uses {primary}'s XBOX services configuration, so you "
-                                + $"change and publish its configuration through {primary}. Binding game {store} to "
-                                + $"{primary} publishes both games' title-wide configuration, which every sandbox uses, "
-                                + "RETAIL included, so their title-wide changes that were saved but not published go "
-                                + "live.",
-                            $"Bind game {store} to {primary}?",
+                            [
+                                StatusRow.Done("Game", Line.Plain(store).In(StyleNames.GridValueSubject)),
+                                StatusRow.Done(
+                                    "Primary",
+                                    primary,
+                                    $"The game uses {primary}'s XBOX services configuration, and you change and publish it there"),
+                                StatusRow.Warning(
+                                    "Publish",
+                                    "Title-wide configuration",
+                                    "Both games' saved changes go live in every sandbox, RETAIL included"),
+                            ],
+                            $"Bind game {store}?",
                             $"Game {store} isn't bound to {primary}, maybe because of another change to its "
                                 + "binding. Before you run 'xbox xbl binding create' again, check it with: "
                                 + CheckCommand(result, sellerId, store)),
@@ -146,30 +139,23 @@ internal static class XboxLiveBindingCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: Scope,
-            Output: "Once the bind finishes, whether the game is bound, then its binding; with --output json, the "
-                + "binding as 'xbox xbl binding get' writes it, including when the bind failed. With --no-wait, the "
-                + "same as soon as the bind starts. Nothing is written to stdout when the bind is refused, its outcome "
-                + "is unknown, or the wait ends first.",
-            SafetyDetails: "Turns off the game's own XBOX services configuration and gives the game the primary "
-                + "game's XBOX title ID, so its builds must use that title ID. 'xbox xbl binding delete' undoes it. "
-                + "Also publishes both games' title-wide configuration, which every sandbox uses, RETAIL included, so "
-                + "their title-wide changes that were saved but not published go live, and unbinding doesn't undo "
-                + "that. Requires --confirm (--yes, -y) or terminal confirmation. The request is sent once and never "
-                + "retried.",
+            Details: "The game's builds must then use the primary game's XBOX title ID. Binding also publishes both "
+                + "games' title-wide configuration, which every sandbox uses, RETAIL included, so their saved "
+                + "title-wide changes go live, and unbinding doesn't undo that. Ctrl+C stops waiting, not the bind.",
+            Output: "Whether the game is bound, then its binding, once the bind finishes, or with --no-wait, once it "
+                + "starts. --output json writes the binding as binding get does.",
             Examples:
             [
-                "xbox xbl binding create --store-id 9N0000000000 --primary-title-id 1234ABCD",
-                "xbox xbl binding create --store-id 9N0000000000 --primary-title-id 1234ABCD --no-wait",
+                new("Bind a game to the game whose XBOX title ID is 1234ABCD", "xbox xbl binding create --store-id 9N0000000000 --primary-title-id 1234ABCD --seller-id 1234567"),
+                new("Start the bind without waiting for it", "xbox xbl binding create --store-id 9N0000000000 --primary-title-id 1234ABCD --no-wait --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                GuideLink,
-                "Waits until the bind finishes, or --timeout passes. Ctrl+C stops waiting; the bind continues.",
-                "Exit codes: 0 bound, or started with --no-wait; 1 not bound; 2 the bind failed, or the game isn't "
-                    + "bound to the primary when the wait ends; 3 the request was sent, but its outcome is unknown; 4 "
-                    + "the bind started, but the wait ended before it finished. After 3 or 4, check with the "
-                    + "'xbox xbl binding get' command that stderr shows.",
+                new(0, "Bound, or started with --no-wait."),
+                new(1, "Not bound: the request was rejected, or nothing was sent."),
+                new(2, "The bind failed, or the game isn't bound to the primary game when the wait ends."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to check it."),
             ],
             Terminal: XboxLiveTerminalViews.Bound,
             Table: BindingTable));
@@ -178,7 +164,7 @@ internal static class XboxLiveBindingCommandFactory
     private static Command CreateDelete(XboxPartnerJobDependencies dependencies)
     {
         var seller = new XdtsSellerOption();
-        var storeId = CreateStoreIdOption("The Store ID of the game to unbind.");
+        var storeId = CreateStoreIdOption("Store ID of the game to unbind, such as 9N0000000000.");
         var command = new Command(
             "delete", "Unbind a game from another game's XBOX services configuration, and wait until it's unbound");
         seller.AddTo(command);
@@ -197,10 +183,17 @@ internal static class XboxLiveBindingCommandFactory
                         binding => binding.PrimaryTitleId is null ? 0
                             : IsStatus(binding, "Failed") ? FailedExitCode
                             : null,
-                        $"Unbinding game {store} returns it to its own XBOX services configuration as it was before "
-                            + "it was bound, without the changes made while it was bound. Unbinding also publishes its "
-                            + "title-wide configuration, which every sandbox uses, RETAIL included, so its title-wide "
-                            + "changes that were saved but not published go live.",
+                        [
+                            StatusRow.Done("Game", Line.Plain(store).In(StyleNames.GridValueSubject)),
+                            StatusRow.Warning(
+                                "Unbind",
+                                "Its own configuration",
+                                "As it was before the bind, without the changes made while it was bound"),
+                            StatusRow.Warning(
+                                "Publish",
+                                "Title-wide configuration",
+                                "Its saved changes go live in every sandbox, RETAIL included"),
+                        ],
                         $"Unbind game {store}?"),
                     (correlationId, onSending) => client.DeleteXboxLiveBindingAsync(
                         sellerId, store, correlationId, cancellationToken, onSending),
@@ -208,30 +201,23 @@ internal static class XboxLiveBindingCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: Scope,
-            Output: "Once the unbind finishes, whether the game is unbound, then its binding; with --output json, the "
-                + "binding as 'xbox xbl binding get' writes it, including when the unbind failed. With --no-wait, the "
-                + "same as soon as the unbind starts. Nothing is written to stdout when the unbind is refused, its "
-                + "outcome is unknown, or the wait ends first.",
-            SafetyDetails: "Restores the game's own XBOX services configuration and XBOX title ID, so its builds must "
-                + "use its own title ID again. Also publishes the game's title-wide configuration, which every sandbox "
-                + "uses, RETAIL included, so its title-wide changes that were saved but not published go live. "
-                + "Requires --confirm (--yes, -y) or terminal confirmation. The request is sent once and never "
-                + "retried.",
+            Details: "The game goes back to its own configuration and XBOX title ID, so its builds must use that title "
+                + "ID again. Unbinding also publishes its title-wide configuration, which every sandbox uses, RETAIL "
+                + "included, so its saved title-wide changes go live. Ctrl+C stops waiting, not the unbind.",
+            Output: "Whether the game is unbound, then its binding, once the unbind finishes, or with --no-wait, once it "
+                + "starts. --output json writes the binding as binding get does.",
             Examples:
             [
-                "xbox xbl binding delete --store-id 9N0000000000",
-                "xbox xbl binding delete --store-id 9N0000000000 --timeout 10m",
+                new("Unbind a game", "xbox xbl binding delete --store-id 9N0000000000 --seller-id 1234567"),
+                new("Unbind a game, waiting up to 10 minutes", "xbox xbl binding delete --store-id 9N0000000000 --timeout 10m --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                GuideLink,
-                "Waits until the game shows unbound, or --timeout passes. XBOX services finish the unbind after "
-                    + "that, and refuse to bind the game until they do; a failure in that last part isn't reported. "
-                    + "Ctrl+C stops waiting; the unbind continues.",
-                "Exit codes: 0 unbound, or started with --no-wait; 1 not unbound; 2 the unbind failed; 3 the request "
-                    + "was sent, but its outcome is unknown; 4 the unbind started, but the wait ended before it "
-                    + "finished. After 3 or 4, check with the 'xbox xbl binding get' command that stderr shows.",
+                new(0, "Unbound, or started with --no-wait."),
+                new(1, "Not unbound: the request was rejected, or nothing was sent."),
+                new(2, "The unbind failed."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to check it."),
             ],
             Terminal: XboxLiveTerminalViews.Unbound,
             Table: BindingTable));
@@ -242,7 +228,7 @@ internal static class XboxLiveBindingCommandFactory
         var option = new Option<string>("--store-id")
         {
             HelpName = "id",
-            Description = $"{description} {XboxPartnerGameResolver.StoreIdFormat}",
+            Description = description,
             Required = true,
         };
         option.Validators.Add(XboxPartnerGameResolver.ValidateStoreId);
@@ -255,10 +241,10 @@ internal static class XboxLiveBindingCommandFactory
     {
         var noWait = new Option<bool>("--no-wait")
         {
-            Description = $"Return as soon as the {verb} starts, without waiting for it to finish.",
+            Description = $"Return once the {verb} starts.",
         };
         var timeout = TestAccountCommandFactory.CreateTimeoutOption($"the {verb} to finish");
-        var confirm = CreateConfirmOption($"Confirm the {verb} without prompting.");
+        var confirm = CreateConfirmOption($"{char.ToUpperInvariant(verb[0])}{verb[1..]} without asking first.");
         command.Options.Add(noWait);
         command.Options.Add(timeout);
         command.Options.Add(confirm);
@@ -277,8 +263,8 @@ internal static class XboxLiveBindingCommandFactory
     /// <param name="Activity">The change in progress, such as "Binding game 9N0000000000 to 1234ABCD".</param>
     /// <param name="Done">The finished state, such as "bound to 1234ABCD".</param>
     /// <param name="Finish">Given a read of the binding, the exit code once the change is over, or null.</param>
-    /// <param name="Warning">What the change does that its name doesn't say, written before it asks.</param>
-    /// <param name="Question">What it asks, such as "Bind game 9N0000000000 to 1234ABCD?".</param>
+    /// <param name="Rows">The game, and what the change does that its name doesn't say, written before it asks.</param>
+    /// <param name="Question">What it asks, such as <c>Bind game 9N0000000000?</c>.</param>
     /// <param name="NotDone">
     /// The message when the change is over without failing, but the game isn't <paramref name="Done"/>, which only a
     /// bind can be.
@@ -288,8 +274,8 @@ internal static class XboxLiveBindingCommandFactory
         string Activity,
         string Done,
         Func<XboxLiveBinding, int?> Finish,
-        string Warning,
-        string Question,
+        IReadOnlyList<StatusRow> Rows,
+        Line Question,
         string? NotDone = null)
     {
         /// <summary>The change as a row's label, such as <c>Bind</c>.</summary>
@@ -318,14 +304,15 @@ internal static class XboxLiveBindingCommandFactory
         string correlationId = Guid.NewGuid().ToString();
         bool confirmed = IsConfirmed(result, options.Confirm);
         // Ctrl+C at the prompt is a quiet 130 from CommandErrorBoundary, like every other prompt.
-        if (!await PlaytestCommandFactory.ConfirmAsync(
-            confirmed, dependencies.Prompt, change.Warning, change.Question, $"Game {storeId} wasn't {change.Done}.",
+        if (!await ChangeSteps.ConfirmAsync(
+            confirmed, dependencies.Prompt, change.Rows, change.Question, $"Game {storeId} wasn't {change.Done}.",
             cancellationToken))
         {
             return 1;
         }
 
         var sent = false;
+        var changing = Stopwatch.StartNew();
         XboxLiveBinding binding;
         try
         {
@@ -355,7 +342,7 @@ internal static class XboxLiveBindingCommandFactory
 
         if (change.Finish(binding) is { } exitCode)
         {
-            return Finish(result, storeId, change, binding, exitCode);
+            return Finish(result, storeId, change, binding, exitCode, changing.Elapsed);
         }
 
         if (result.GetValue(options.NoWait))
@@ -369,12 +356,12 @@ internal static class XboxLiveBindingCommandFactory
 
         return await WaitAsync(
             result, client, sellerId, storeId, change, TestAccountCommandFactory.ReadTimeout(result, options.Timeout),
-            check, dependencies, cancellationToken);
+            check, changing, dependencies, cancellationToken);
     }
 
     /// <summary>
-    /// Reads the binding until the change is over or the timeout passes. The wait runs on
-    /// <see cref="XboxPartnerPoller"/>, which retries reads that fail briefly.
+    /// Reads the binding until the change is over or the timeout passes, as a step that shows while it waits. The
+    /// wait runs on <see cref="XboxPartnerPoller"/>, which retries reads that fail briefly.
     /// </summary>
     private static async Task<int> WaitAsync(
         ParseResult result,
@@ -384,21 +371,21 @@ internal static class XboxLiveBindingCommandFactory
         Change change,
         TimeSpan timeout,
         string check,
+        Stopwatch changing,
         XboxPartnerJobDependencies dependencies,
         CancellationToken cancellationToken)
     {
         string waited = TestAccountCommandFactory.FormatDuration(timeout);
         string stillRunning = $"The {change.Verb} may still be running. Check it with: {check}";
         var log = StepLog.Start();
-        log.Write(StatusRow.Info("Wait", $"Up to {waited}", $"for game {storeId} to be {change.Done}"));
         XboxLiveBinding? last = null;
         int exitCode = 0;
         try
         {
-            bool finished;
-            using (RequestProgress.Start(change.Activity))
-            {
-                finished = await XboxPartnerPoller.PollAsync(
+            bool finished = await log.RunAsync(
+                change.Label,
+                change.Activity,
+                () => XboxPartnerPoller.PollAsync(
                     token => client.GetXboxLiveBindingAsync(sellerId, storeId, token),
                     binding =>
                     {
@@ -416,15 +403,20 @@ internal static class XboxLiveBindingCommandFactory
                     timeout,
                     dependencies.DelayAsync,
                     dependencies.GetUtcNow,
-                    cancellationToken);
-            }
+                    cancellationToken),
+                done => done
+                    ? null
+                    : StatusRow.Warning(change.Label, "Still running", $"Game {storeId} wasn't {change.Done} within {waited}"),
+                settleFailure: false,
+                waiting: XboxPartnerCommandSupport.ShowsJob(result)
+                    ? StatusRow.Info("Wait", $"Up to {waited}", $"for game {storeId} to be {change.Done}")
+                    : null);
 
             if (finished)
             {
-                return Finish(result, storeId, change, last!, exitCode);
+                return Finish(result, storeId, change, last!, exitCode, changing.Elapsed);
             }
 
-            log.Write(StatusRow.Warning(change.Label, "Still running", $"Game {storeId} wasn't {change.Done} within {waited}"));
             log.Note(stillRunning);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -444,13 +436,24 @@ internal static class XboxLiveBindingCommandFactory
         return NotFinishedExitCode;
     }
 
-    private static int Finish(ParseResult result, string storeId, Change change, XboxLiveBinding binding, int exitCode)
+    private static int Finish(
+        ParseResult result, string storeId, Change change, XboxLiveBinding binding, int exitCode, TimeSpan elapsed)
     {
-        Write(result, binding.RawResponse);
+        var terminal = OutputOptions.From(result).IsTerminal;
+        if (terminal)
+        {
+            ResultWriter.SetApart(Console.Error);
+        }
+
+        Write(result, binding.RawResponse, elapsed);
         var log = StepLog.Start();
         if (exitCode == 0)
         {
-            log.Write(StatusRow.Done(change.Label, $"Game {storeId} is {change.Done}"));
+            // The terminal format's result says the change is done, so only the other formats get a row for it.
+            if (!terminal)
+            {
+                log.Write(StatusRow.Done(change.Label, $"Game {storeId} is {change.Done}"));
+            }
         }
         else if (IsStatus(binding, "Failed"))
         {

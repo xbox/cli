@@ -33,7 +33,7 @@ xbox auth login
 The CLI shows the account you signed in as:
 
 ```text
-✓ Signed in   dev@nodpublishers.com
+● Signed in   dev@nodpublishers.com
   Expires     Dec 1, 2026 19:45 UTC
 ```
 

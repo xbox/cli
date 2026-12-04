@@ -18,6 +18,12 @@ internal static class XboxPartnerErrorGuidance
     /// <summary>The problem <c>code</c> of a 404 for a Store ID the seller has no game with, on the package and playtest routes.</summary>
     internal const string GameNotFoundCode = "game_not_found";
 
+    /// <summary>
+    /// The problem <c>code</c> of a 403 for a seller the signed-in account can't use: one it doesn't belong to, or,
+    /// on some routes, one the service can't act in for it yet.
+    /// </summary>
+    internal const string SellerNotAuthorizedCode = "identity_override_not_authorized";
+
     /// <summary>Whether <paramref name="exception"/> is a <c>game_not_found</c> rather than a missing package or playtest.</summary>
     internal static bool IsGameNotFound(XboxPartnerApiException exception) =>
         exception.StatusCode == HttpStatusCode.NotFound
@@ -67,6 +73,8 @@ internal static class XboxPartnerErrorGuidance
                 + $"'{CliIdentity.CommandName} auth status' to see the identity in use.",
             HttpStatusCode.Unauthorized =>
                 $"Authentication failed. Run '{CliIdentity.CommandName} auth login' and retry.",
+            HttpStatusCode.Forbidden when IsSellerRefusal(exception) =>
+                DescribeSellerRefusal(exception),
             HttpStatusCode.Forbidden =>
                 "The authenticated user or CLI application is not authorized for this request.",
             HttpStatusCode.Conflict =>
@@ -107,6 +115,23 @@ internal static class XboxPartnerErrorGuidance
 
     internal static bool IsRateLimited(string? responseBody) =>
         Commands.TestAccountCommandFactory.ReadProblemString(responseBody, "code") == RateLimitedCode;
+
+    private static bool IsSellerRefusal(XboxPartnerApiException exception) =>
+        Commands.TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") == SellerNotAuthorizedCode;
+
+    /// <summary>
+    /// Explains an <c>identity_override_not_authorized</c>, naming the seller the failed request sent: in the seller
+    /// header, or as the <c>sellerId</c> query parameter.
+    /// </summary>
+    private static string DescribeSellerRefusal(XboxPartnerApiException exception)
+    {
+        string? sellerId = exception.SellerId
+            ?? System.Web.HttpUtility.ParseQueryString(exception.RequestUri.Query)["sellerId"];
+        string seller = string.IsNullOrWhiteSpace(sellerId) ? "that seller" : $"seller {sellerId}";
+        return Output.TerminalText.SingleLine(
+            $"Your account can't use {seller}. Check --seller-id, XBOX_SELLER_ID, or the seller saved with "
+            + $"'{CliIdentity.CommandName} context set', and find your sellers with '{CliIdentity.CommandName} seller list'.");
+    }
 
     /// <summary>A 429's <c>Retry-After</c> wait, rounded up to whole seconds and at least one.</summary>
     internal static long? RetryAfterSeconds(XboxPartnerApiException exception) =>

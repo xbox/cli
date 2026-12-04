@@ -27,17 +27,17 @@ internal static class CloudScriptClassicCommandFactory
     {
         var command = new Command(
             "classic",
-            "Manage legacy PlayFab-hosted JavaScript Cloud Script revisions and versions");
+            "Manage Classic CloudScript, the JavaScript PlayFab hosts");
 
         // revision: a revision is the unit of Cloud Script content, so get/create/publish hang
         // off it rather than sitting bare on `classic`.
-        var revision = new Command("revision", "Manage Cloud Script revisions.");
+        var revision = new Command("revision", "Get, create, and publish Classic CloudScript revisions");
         revision.Subcommands.Add(CreateGetRevisionCommand());
         revision.Subcommands.Add(CreateUpdateCommand());
         revision.Subcommands.Add(CreatePublishCommand());
         command.Subcommands.Add(revision);
 
-        var version = new Command("version", "Inspect Cloud Script versions.");
+        var version = new Command("version", "List Classic CloudScript versions");
         version.Subcommands.Add(CreateListVersionsCommand());
         command.Subcommands.Add(version);
 
@@ -48,15 +48,15 @@ internal static class CloudScriptClassicCommandFactory
     {
         var versionOption = new Option<int?>("--version")
         {
-            Description = "Version number (defaults to latest)",
+            Description = "Version. Default: the latest.",
         };
 
         var revisionOption = new Option<int?>("--revision")
         {
-            Description = "Revision number (defaults to latest)",
+            Description = "Revision of that version. Default: the latest.",
         };
 
-        var command = new Command("get", "Get the contents of a specific Cloud Script revision")
+        var command = new Command("get", "Get a Classic CloudScript revision and its files")
         {
             versionOption,
             revisionOption,
@@ -74,7 +74,8 @@ internal static class CloudScriptClassicCommandFactory
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetCloudScriptRevisionPath],
             Output: "The revision's version and number, whether it's published, when it was created, and its files. "
-                + "--output json writes the response as JSON, with each file's contents.",
+                + "--output json writes Version, Revision, IsPublished, CreatedAt, and Files, each with its Filename "
+                + "and FileContents.",
             Terminal: TerminalView.Record(
                 new TerminalField("Revision", string.Empty, RevisionName, Subject: true),
                 new TerminalField("Published", nameof(GetCloudScriptRevisionResult.IsPublished)),
@@ -82,8 +83,8 @@ internal static class CloudScriptClassicCommandFactory
                 new TerminalField("Files", nameof(GetCloudScriptRevisionResult.Files), FileNames)),
             Examples:
             [
-                "xbox playfab cloudscript classic revision get",
-                "xbox playfab cloudscript classic revision get --version 1 --revision 2",
+                new("Get the latest revision", "xbox playfab cloudscript classic revision get"),
+                new("Get revision 2 of version 1", "xbox playfab cloudscript classic revision get --version 1 --revision 2"),
             ]));
     }
 
@@ -112,7 +113,7 @@ internal static class CloudScriptClassicCommandFactory
 
     private static Command CreateListVersionsCommand()
     {
-        var command = new Command("list", "List all Cloud Script versions and their revision info");
+        var command = new Command("list", "List Classic CloudScript versions and their published and latest revisions");
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
@@ -132,7 +133,7 @@ internal static class CloudScriptClassicCommandFactory
             Terminal: TerminalView.List(table, "version"),
             Examples:
             [
-                "xbox playfab cloudscript classic version list --output table",
+                new("List the versions as a table", "xbox playfab cloudscript classic version list --output table"),
             ],
             Table: table));
     }
@@ -158,16 +159,16 @@ internal static class CloudScriptClassicCommandFactory
     {
         var fileOption = new Option<string>("--file")
         {
-            Description = "Path to the JavaScript file to upload as a new Cloud Script revision",
+            Description = "JavaScript file to upload.",
             Required = true,
         };
 
         var publishOption = new Option<bool>("--publish")
         {
-            Description = "Immediately publish the new revision after uploading",
+            Description = "Publish the new revision.",
         };
 
-        var command = new Command("create", "Upload a new Cloud Script revision from a local file")
+        var command = new Command("create", "Upload a JavaScript file as a new Classic CloudScript revision")
         {
             fileOption,
             publishOption,
@@ -184,20 +185,18 @@ internal static class CloudScriptClassicCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdateCloudScriptPath],
-            Output: "The new revision's version and number, and whether it's published. "
-                + "--output json writes the response as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Details: "With --publish, the new revision is live for players at once.",
+            Output: "The new revision's version and number, which revision publish takes, and whether it's published. "
+                + "--output json writes Version and Revision.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Created",
-                RevisionName(context.Payload).In(StyleNames.GridValueSubject),
+                RevisionName(context.Payload),
                 context.ParseResult?.GetValue(publishOption) == true ? "Published" : "Not published")),
             Examples:
             [
-                "xbox playfab cloudscript classic revision create --file main.js --playfab-title-id ABC123",
-                "xbox playfab cloudscript classic revision create --file main.js --publish --playfab-title-id ABC123",
-            ],
-            SafetyDetails:
-                "The new revision is created unpublished unless --publish is passed, which makes " +
-                "it live for players immediately."));
+                new("Upload a revision to review before you publish it", "xbox playfab cloudscript classic revision create --file main.js --playfab-title-id ABC123"),
+                new("Upload a revision and make it live", "xbox playfab cloudscript classic revision create --file main.js --publish --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>
@@ -237,17 +236,17 @@ internal static class CloudScriptClassicCommandFactory
     {
         var versionOption = new Option<int>("--version")
         {
-            Description = "Version number to publish",
+            Description = "Version whose published revision to set.",
             Required = true,
         };
 
         var revisionOption = new Option<int>("--revision")
         {
-            Description = "Revision number to make the published revision",
+            Description = "Revision to publish.",
             Required = true,
         };
 
-        var command = new Command("publish", "Set the published revision for a Cloud Script version")
+        var command = new Command("publish", "Make a Classic CloudScript revision the published one for its version")
         {
             versionOption,
             revisionOption,
@@ -264,8 +263,9 @@ internal static class CloudScriptClassicCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [SetPublishedRevisionPath],
-            Output: "The revision now published. --output json writes the response, which is empty, as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Details: "The revision is live for players at once.",
+            Output: "The revision now published. --output json writes the response, which is empty.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Published",
                 Line.Styled(
                     context.ParseResult is { } parseResult
@@ -275,10 +275,8 @@ internal static class CloudScriptClassicCommandFactory
                 "Live for players")),
             Examples:
             [
-                "xbox playfab cloudscript classic revision publish --version 1 --revision 3 --playfab-title-id ABC123",
-            ],
-            SafetyDetails:
-                "The named revision becomes live for players as soon as the call succeeds."));
+                new("Publish revision 3 of version 1", "xbox playfab cloudscript classic revision publish --version 1 --revision 3 --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>

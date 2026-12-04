@@ -43,8 +43,13 @@ public class ParsingFuzzTests
     [FuzzProperty]
     public bool EntityOptionsResolve_NeverThrows_AndReturnsAnEntityOrAnError(AdversarialText entity)
     {
-        var resolution = EntityOptions.Resolve(
-            entity.Value, null, null, EntityRequirement.Required, () => "ABC123");
+        // The parser refuses what Validate refuses, so Resolve only sees what it accepts.
+        if (EntityOptions.Validate(entity.Value, null, null, EntityRequirement.Required) is { } error)
+        {
+            return error.Length > 0;
+        }
+
+        var resolution = EntityOptions.Resolve(entity.Value, null, null, () => "ABC123");
 
         // A required entity always resolves to a usable entity or explains why it can't.
         return resolution.Error is { Length: > 0 }

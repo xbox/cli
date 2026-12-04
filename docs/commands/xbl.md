@@ -112,8 +112,11 @@ with `--scid`, or its XBOX title ID with `--title-id`, but not both. With neithe
   changes it for all of them. At a terminal, the CLI lists the bound titles and asks first;
   without one, it fails. `--allow-shared-configuration` skips the question. A write by
   `--scid` doesn't ask.
-- `config save`, `config restore`, and `config publish` write the seller and SCID they used to stderr, and so do
-  `global-storage upload` and `delete` by `--title-id`. Read commands do with `--verbose`.
+- `config save`, `config restore`, and `config publish` name the seller and SCID they used in a
+  `Target` row of their result. The row is on stderr instead with `--output json` or `table`, or when
+  the request fails, its outcome is unknown, or a publish's wait ends before the publish finishes.
+  `global-storage upload` and `delete` by `--title-id` name them on stderr before they send. Read
+  commands do with `--verbose`.
 
 These commands save a title ID, then use it to read, download, and validate that title's
 configuration in XDKS.1. The last one names the title with `--title-id` instead:
@@ -736,11 +739,10 @@ fails; pass `--force` to save over those changes, or `--etag` to supply an ETag 
 | `--output <format>` | No | `terminal` (default), `json`, `json-compact`, or `table` with `SCOPE`, `SANDBOX`, `VALIDATE ONLY`, `CAN COMMIT`, `COMMITTED`, `FILES`, and `ETAG FILE` columns. |
 
 A save puts the documents in the draft. Players and test accounts see them only after
-[`config publish`](#config-publish). After a save, stderr says where the documents went and
-what to run next:
+[`config publish`](#config-publish). After a save, stderr shows what to run next:
 
 ```text
-Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1' to publish it.
+· Next        xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1
 ```
 
 The suggested command keeps the save's seller and its sign-in and profile options, such as
@@ -849,12 +851,11 @@ leaves them alone, and stderr names any that differ.
 
 Restore saves only the documents that differ from the draft. It saves with the draft's ETag, so
 if someone saves to the draft first, the save fails and nothing changes; run the command again.
-After a save, stderr says where the documents went, and ends with the command that undoes the
-restore:
+After a save, stderr shows what to run next, and ends with the command that undoes the restore:
 
 ```text
-                Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --seller-id 1234567' to publish it.
-                Undo: xbox xbl config restore --version 55 --seller-id 1234567 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017.xml
+· Next        xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --seller-id 1234567
+              Undo: xbox xbl config restore --version 55 --seller-id 1234567 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017.xml
 ```
 
 A document the restore adds, because the draft doesn't have it, can't be undone: a save can't
@@ -1059,6 +1060,7 @@ $ xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox
 ! RETAIL is live: players see the change when the publish finishes.
 ! Publishing from CERT first replaces RETAIL's working documents that have the same names.
 ! Publishing from CERT to RETAIL replaces RETAIL's global title storage files with CERT's. Files with the same path are overwritten, files only CERT holds are added, and files only RETAIL holds are deleted. Deleted files can't be recovered.
+
 ? Confirm     Publish to RETAIL?          [y/N]
 ```
 
@@ -1081,7 +1083,6 @@ doesn't have yet:
 ```console
 $ xbox xbl config publish --title-id 1234ABCD --source-sandbox-id CERT --sandbox-id RETAIL --validate-only
 ! Publishing from CERT to RETAIL replaces RETAIL's global title storage files with CERT's. Files with the same path are overwritten, files only CERT holds are added, and files only RETAIL holds are deleted. Deleted files can't be recovered.
-· Target      SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  seller 1234567 (only authorized seller) · title 1234ABCD
 ! This publish would add 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements can't be removed, and their unlock rules and gamerscore can't change.
 ```
 
@@ -1144,11 +1145,12 @@ and includes it in the [confirmation](#confirmation) question:
 
 #### Waiting and exit codes
 
-Once the publish starts, the command writes its job ID to stderr, and checks the destination's
-last publish, as [`config status`](#config-list-and-config-status) reports it, every 10 seconds
-until the job finishes. When it finishes, stdout says how the publish ended, the source and its
+Once the publish starts, the command checks the destination's last publish, as
+[`config status`](#config-list-and-config-status) reports it, every 10 seconds until the job
+finishes. When it finishes, stdout says how the publish ended, the source and its
 version, and the job ID. With `--output json`, stdout is the publish result with `Status` set to
-`Success` or `Failed`, and `StatusMessage` set to the service's message about it.
+`Success` or `Failed`, and `StatusMessage` set to the service's message about it. Unless the
+publish finishes, stderr shows the job ID.
 
 `--timeout` sets how long to wait: 5 minutes unless you pass it, and at most 7 days. Ctrl+C
 stops waiting, and the publish continues on the service. With `--no-wait`, the command writes
@@ -1239,7 +1241,7 @@ xbox xbl config publish --scope title --validate-only
 Validate a publish of the seller account's configuration without publishing:
 
 ```bash
-xbox xbl config publish --scope account --seller-id 1234567 --validate-only
+xbox xbl config publish --scope account --validate-only
 ```
 
 Publish the seller account's latest working configuration:

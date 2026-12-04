@@ -129,7 +129,7 @@ public class MpsTerminalOutputTests
         var (exitCode, stdout) = await RunAsync("{}", "build", "delete", "--body", "{}", "--confirm");
 
         Assert.Equal(0, exitCode);
-        Assert.Equal(Lines("✓ Deleted     Build"), stdout);
+        Assert.Equal(Lines("● Deleted     Build"), stdout);
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public class MpsTerminalOutputTests
 
         ResultWriter.Write("""{"AssetName":"gameserver.zip","Status":"Uploaded"}""", output, stdout, TextWriter.Null, envelope: false);
 
-        Assert.Equal(Lines("✓ Uploaded    gameserver.zip"), stdout.ToString());
+        Assert.Equal(Lines("↑ Uploaded    gameserver.zip"), stdout.ToString());
     }
 
     private static TerminalView GetLeafTerminal(params string[] path)

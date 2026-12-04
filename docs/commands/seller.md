@@ -11,11 +11,10 @@ description: List the Partner Center sellers available to the signed-in develope
 xbox seller list --output table
 ```
 
-Save the ID of the one you use with [`xbox context set seller-id <id>`](context.md), so later
-commands use it:
+Save the ID of the one you use with [`xbox context set`](context.md), so later commands use it:
 
 ```bash
-xbox context set seller-id 1234567
+xbox context set seller-id <SELLER_ID>
 ```
 
 If you belong to several sellers and one is missing, see

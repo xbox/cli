@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Services;
@@ -50,7 +49,7 @@ public class AuthenticationServiceLoginTests
     public async Task AcquireTokenSilentAsync_WithMoreThanOneCachedAccount_RefusesToPickOne()
     {
         var mockApp = CreateMockApplication(CreateAccount("personal", "tenant-a"), CreateAccount("work", "tenant-b"));
-        var auth = new AuthenticationService(CreateAuthConfig(), mockApp.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), mockApp.Object);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => auth.AcquireTokenSilentAsync(CancellationToken.None));
 
@@ -60,7 +59,7 @@ public class AuthenticationServiceLoginTests
     private sealed class BrowserlessAuthenticationService(
         IPublicClientApplication app,
         Func<Task<AuthenticationResult>> signIn)
-        : AuthenticationService(CreateAuthConfig(), app)
+        : AuthenticationService(TestSettings.SignIn(), app)
     {
         protected override Task<AuthenticationResult> AcquireTokenInteractiveAsync(
             CancellationToken cancellationToken) => signIn();
@@ -85,13 +84,4 @@ public class AuthenticationServiceLoginTests
         mockApp.Setup(app => app.RemoveAsync(It.IsAny<IAccount>())).Returns(Task.CompletedTask);
         return mockApp;
     }
-
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
 }

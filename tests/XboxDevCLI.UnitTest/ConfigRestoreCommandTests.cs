@@ -12,6 +12,7 @@ using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -94,7 +95,7 @@ public sealed class ConfigRestoreCommandTests
 
         Assert.Contains("Not restored: dataplatformconfig.xml. Title documents are saved in the title's draft, so restoring the XDKS.1 draft doesn't change them.", stderr, StringComparison.Ordinal);
         Assert.Contains("Kept in the draft: sets.xml. Version 48 doesn't have it, and a save can't remove a document.", stderr, StringComparison.Ordinal);
-        Assert.Contains("Saved to the XDKS.1 draft. Not published yet.", stderr, StringComparison.Ordinal);
+        Assert.Contains("· Next | xbox xbl config publish", StepRowText.Flat(stderr), StringComparison.Ordinal);
         Assert.EndsWith($"Undo: {Undo55All}{Environment.NewLine}", stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Can't be undone", stderr, StringComparison.Ordinal);
     }
@@ -116,7 +117,7 @@ public sealed class ConfigRestoreCommandTests
         Assert.Equal(["sets.xml"], Strings(json.RootElement.GetProperty("kept")));
         Assert.False(json.RootElement.TryGetProperty("undo", out _));
         Assert.Contains("Kept in the draft: sets.xml.", stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("Saved to", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("· Next", stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Undo:", stderr, StringComparison.Ordinal);
     }
 
@@ -193,6 +194,15 @@ public sealed class ConfigRestoreCommandTests
         Assert.False(json.RootElement.TryGetProperty("result", out _));
         Assert.Contains(
             "· Restore | Nothing to restore | The XDKS.1 draft already has version 55's documents", StepRowText.Flat(stderr), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheDraftsOwnVersion_IsHeadedAsUnchanged()
+    {
+        var (exitCode, stdout, _) = await RunAsync(new FakeService(), Request(55), OutputOptions.TerminalOutput(TerminalView.Rendered));
+
+        Assert.Equal(0, exitCode);
+        Assert.StartsWith("● Unchanged | Version 55 | Nothing to restore", StepRowText.Flat(stdout), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -275,7 +285,7 @@ public sealed class ConfigRestoreCommandTests
         Assert.Equal(["productdeveloper.xml", "dataplatformconfig.xml"], Strings(json.RootElement.GetProperty("restored")));
         string undo = $"{CliIdentity.CommandName} xbl config restore --version 60 --seller-id 12345 --scope title --scid {ScidText} --feature productdeveloper.xml --feature dataplatformconfig.xml";
         Assert.Equal(undo, json.RootElement.GetProperty("undo").GetString());
-        Assert.Contains("Saved to the title draft.", stderr, StringComparison.Ordinal);
+        Assert.Contains("· Next | xbox xbl config status --scope title", StepRowText.Flat(stderr), StringComparison.Ordinal);
         Assert.DoesNotContain("Not restored", stderr, StringComparison.Ordinal);
     }
 
@@ -516,7 +526,7 @@ public sealed class ConfigRestoreCommandTests
         JsonElement commit = Assert.Single(service.Bodies("commit"));
         Assert.Equal("1234ABCD", commit.GetProperty("titleId").GetString());
         Assert.Contains("is shared by 1 bound title: 1234ABCE.", stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("Saved to", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("· Next", stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -534,6 +544,36 @@ public sealed class ConfigRestoreCommandTests
         Assert.Contains("Undo: ", stderr, StringComparison.Ordinal);
         Assert.Contains("--title-id 1234ABCD --sandbox-id XDKS.1", stderr, StringComparison.Ordinal);
     }
+    [Fact]
+    public async Task ARestoreByTitleId_ConfirmedForSharedConfiguration_NamesTheTargetInTheResult()
+    {
+        var service = new FakeService { SharedConfiguration = true };
+        var confirm = new TerminalPrompt(() => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var (exitCode, stdout, stderr) = await RunAsync(
+            service,
+            Request(48) with { Scid = null, TitleId = "1234ABCD" },
+            OutputOptions.TerminalOutput(TerminalView.Rendered),
+            sharedConfirmation: confirm);
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("Target", stderr, StringComparison.Ordinal);
+        Assert.Contains($"Target | SCID {ScidText} | seller 12345 · title 1234ABCD", StepRowText.Flat(stdout), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARestoreByTitleId_ThatDoesntAsk_NamesTheTargetInTheResult()
+    {
+        var service = new FakeService();
+
+        var (exitCode, stdout, stderr) = await RunAsync(
+            service, Request(48) with { Scid = null, TitleId = "1234ABCD" }, OutputOptions.TerminalOutput(TerminalView.Rendered));
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains($"Target | SCID {ScidText} | seller 12345 · title 1234ABCD", StepRowText.Flat(stdout), StringComparison.Ordinal);
+        Assert.DoesNotContain("Target", stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task WithNoSellerGiven_TheUndoNamesTheSellerTheSaveUsed()
     {

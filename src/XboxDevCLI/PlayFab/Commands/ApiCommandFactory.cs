@@ -55,12 +55,12 @@ internal static class ApiCommandFactory
 
         var bodyOption = new Option<string?>("--body")
         {
-            Description = "The operation's JSON request object (inline). Defaults to {} if neither --body nor --body-file is provided.",
+            Description = "The operation's JSON request object. Default: {}.",
         };
 
         var bodyFileOption = new Option<string?>("--body-file")
         {
-            Description = "Path to a file containing the JSON request object, or - to read UTF-8 from stdin until EOF.",
+            Description = "File holding the JSON request object, or - for stdin.",
         };
 
         var command = new Command("api", "Call any PlayFab API endpoint directly")
@@ -81,39 +81,38 @@ internal static class ApiCommandFactory
 
         // The path is an argument, so there is no effect to state in advance. Saying so is more
         // use than saying nothing: this is the one command that can reach any operation in the
-        // API, including the Delete and Shutdown paths the runtime gate gets involved in, and it
+        // API, including the destructive paths the runtime gate gets involved in, and it
         // is the command an agent exploring the surface is most likely to reach for. It can reach
         // either PlayFab endpoint; preparation narrows the warning to the one its path goes to.
         command.Calls(ServiceEndpoints.PlayFab | ServiceEndpoints.PlayFabStudio);
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.DependsOnApiPath,
-            Scope: "Any PlayFab API operation on the selected title, or, for /Studio/* operations, on the "
-                + "studio the request names, with no title needed. The CLI calls with your Entra ID "
-                + "credentials in place of a title secret key or title entity token, so operations "
-                + "that accept only player or game-server entity tokens aren't authorized.",
-            Output: "The response's data, indented, to read. --output json writes the PlayFab response envelope "
-                + "({code, status, data}) as JSON, and --data-only with it writes only data. Errors go to stderr "
-                + "with exit code 1. --output table isn't available.",
+            Details: "Calls the operation on the selected title, or for /Studio/* operations, on the "
+                + "studio the request names. Operations whose names don't start with Get, List, or "
+                + "Search change something. Delete and Shutdown operations ask first, and so do a few others "
+                + "that remove or replace something, such as UpdateBuildRegions. The CLI calls "
+                + "with your Microsoft Entra ID credentials in place of a title secret key or title "
+                + "entity token, so operations that accept only player or game server entity tokens "
+                + "aren't authorized.",
+            Output: "The response's data, indented. --output json writes the PlayFab response envelope: "
+                + "code, status, and data. --data-only with it writes only data.",
             Terminal: TerminalView.Json,
             // Read-only operations with no dedicated command, and no inline JSON, which Windows
             // PowerShell 5.1 and cmd don't pass through intact.
             Examples: [
-                "xbox playfab api /Catalog/GetCatalogConfig",
-                "xbox playfab api /Match/ListMatchmakingQueues --data-only --output json-compact",
-                "xbox playfab api /Catalog/SearchItems --body-file search.json",
+                new("Read the title's catalog configuration", "xbox playfab api /Catalog/GetCatalogConfig"),
+                new("List matchmaking queues as one line of JSON", "xbox playfab api /Match/ListMatchmakingQueues --data-only --output json-compact"),
+                new("Search catalog items, with the request in a file", "xbox playfab api /Catalog/SearchItems --body-file search.json"),
             ],
             LearnMore: [
-                "Find operations, request and response schemas, and required fields in",
-                "PlayFab's documentation:",
+                "Operations, and their request and response schemas, are in PlayFab's docs:",
                 $"  REST API reference: {RestReferenceUrl}",
                 "  Swagger specs:",
                 $"    {SwaggerSpecsUrl}",
-                "Spec files are named for API groups, not path segments, so search their",
-                "paths: /Catalog is in Economy.swagger.json, and /Match is in",
-                "Multiplayer.swagger.json.",
-                "An operation's security field names the credential it accepts, or None if it",
-                "needs none. The CLI stands in for SecretKey and a title EntityToken, not a",
-                "player SessionTicket.",
+                "Spec files are named for API groups, not path segments: /Catalog is in",
+                "Economy.swagger.json, and /Match is in Multiplayer.swagger.json.",
+                "An operation's security field names the credential it accepts. The CLI",
+                "stands in for SecretKey and a title EntityToken, not a player SessionTicket.",
             ]));
     }
 }

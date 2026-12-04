@@ -27,7 +27,7 @@ internal static class StatusCommandFactory
     /// <summary><see cref="Create()"/> with the sign-in service supplied, for tests.</summary>
     internal static Command Create(Func<ParseResult, AuthenticationService> authFactory)
     {
-        var command = new Command("status", "Show authentication status");
+        var command = new Command("status", "Show the signed-in account and when its token expires");
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
@@ -105,10 +105,14 @@ internal static class StatusCommandFactory
             .FormatsErrors(FormatError, FormatJsonError)
             .WithMetadata(new CommandMetadata(
                 Output:
-                    "The signed-in account, its tenant, and when its token expires, or the service "
-                    + "principal in a service-principal mode. --output json writes a JSON object with "
-                    + "signedIn and the account's or principal's details.",
-                Examples: ["xbox auth status", "xbox auth status --output json"],
+                    "The signed-in account, its tenant, and when its token expires, or the service principal in a "
+                    + "service-principal mode. --output json writes signedIn, username, tenantId, tokenExpiresAt, and "
+                    + "scopes; in a service-principal mode, authenticationMode, appId, objectId, and roles replace username.",
+                Examples:
+                [
+                    new("Show who is signed in", "xbox auth status"),
+                    new("Show the status as JSON", "xbox auth status --output json"),
+                ],
                 Terminal: TerminalView.Rendered));
     }
 

@@ -17,6 +17,31 @@ namespace XboxDevCLI.Tests;
 /// </summary>
 public sealed partial class DocumentedCommandsTests
 {
+    /// <summary>Each command's Help links to a page of the docs that exists.</summary>
+    [Fact]
+    public void EveryCommandsHelpLinksToADocsPageThatExists()
+    {
+        var root = Program.BuildRootCommand();
+        var repository = RepositoryRoot();
+        var docs = Path.Combine(repository, "docs", "public");
+        if (!Directory.Exists(docs))
+        {
+            docs = Path.Combine(repository, "docs");
+        }
+
+        var missing = Walk(root)
+            .Where(command => !command.Hidden)
+            .Select(command => (command.Name, Page: XboxDevCLI.CommandLine.CommandHelpWriter.GetDocumentationPage(root, command)))
+            .Where(entry => !File.Exists(Path.Combine(docs, entry.Page + ".md")))
+            .Select(entry => $"{entry.Name}: {entry.Page}.md")
+            .ToArray();
+
+        Assert.Empty(missing);
+
+        static IEnumerable<Command> Walk(Command command) =>
+            command.Subcommands.SelectMany(subcommand => (Command[])[subcommand, .. Walk(subcommand)]);
+    }
+
     [Fact]
     public void EveryDocumentedCommandAndOptionExists()
     {

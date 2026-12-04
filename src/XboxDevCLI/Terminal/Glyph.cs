@@ -9,10 +9,10 @@ namespace XboxDevCLI.Terminal;
 /// </summary>
 internal sealed record Glyph(string Unicode, string Ascii, string Style)
 {
-    /// <summary>A fact that needed no check, such as the context a command used.</summary>
+    /// <summary>A note beside the steps, such as where a value came from or what to run next.</summary>
     internal static Glyph Info { get; } = new("·", "-", StyleNames.StatusInfo);
 
-    /// <summary>A step that passed.</summary>
+    /// <summary>A step that passed, or a part of the change that's settled, such as the game it acts on.</summary>
     internal static Glyph Done { get; } = new("✓", "+", StyleNames.StatusDone);
 
     /// <summary>A question waiting for an answer.</summary>
@@ -20,6 +20,12 @@ internal sealed record Glyph(string Unicode, string Ascii, string Style)
 
     /// <summary>The state an operation ended in, which heads its result.</summary>
     internal static Glyph Outcome { get; } = new("●", "*", StyleNames.StatusOutcome);
+
+    /// <summary>The head of a download's result, in place of <see cref="Outcome"/>.</summary>
+    internal static Glyph Download { get; } = new("↓", "v", StyleNames.StatusOutcome);
+
+    /// <summary>The head of an upload's result, in place of <see cref="Outcome"/>.</summary>
+    internal static Glyph Upload { get; } = new("↑", "^", StyleNames.StatusOutcome);
 
     /// <summary>A step that passed with something to review.</summary>
     internal static Glyph Warning { get; } = new("!", "!", StyleNames.StatusWarning);

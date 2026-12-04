@@ -135,6 +135,23 @@ public class XboxPartnerErrorGuidanceTests
         Assert.Equal("Seller id has an invalid format.", parts.Detail);
     }
 
+    [Fact]
+    public void Describe_ASellerTheAccountCantUse_NamesTheSellerInTheQuery()
+    {
+        var parts = XboxPartnerErrorGuidance.DescribeParts(
+            CreateException(
+                HttpStatusCode.Forbidden,
+                """{"status":403,"detail":"Not one of your sellers.","code":"identity_override_not_authorized"}""",
+                new Uri("https://gateway.example/xboxpartner/v1/audiences?sellerId=7654321")),
+            isAutomation: false);
+
+        Assert.Equal(
+            "Your account can't use seller 7654321. Check --seller-id, XBOX_SELLER_ID, or the seller saved with "
+            + "'xbox context set', and find your sellers with 'xbox seller list'.",
+            parts.Diagnosis);
+        Assert.Equal("Not one of your sellers.", parts.Detail);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

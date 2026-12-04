@@ -45,39 +45,36 @@ internal static partial class XboxLiveWebServiceCommandFactory
         var webServiceId = new Option<string>("--web-service-id")
         {
             HelpName = "id",
-            Description = $"The ID of the web service the certificate is for. {WebServiceIdFormat}",
+            Description = "ID of the web service the certificate is for.",
             Required = true,
         };
         webServiceId.Validators.Add(ValidateGuid(id => $"Invalid --web-service-id '{id}'. {WebServiceIdFormat}"));
         var destination = new Option<string>("--dest")
         {
             HelpName = "file",
-            Description = "The new file to save the certificate and its private key to: .pfx or .p12, protected by a "
-                + "password, or, on macOS and Linux, .pem, unencrypted. With --public-key-file: .pem, .cer, or .crt, "
-                + "for the certificate alone. An existing file is never replaced, and its folders can't be symbolic "
-                + "links or junctions.",
+            Description = "New file to save the certificate and its private key in: .pfx or .p12, protected by a "
+                + "password, or .pem, unencrypted, on macOS and Linux. With --public-key-file, .pem, .cer, or .crt.",
             Required = true,
         };
         var sandbox = new Option<string?>("--sandbox-id")
         {
             HelpName = "id",
-            Description = "Limit the certificate to one sandbox, such as XDKS.1, RETAIL, CERT, or CERT.DEBUG. Default: "
-                + "every sandbox. XBOX_SANDBOX_ID and the sandbox saved with 'context set' aren't used.",
+            Description = "Limit the certificate to one sandbox, such as XDKS.1 or RETAIL. Default: every sandbox, "
+                + "even when one is saved in context.",
         };
         var passwordFile = new Option<string?>("--password-file")
         {
             HelpName = "file",
-            Description = "A file that holds the password for a .pfx or .p12 file, or - to read it from piped stdin. A "
-                + "single trailing line break is removed. Default: ask at the terminal.",
+            Description = "File holding the .pfx or .p12 file's password, or - for piped stdin. Default: ask at the "
+                + "terminal.",
         };
         var publicKeyFile = new Option<string?>("--public-key-file")
         {
             HelpName = "file",
-            Description = "Use your own key instead of one the CLI makes: a file that holds its 2048-bit RSA public "
-                + "key, in PEM or as the base64 key blob Partner Center's PowerShell script prints, or - to read it "
-                + "from stdin. A private key is refused.",
+            Description = "Certify your own 2048-bit RSA public key instead of making one: a PEM file, or the base64 "
+                + "key blob Partner Center's PowerShell script prints, or - for stdin.",
         };
-        var confirm = CreateConfirmOption("Create the certificate without asking first.");
+        var confirm = CreateConfirmOption("Create without asking first.");
         var command = new Command("create", "Create a certificate for a web service, and save it with its private key");
         seller.AddTo(command);
         command.Options.Add(webServiceId);
@@ -132,35 +129,23 @@ internal static partial class XboxLiveWebServiceCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: $"One web service of {Seller}.",
-            Output: "By default, the file it saved, then the web service, sandbox, thumbprint, and when the "
-                + "certificate expires. With --output json, a JSON object with webServiceId; sandbox, or null for every sandbox; thumbprint, the certificate's "
-                + "SHA-1 thumbprint; notAfter, when it expires; and file, where it's saved. Nothing is written to "
-                + "stdout, and no file is left, when the create is declined, refused, or its outcome is unknown.",
-            SafetyDetails: "Makes a 2048-bit RSA key on this computer, unless you pass --public-key-file, and sends only "
-                + "its public key. The certificate lets whoever has its private key call XBOX services as the web "
-                + "service for about 18 months, in every sandbox unless --sandbox-id limits it. Neither the CLI nor "
-                + "Partner Center can list or revoke it; if its key leaks, ask your developer account manager (DAM) to "
-                + "have XBOX revoke it, which takes about 20 minutes, and tokens already issued with it keep working "
-                + "for up to two weeks. Never replaces a file. Asks first at a terminal, and fails "
-                + "without --confirm (--yes, -y) otherwise. The request is sent once and never retried, and each run "
-                + "creates another certificate.",
+            Details: "Whoever has the private key can call XBOX services as the web service until the certificate "
+                + "expires, about 18 months later, even if the web service is deleted. Neither the CLI nor Partner "
+                + "Center can list or revoke it. Each run creates another certificate.",
+            Output: "The file it saved, then the web service, sandbox, thumbprint, and when the certificate expires. "
+                + "--output json writes webServiceId; sandbox, or null for every sandbox; thumbprint, the SHA-1 "
+                + "thumbprint; notAfter, when it expires; and file, where it's saved.",
             Examples:
             [
-                "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --dest nod-arena-matchmaker.pfx",
-                "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --dest nod-arena-matchmaker-xdks.pfx --sandbox-id XDKS.1 --password-file password.txt",
-                "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --public-key-file matchmaker-public.pem --dest nod-arena-matchmaker.cer",
+                new("Create a certificate for every sandbox", "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --dest nod-arena-matchmaker.pfx --seller-id 1234567"),
+                new("Create one for XDKS.1 only, with the password in a file", "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --dest nod-arena-matchmaker-xdks.pfx --sandbox-id XDKS.1 --password-file password.txt --seller-id 1234567"),
+                new("Certify your own public key", "xbox xbl web-service certificate create --web-service-id 11111111-2222-3333-4444-555555555555 --public-key-file matchmaker-public.pem --dest nod-arena-matchmaker.cer --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                GuideLink,
-                "If the web service's business partner is in the seller account's draft but not published, XBOX services "
-                    + "refuse security tokens for the certificate with business_partner_required. Check with "
-                    + "'xbox xbl config status --scope account', review the draft with "
-                    + "'xbox xbl config diff --scope account --lines', then publish it with "
-                    + "'xbox xbl config publish --scope account'.",
-                "Exit codes: 0 created and saved; 1 not created; 3 the request was sent, but its outcome is unknown. "
-                    + "After 3, run the command again to get a certificate: one created then can't be retrieved.",
+                new(0, "Created and saved."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. Run the command again: a certificate created then can't be retrieved."),
             ],
             Terminal: XboxLiveTerminalViews.CertificateCreated,
             Table: CertificateTable));
@@ -215,18 +200,28 @@ internal static partial class XboxLiveWebServiceCommandFactory
 
             // Ctrl+C at the prompt is a quiet 130 from CommandErrorBoundary, like every other prompt.
             atPrompt = true;
-            if (!await PlaytestCommandFactory.ConfirmAsync(
+            if (!await ChangeSteps.ConfirmAsync(
                 input.Confirmed,
                 dependencies.Prompt,
-                $"This creates a certificate for web service {input.WebServiceId:D}{OfSeller(input.SellerId)}, valid "
-                    + (input.Sandbox is null
-                        ? "in every sandbox, RETAIL included,"
-                        : $"only in {XboxPartnerCommandSupport.ForTerminal(input.Sandbox)}")
-                    + " for about 18 months. Whoever has its private key can call XBOX services as the web service "
-                    + "until it expires. Neither the CLI nor Partner Center can revoke it: if the key leaks, ask your "
-                    + "developer account manager (DAM) to have XBOX revoke it.",
-                "Create the certificate?",
-                "Canceled. No certificate was created.",
+                [
+                    StatusRow.Done("Web service", input.WebServiceId.ToString("D"), Seller(input.SellerId)),
+                    input.Sandbox is null
+                        ? StatusRow.Warning("Sandbox", "Every sandbox", "RETAIL included, for about 18 months")
+                        : string.Equals(input.Sandbox, "RETAIL", StringComparison.OrdinalIgnoreCase)
+                            ? StatusRow.Warning("Sandbox", input.Sandbox, "Only this one, for about 18 months")
+                            : StatusRow.Done("Sandbox", input.Sandbox, "Only this one, for about 18 months"),
+                    StatusRow.Warning(
+                        "Key",
+                        "Acts as the web service",
+                        "Whoever has the private key can call XBOX services as it, until it expires"),
+                    StatusRow.Warning(
+                        "Revoke",
+                        "Only by XBOX",
+                        "Neither the CLI nor Partner Center can. If the key leaks, ask your developer account "
+                            + "manager (DAM) to have XBOX revoke it"),
+                ],
+                ChangeSteps.Question("Create certificate", Path.GetFileName(input.Destination)),
+                "No certificate was created.",
                 cancellationToken))
             {
                 return 1;

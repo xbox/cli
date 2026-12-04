@@ -104,7 +104,7 @@ internal static class TestAccountTerminalViews
             return String(job, Camel(nameof(TestAccountJob.State))) switch
             {
                 var state when string.Equals(state, "succeeded", StringComparison.OrdinalIgnoreCase) =>
-                    StatusRow.Done(succeeded, batch, created),
+                    StatusRow.Outcome(succeeded, batch, created),
                 var state when string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase) =>
                     StatusRow.Failed("Failed", batch, created),
                 var state => StatusRow.Outcome(Capitalize(state ?? "Running"), batch, created),
@@ -149,7 +149,7 @@ internal static class TestAccountTerminalViews
             ]);
             var state = String(deletion, Camel(nameof(TestAccountBatchDeletion.State)));
             return string.Equals(state, "deleted", StringComparison.OrdinalIgnoreCase)
-                ? StatusRow.Done("Deleted", batch, detail)
+                ? StatusRow.Outcome("Deleted", batch, detail)
                 : StatusRow.Outcome(Capitalize(state ?? "Deleting"), batch, detail);
         },
         context => [StatusRow.Field("Job ID", TerminalValues.Text(context.Payload, Camel(nameof(TestAccountBatchDeletion.JobId))))]);
@@ -163,9 +163,9 @@ internal static class TestAccountTerminalViews
             var state = String(update, Camel(nameof(TestAccountBatchUpdate.State)));
             return state switch
             {
-                _ when string.Equals(state, "updated", StringComparison.OrdinalIgnoreCase) => StatusRow.Done("Updated", batch),
+                _ when string.Equals(state, "updated", StringComparison.OrdinalIgnoreCase) => StatusRow.Outcome("Updated", batch),
                 _ when string.Equals(state, "unchanged", StringComparison.OrdinalIgnoreCase) =>
-                    StatusRow.Info("Unchanged", batch, "Nothing needed to change"),
+                    StatusRow.Outcome("Unchanged", batch, "Nothing needed to change"),
                 _ => StatusRow.Outcome(Capitalize(state ?? "Updating"), batch),
             };
         },

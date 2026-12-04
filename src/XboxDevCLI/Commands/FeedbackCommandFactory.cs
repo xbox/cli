@@ -34,23 +34,27 @@ internal static class FeedbackCommandFactory
     internal static Command Create(FeedbackDependencies? dependencies = null)
     {
         dependencies ??= FeedbackDependencies.Default;
-        var command = new Command("feedback", "Open a CLI bug report with environment information");
+        var command = new Command("feedback", "Draft a bug report for the CLI, with your environment filled in");
         // Command aliases parse normally but are not listed by our Help renderer.
         command.Aliases.Add("report-issue");
         var noBrowser = new Option<bool>("--no-browser")
         {
-            Description = "Print the environment summary and issue URL without prompting or opening a browser.",
+            Description = "Print the summary and the draft's URL, without asking or opening a browser.",
         };
         command.Options.Add(noBrowser);
         command.WithMetadata(new CommandMetadata(
             Category: HelpCategory.Support,
             Safety: CommandSafety.ReadOnly,
-            Scope: "The running CLI and its OS and .NET runtime. No sign-in or title ID is required.",
-            Output: "The environment summary, a row each, then the prefilled GitHub issue URL on its own line. "
-                + "--output doesn't change it, and --output table is refused. The privacy notice, prompt, and "
-                + "browser status go to stderr.",
-            SafetyDetails: "Opens a draft only after you agree. Never submits an issue. Review the public report for sensitive information before submitting.",
-            Examples: ["xbox feedback", "xbox feedback --no-browser"],
+            Details:
+                "Asks before it opens the draft in your browser, and never submits an issue. Issues on GitHub " +
+                "are public.",
+            Output: "A summary of the CLI, OS, and .NET versions, then the draft's URL on its own line.",
+            WritesText: true,
+            Examples:
+            [
+                new("Draft a bug report in your browser", "xbox feedback"),
+                new("Print the draft's URL instead of opening it", "xbox feedback --no-browser"),
+            ],
             LearnMore: [ProjectLinks.NewIssue],
             Terminal: TerminalView.Rendered));
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>

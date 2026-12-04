@@ -44,7 +44,7 @@ than one game, they fail and list the games by name and Store ID. Before a chang
 game they found on stderr:
 
 ```text
-· Game        9N0000000000                Nod Arena · title 1234ABCD · seller 1234567
+✓ Game        Nod Arena                   title 1234ABCD (saved)
 ```
 
 With `--verbose`, a read shows it too, as `Using Store ID 9N0000000000 for title 1234ABCD ("Nod Arena").`
@@ -195,8 +195,9 @@ don't appear on the command line. So besides naming each value it filled in:
 
 - An operation whose target is the context value itself must have it on the command line.
   `/Admin/DeleteTitle` deletes the title, `playfab api-policy set --overwrite` replaces its
-  whole API access policy, and `playfab file delete --entity title` deletes the title's own
-  files, so each refuses a title from saved context or a variable, and prints the command to run
+  whole API access policy, `playfab mps container-registry credentials rollover` replaces its
+  registry credentials, and `playfab file delete --entity title` deletes the title's own files,
+  so each refuses a title from saved context or a variable, and prints the command to run
   instead:
 
   ```text

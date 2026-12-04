@@ -238,12 +238,12 @@ public class AudienceCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
             Lines(
-                "Name          Nod Arena testers",
-                "Type          User",
-                $"Audience ID   {Id}",
-                "Members       2 members",
-                "              dev@nodpublishers.com",
-                "              Tester@NodPublishers.com"),
+                "Name      Nod Arena testers",
+                "Type      User",
+                $"ID        {Id}",
+                "Members   2 members",
+                "          dev@nodpublishers.com",
+                "          Tester@NodPublishers.com"),
             result.Stdout);
     }
 
@@ -568,7 +568,7 @@ public class AudienceCommandTests
         Assert.Contains("--seller-id", result.Stdout);
         if (command == "get")
         {
-            Assert.Contains("stored member list", result.Stdout);
+            Assert.Contains("--members-only", result.Stdout);
         }
         else
         {
@@ -919,6 +919,25 @@ public class AudienceCommandTests
         Assert.Equal(HttpMethod.Patch, Assert.Single(handler.Requests).Method);
     }
 
+    [Fact]
+    public async Task CreatePrompt_ShowsTheAudienceBeforeAsking()
+    {
+        var file = MembersFile("dev@nodpublishers.com\nnew@nodpublishers.com"u8.ToArray());
+        var handler = Handler(Testers);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        var result = await InvokeAsync(
+            handler, ["audience", "create", "--name", "Nod Arena testers", "--members-file", file], interactive: true, input: "n");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(
+            Lines(
+                "✓ Audience    Nod Arena testers           User · 2 members",
+                string.Empty,
+                "? Confirm     Create \"Nod Arena testers\"?  [y/N] ✗ Confirm     Canceled                    No audience was created."),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
     [Theory]
     [InlineData("n", false)]
     [InlineData("y", true)]
@@ -926,16 +945,23 @@ public class AudienceCommandTests
     {
         var file = MembersFile("dev@nodpublishers.com\nnew@nodpublishers.com"u8.ToArray());
         var handler = Handler(Testers, Testers);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
         var result = await InvokeAsync(
             handler, ["audience", "update", Id, "--name", "Nod Arena beta testers", "--members-file", file, "--output", "json-compact"],
             interactive: true, input: answer);
 
         Assert.Equal(written ? 0 : 1, result.ExitCode);
-        var prompt = result.Stderr[..result.Stderr.IndexOf("Change this audience?", StringComparison.Ordinal)];
-        Assert.Contains("Renaming it from 'Nod Arena testers' to 'Nod Arena beta testers'.", prompt);
-        Assert.Contains("Replacing its 2 members with 2 members: 1 added, 1 removed.", prompt);
-        Assert.Contains("+ new@nodpublishers.com", prompt);
-        Assert.Contains("- Tester@NodPublishers.com", prompt);
+        var prompt = result.Stderr[..(result.Stderr.IndexOf("[y/N]", StringComparison.Ordinal) + "[y/N] ".Length)];
+        Assert.Equal(
+            Lines(
+                "✓ Audience    Nod Arena testers           User · 2 members",
+                "  Name        Nod Arena testers → Nod Arena beta testers",
+                "  Members     2 members → 2 members       1 added · 1 removed",
+                "              + new@nodpublishers.com",
+                "              - Tester@NodPublishers.com",
+                string.Empty,
+                "? Confirm     Update \"Nod Arena testers\"?  [y/N] "),
+            TestEnvironment.WithoutEndpointWarnings(prompt) + Environment.NewLine);
         Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
         if (written)
         {
@@ -962,8 +988,8 @@ public class AudienceCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"+ p{AudienceCommandFactory.MaxPromptedMembers - 1}@nodpublishers.com", result.Stderr);
         Assert.DoesNotContain($"p{AudienceCommandFactory.MaxPromptedMembers}@nodpublishers.com", result.Stderr);
-        Assert.Contains("+ ...and 2 more", result.Stderr);
-        Assert.Contains("Run with --dry-run to list every change.", result.Stderr);
+        Assert.Contains("+ 2 more | --dry-run lists every change", StepRowText.Flat(result.Stderr));
+        Assert.Contains($"Update audience {SecondId}?", result.Stderr);
         Assert.Single(handler.Requests);
     }
 
@@ -978,8 +1004,9 @@ public class AudienceCommandTests
         Assert.Contains(example, result.Stdout);
         Assert.Contains("--members-file <path>", result.Stdout);
         Assert.Contains("--confirm", result.Stdout);
-        Assert.Contains("customer groups Write", result.Stdout);
-        Assert.Contains("outcome is unknown", result.Stdout);
+        var help = string.Join(' ', result.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("customer groups Write", help);
+        Assert.Contains("outcome is unknown", help);
     }
 
     private static string MembersFile(byte[] contents)

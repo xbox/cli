@@ -127,7 +127,7 @@ public class RequestBodySizeLimitTests
         Assert.Equal(confirmed ? 0 : 1, result.ExitCode);
         if (confirmed)
         {
-            Assert.Empty(result.Stderr);
+            Assert.Contains("✓ Confirm     DeleteTitle on ", result.Stderr, StringComparison.Ordinal);
             Assert.Equal("{}", result.Handler.LastRequestBody);
         }
         else

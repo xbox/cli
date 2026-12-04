@@ -20,7 +20,7 @@ internal sealed class XboxLiveConfigurationTarget
     {
         _scid = new Option<Guid?>("--scid")
         {
-            Description = "Service configuration ID. Use this or --title-id; skips title context and lookup.",
+            Description = "Service configuration ID (SCID), instead of --title-id.",
         };
         _scid.Validators.Add(result =>
         {
@@ -31,7 +31,7 @@ internal sealed class XboxLiveConfigurationTarget
             }
         });
         _title = XboxPartnerCommandSupport.CreateTitleIdOption(
-            "XBOX title ID: one to eight hexadecimal digits from 00000001 through 7FFFFFFF, with optional 0x prefix. Reads of a bound title use the primary title's shared configuration; writes to a bound title need the primary's --scid.",
+            "XBOX title ID, such as 1234ABCD.",
             result => (applies?.Invoke(result) ?? true) && result.GetResult(_scid) is not { Implicit: false });
     }
 
@@ -68,11 +68,22 @@ internal sealed class XboxLiveConfigurationTarget
 
     /// <summary>
     /// Writes the configuration a request used, as a row such as
-    /// <c>· Target   SCID …   seller 1234567 · title 1234ABCD</c>.
+    /// <c>· Target   SCID …   seller 1234567 · title 1234ABCD</c>: a note beside the steps of a read, or, when
+    /// <paramref name="settled"/>, a part of a change that's settled before it asks or sends.
     /// </summary>
     public static void WriteResolved(
-        XboxLiveResolvedConfigurationTarget target, long? selectedSeller, TextWriter stderr) =>
-        new Terminal.StepLog(Terminal.TerminalStream.For(stderr)).Write(Terminal.StatusRow.Info(
+        XboxLiveResolvedConfigurationTarget target, long? selectedSeller, TextWriter stderr, bool settled = false) =>
+        new Terminal.StepLog(Terminal.TerminalStream.For(stderr)).Write(
+            Row(target, selectedSeller, settled ? Terminal.Glyph.Done : Terminal.Glyph.Info));
+
+    /// <summary>
+    /// The configuration a request used, as a row with <paramref name="glyph"/>, or as a field of a result when
+    /// it's null.
+    /// </summary>
+    public static Terminal.StatusRow Row(
+        XboxLiveResolvedConfigurationTarget target, long? selectedSeller, Terminal.Glyph? glyph = null) =>
+        Terminal.StatusRow.Of(
+            glyph,
             "Target",
             $"SCID {target.Scid:D}",
             Terminal.Line.Join([
@@ -84,7 +95,7 @@ internal sealed class XboxLiveConfigurationTarget
                 target.ResolvedTitleId is not null && target.ResolvedTitleId != target.TitleId
                     ? $"primary title {target.ResolvedTitleId}"
                     : null,
-            ])));
+            ]));
 
     public const string AllowSharedConfigurationOptionName = "--allow-shared-configuration";
 
@@ -93,9 +104,7 @@ internal sealed class XboxLiveConfigurationTarget
 
     public static Option<bool> CreateAllowSharedConfigurationOption() => new(AllowSharedConfigurationOptionName)
     {
-        Description =
-            "Change configuration that other titles are bound to, and share, by --title-id without asking. " +
-            "Default: false, which asks at a terminal and refuses otherwise. Writes by --scid aren't checked.",
+        Description = "Change configuration other titles are bound to without asking. Not checked with --scid.",
     };
 
     /// <summary>

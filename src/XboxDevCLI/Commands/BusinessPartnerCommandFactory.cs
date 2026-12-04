@@ -5,6 +5,7 @@ using System.CommandLine;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using static XboxDevCLI.Commands.XboxLiveCommandSupport;
 
 namespace XboxDevCLI.Commands;
@@ -15,23 +16,14 @@ namespace XboxDevCLI.Commands;
 /// </summary>
 internal static class BusinessPartnerCommandFactory
 {
-    private const string Scope =
-        "The business partners of the seller account selected by --seller-id, XBOX_SELLER_ID, or 'context set', "
-        + "or of your only seller.";
-
-    private const string RecordOutput =
-        "businessPartnerId; name, which is often empty for the default one; type, which decides the claims its "
-        + "relying parties can carry; and isDefault. They come from the account's draft, so they include changes "
-        + "not yet published.";
+    private const string RecordOutput = "businessPartnerId, name, type, and isDefault";
 
     private const string ReadPermission =
-        "Requires Partner Center's Relying parties Read or Business partners Read permission.";
+        "Needs Partner Center's Relying parties Read or Business partners Read permission.";
 
-    private const string WritePermission =
-        "Requires Partner Center's Relying parties Write or Business partners Write permission.";
-
-    private const string PublishNote =
-        "Saves to the account's draft. 'xbox xbl config publish --scope account' makes it live.";
+    private const string WriteDetails =
+        "xbox xbl config publish --scope account makes the account's draft live. Needs Partner Center's Relying "
+        + "parties Write or Business partners Write permission.";
 
     // Least privileged first, the order Partner Center offers them in.
     private static readonly string[] Types = ["Partner", "LegacyPartner", "LegacyAnonymized", "Legacy", "Internal"];
@@ -75,16 +67,15 @@ internal static class BusinessPartnerCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: Scope,
-            Output: "By default, a row per business partner with its name, type, whether it's the default, and its "
-                + "ID. With --output json, a JSON array of the business partners, the default one first, which is "
-                + "empty until the account has a relying party. Each has " + RecordOutput,
+            Details: ReadPermission,
+            Output: "A row per business partner: its name, type, whether it's the default, and its ID. --output json "
+                + "writes an array of the business partners in the account's draft, the default one first, or none "
+                + "until the account has a relying party. Each has its " + RecordOutput + ".",
             Examples:
             [
-                "xbox xbl business-partner list",
-                "xbox xbl business-partner list --seller-id 1234567 --output table",
+                new("List the account's business partners", "xbox xbl business-partner list"),
+                new("List them as a table", "xbox xbl business-partner list --output table"),
             ],
-            LearnMore: [ReadPermission],
             Terminal: XboxLiveTerminalViews.BusinessPartners,
             Table: ListTable));
     }
@@ -106,15 +97,14 @@ internal static class BusinessPartnerCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: Scope,
-            Output: "By default, the business partner's name, ID, type, and whether it's the default. With --output "
-                + "json, a JSON object with " + RecordOutput,
+            Details: ReadPermission,
+            Output: "The business partner's name, ID, type, and whether it's the default. --output json writes the "
+                + "business partner in the account's draft: its " + RecordOutput + ".",
             Examples:
             [
-                "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555",
-                "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555 --seller-id 1234567 --output table",
+                new("Get a business partner", "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555"),
+                new("Get it as a table", "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555 --output table"),
             ],
-            LearnMore: [ReadPermission],
             Terminal: XboxLiveTerminalViews.BusinessPartner,
             Table: RecordTable));
     }
@@ -122,16 +112,15 @@ internal static class BusinessPartnerCommandFactory
     private static Command CreateCreate(XboxPartnerJobDependencies dependencies)
     {
         var seller = new XdtsSellerOption();
-        var name = CreateNameOption("The new business partner's name.");
+        var name = CreateNameOption("Name of the business partner.");
         var type = new Option<string?>("--type")
         {
             HelpName = "type",
-            Description = "Its type, which decides the claims its relying parties can carry: one the account's "
-                + "business partners already have. Default: the least privileged of those, in the order Partner, "
-                + "LegacyPartner, LegacyAnonymized, Legacy, Internal. Can't be changed later.",
+            Description = "A type this account's business partners already have: Partner, LegacyPartner, "
+                + "LegacyAnonymized, Legacy, or Internal, from least to most privileged. Default: the least privileged of those.",
         };
         type.AcceptOnlyFromAmong(Types);
-        var confirm = CreateConfirmOption("Confirm creating the business partner without prompting.");
+        var confirm = CreateConfirmOption("Create without asking first.");
         var command = new Command("create", "Create a business partner in the account's draft");
         seller.AddTo(command);
         command.Options.Add(name);
@@ -155,48 +144,47 @@ internal static class BusinessPartnerCommandFactory
                             + "partner."),
                     (correlationId, onSending) =>
                         client.CreateBusinessPartnerAsync(request, correlationId, cancellationToken, onSending),
-                    _ => Saved(result, sellerId),
+                    _ => string.Empty,
                     cancellationToken,
-                    () => PlaytestCommandFactory.ConfirmAsync(
+                    () => ChangeSteps.ConfirmAsync(
                         IsConfirmed(result, confirm),
                         dependencies.Prompt,
-                        $"Creating business partner '{shown}'"
-                            + (partnerType is null
-                                ? $"{ForSeller(sellerId)}. It gets the least privileged type the account's business "
-                                    + "partners have."
-                                : $" of type {partnerType}{ForSeller(sellerId)}.")
-                            + " A business partner can't be deleted, and its type can't be changed. It goes live when "
-                            + "you publish the account's configuration.",
-                        "Create this business partner?",
-                        "Canceled. No business partner was created.",
+                        [
+                            StatusRow.Done(
+                                "Business partner",
+                                Line.Plain(shown).In(StyleNames.GridValueSubject),
+                                Line.Join(["Account draft", Seller(sellerId)])),
+                            StatusRow.Done(
+                                "Type",
+                                partnerType ?? "Least privileged",
+                                partnerType is null ? "Of the types the account's business partners have" : null),
+                            StatusRow.Warning(
+                                "Create", "Can't be undone", "It can't be deleted, and its type can't be changed"),
+                        ],
+                        ChangeSteps.Question("Create", shown),
+                        "No business partner was created.",
                         cancellationToken),
                     exception => TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code")
                         is "no_business_partners"
                         ? "Run 'xbox xbl relying-party create' to create the account's first relying party."
-                        : null);
+                        : null,
+                    next: Saved(result, sellerId));
             }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: Scope,
-            Output: "By default, the business partner it created, then its ID, type, and whether it's the default. "
-                + "With --output json, the business partner, as 'xbox xbl business-partner get' writes it. Nothing "
-                + "is written to stdout when the create fails or its outcome is unknown.",
-            SafetyDetails: "Adds a business partner, with a new ID and anonymizing salt, to the account's draft. "
-                + "Nobody can delete it or change its type. Requires --confirm (--yes, -y) or terminal confirmation. "
-                + "The request is sent once and never retried.",
+            Details: "Nobody can delete a business partner or change its type, which decides the claims its relying "
+                + "parties can carry. " + WriteDetails,
+            Output: "The business partner it created, then its ID, type, and whether it's the default. --output json "
+                + "writes the business partner as business-partner get does.",
             Examples:
             [
-                "xbox xbl business-partner create --name \"Nod Arena services\" --seller-id 1234567",
+                new("Create a business partner", "xbox xbl business-partner create --name \"Nod Arena services\" --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                WritePermission,
-                PublishNote,
-                "An account gets its first, default business partner with its first relying party, from 'xbox xbl "
-                    + "relying-party create'. Until then, create fails (HTTP 409).",
-                "Exit codes: 0 created; 1 not created; 3 the request was sent, but its outcome is unknown. After 3, "
-                    + "check with the 'xbox xbl business-partner list' command that stderr shows before you create it "
-                    + "again.",
+                new(0, "Created."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Terminal: XboxLiveTerminalViews.BusinessPartnerChanged("Created"),
             Table: RecordTable));
@@ -206,7 +194,7 @@ internal static class BusinessPartnerCommandFactory
     {
         var seller = new XdtsSellerOption();
         var id = CreateIdArgument();
-        var name = CreateNameOption("Its new name, the only setting a business partner can change.");
+        var name = CreateNameOption("New name, the only setting a business partner can change.");
         var command = new Command("save", "Rename a business partner in the account's draft");
         command.Arguments.Add(id);
         seller.AddTo(command);
@@ -228,28 +216,24 @@ internal static class BusinessPartnerCommandFactory
                             + ". Running the same save again is safe."),
                     (correlationId, onSending) =>
                         client.UpdateBusinessPartnerAsync(request, correlationId, cancellationToken, onSending),
-                    _ => Saved(result, sellerId),
-                    cancellationToken);
+                    _ => string.Empty,
+                    cancellationToken,
+                    next: Saved(result, sellerId));
             }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: Scope,
-            Output: "By default, the business partner it saved, then its ID, type, and whether it's the default. With "
-                + "--output json, the business partner, as 'xbox xbl business-partner get' writes it. Nothing is "
-                + "written to stdout when the save fails or its outcome is unknown.",
-            SafetyDetails: "Renames the business partner in the account's draft, and keeps everything else. Nothing "
-                + "goes live until the account's configuration is published. The request is sent once and never "
-                + "retried.",
+            Details: WriteDetails,
+            Output: "The business partner it saved, then its ID, type, and whether it's the default. --output json "
+                + "writes the business partner as business-partner get does.",
             Examples:
             [
-                "xbox xbl business-partner save 11111111-2222-3333-4444-555555555555 --name \"Nod Arena services\" --seller-id 1234567",
+                new("Rename a business partner", "xbox xbl business-partner save 11111111-2222-3333-4444-555555555555 --name \"Nod Arena services\" --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                WritePermission,
-                PublishNote,
-                "Exit codes: 0 saved; 1 not saved; 3 the request was sent, but its outcome is unknown. After 3, check "
-                    + "with the 'xbox xbl business-partner get' command that stderr shows.",
+                new(0, "Saved."),
+                new(1, "Not saved: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Terminal: XboxLiveTerminalViews.BusinessPartnerChanged("Saved"),
             Table: RecordTable));
@@ -259,8 +243,7 @@ internal static class BusinessPartnerCommandFactory
     {
         var id = new Argument<string>("business-partner-id")
         {
-            Description = "The business partner's ID, as 'xbox xbl business-partner list' shows it, such as "
-                + "11111111-2222-3333-4444-555555555555.",
+            Description = "ID of the business partner, as business-partner list shows it.",
         };
         id.Validators.Add(ValidateGuid(value =>
             $"Invalid business partner ID '{value}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));

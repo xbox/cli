@@ -354,7 +354,7 @@ public sealed class ContextResolverTests : IDisposable
         ["test-account", "batch", "create", "--seller-id", "1234567", "--email-prefix", "ABCD-tester", "--count", "5"];
 
     [Fact]
-    public async Task TestAccountCreate_FillsOneSandboxFromSavedContextAndNamesIt()
+    public async Task TestAccountCreate_FillsOneSandboxFromSavedContextForItsOwnRow()
     {
         await SaveAsync("sandbox-id", Gateway, "TESTSB.42");
 
@@ -362,7 +362,9 @@ public sealed class ContextResolverTests : IDisposable
 
         Assert.Empty(resolved.Errors);
         Assert.Equal(["TESTSB.42"], resolved.GetValue<string[]>("--sandbox-id")!);
-        Assert.Equal(ContextRow("Using --sandbox-id TESTSB.42 from saved context.") + Environment.NewLine, stderr);
+        Assert.Empty(stderr);
+        var option = resolved.CommandResult.Command.Options.Single(option => option.Name == "--sandbox-id");
+        Assert.Equal("saved context", ContextResolver.GetDeferredOrigin(resolved, option));
     }
 
     [Fact]
@@ -1191,7 +1193,7 @@ public sealed class ContextResolverTests : IDisposable
     public void Describe_AddsWhereAMarkedOptionDefaultsFrom()
     {
         Assert.Equal(
-            "Target this PlayFab title. Defaults to XBOX_PLAYFAB_TITLE_ID, then the value saved by 'context set playfab-title-id'.",
+            "PlayFab title ID. Default: XBOX_PLAYFAB_TITLE_ID, then saved context.",
             ContextResolver.Describe(Program.PlayFabTitleIdOption));
         Assert.Equal(Program.VerboseOption.Description, ContextResolver.Describe(Program.VerboseOption));
     }

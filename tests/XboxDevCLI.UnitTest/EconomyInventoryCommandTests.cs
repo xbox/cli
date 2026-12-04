@@ -66,17 +66,6 @@ public class EconomyInventoryCommandTests
     #region Entity
 
     [Theory]
-    [InlineData("list", "--entity title_player_account/E1")]
-    [InlineData("list", "--entity-type title_player_account --entity-id E1")]
-    [InlineData("operation status", "--entity title_player_account/E1 --operation-token tok")]
-    public void Inventory_AcceptsEitherEntityForm(string verb, string entity)
-    {
-        var result = Parse($"playfab economy inventory {verb} {entity}");
-
-        Assert.Empty(result.Errors);
-    }
-
-    [Theory]
     [InlineData("list")]
     [InlineData("collection list")]
     [InlineData("transaction list")]

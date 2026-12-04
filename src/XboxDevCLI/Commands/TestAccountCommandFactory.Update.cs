@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -22,27 +23,15 @@ internal static partial class TestAccountCommandFactory
 
     private static Command CreateUpdateCommand()
     {
-        var sellerOption = new XdtsSellerOption();
+        var sellerOption = new XdtsSellerOption(announcedByCommand: true);
         var batchIdArgument = CreateBatchIdArgument();
-        var addSandboxOption = new Option<string[]>("--add-sandbox-id")
-        {
-            Description = "Sandbox to give the accounts access to. Repeat for more sandboxes.",
-            HelpName = "id",
-            AllowMultipleArgumentsPerToken = false,
-        };
-        addSandboxOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--add-sandbox-id"));
-        var removeSandboxOption = new Option<string[]>("--remove-sandbox-id")
-        {
-            Description = "Sandbox to take the accounts' access away from. Repeat for more sandboxes.",
-            HelpName = "id",
-            AllowMultipleArgumentsPerToken = false,
-        };
-        removeSandboxOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--remove-sandbox-id"));
+        var addSandboxOption = OptionValues.RepeatableOption(
+            "--add-sandbox-id", "Sandbox to give the accounts access to. Repeat for more.", helpName: "id");
+        var removeSandboxOption = OptionValues.RepeatableOption(
+            "--remove-sandbox-id", "Sandbox to take the accounts' access away from. Repeat for more.", helpName: "id");
         var accessExpirationOption = new Option<string?>("--access-expiration")
         {
-            Description =
-                "New date the accounts' sandbox access expires, such as 2026-12-31. This is not when the " +
-                "accounts themselves expire. The service keeps only the day.",
+            Description = "New date the accounts' sandbox access expires, such as 2026-12-31.",
             HelpName = "date",
         };
         accessExpirationOption.Validators.Add(result =>
@@ -52,16 +41,9 @@ internal static partial class TestAccountCommandFactory
                 result.AddError("--access-expiration must be a date such as 2026-12-31 or an ISO 8601 date and time.");
             }
         });
-        var tagOption = new Option<string[]>("--tag")
-        {
-            Description =
-                "Tag to add to the batch, shown as keywords in JSON output. Tags the batch already has are " +
-                "kept; repeat for more tags.",
-            AllowMultipleArgumentsPerToken = false,
-        };
+        var tagOption = OptionValues.RepeatableOption("--tag", "Tag to add to the batch, shown as keywords. Repeat for more.");
         tagOption.Validators.Add(result =>
         {
-            OptionValues.RequireNonBlankValues(result, "--tag");
             if (result.Tokens.Any(token => token.Value.Trim().Length > MaxTagLength))
             {
                 result.AddError($"Each --tag must be at most {MaxTagLength} characters.");
@@ -69,7 +51,7 @@ internal static partial class TestAccountCommandFactory
         });
         var replaceTagsOption = new Option<bool>("--replace-tags")
         {
-            Description = "Replace every tag on the batch with the --tag values instead of adding them.",
+            Description = "Replace every tag with the --tag values, instead of adding them.",
         };
         var clearTagsOption = new Option<bool>("--clear-tags")
         {
@@ -77,65 +59,42 @@ internal static partial class TestAccountCommandFactory
         };
         var allowNotMineOption = new Option<bool>("--allow-not-mine")
         {
-            Description =
-                "Allow changing a batch another developer created. Without it, the service refuses " +
-                "batches you did not create. The test account service may still refuse, depending on " +
-                "your permissions. Your own batches are changed either way.",
+            Description = "Allow changing a batch another developer created. Your permissions might still refuse it.",
         };
         var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm changing the batch without prompting.",
+            Description = "Update without asking first.",
         };
         var noWaitOption = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the service accepts the update, without waiting for it.",
+            Description = "Return once the service accepts the update.",
         };
         var timeoutOption = CreateTimeoutOption();
 
         var command = new Command(
             "update",
-            "Change an XBOX test account batch's sandboxes, sandbox access expiry, or tags and wait until it shows them");
+            "Change a test account batch's sandboxes, access expiry, or tags, and wait for it");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope:
-                "Changes one test account batch for --seller-id, else XBOX_SELLER_ID, else the seller saved " +
-                "with 'xbox context set seller-id <id>'. With none, the service uses your only seller and " +
-                "refuses when you have more than one.",
+            Details: "Applies to every account in the batch. Keeps whatever you don't pass.",
             Output:
                 "Whether the batch is updated, unchanged, or still updating, with its sandboxes, access expiry, " +
-                "tags, and job ID once the update completes. --output json writes the update: batchId, jobId, " +
-                "state, sandboxes, accessExpirationDate, and keywords, " +
-                "the values the batch has once the update completes. state is updated once the batch shows " +
-                "them, unchanged when nothing needed to change, or updating with --no-wait or when " +
-                "--timeout passes first. stdout is empty after Ctrl+C or a failed read while waiting. " +
-                "--output table shows one row, with sandboxes and keywords on stderr. Progress, recovery " +
-                "commands, and errors go to stderr.",
-            SafetyDetails:
-                "Gives or takes away the accounts' access to sandboxes, moves when that access expires, or " +
-                "adds to or replaces the batch's tags. Removing a sandbox takes effect for every account in the batch. " +
-                "Requires --confirm (--yes, -y) or terminal confirmation. The update is sent once and never " +
-                "retried; it sets values, so sending it again after reading the batch is safe.",
-            LearnMore:
-            [
-                "Reads the batch while waiting, until the batch's jobId clears. " +
-                    "'xbox test-account job get' cannot read update jobs.",
-                "Waits up to 5 minutes by default, polling as the service's Retry-After asks. Exit codes: 0 " +
-                "updated, unchanged, or accepted with --no-wait; 1 nothing was changed; 2 the job ended but " +
-                "the batch does not show the change; 3 the outcome is unknown, so read the batch before " +
-                "updating again; 4 the wait ended while the batch was still being updated.",
-                "Pass at least one change. --tag adds tags and keeps the batch's other tags; with " +
-                "--replace-tags it replaces them, and --clear-tags removes them all. The service keeps " +
-                "the marker that records which tool created the batch, and refuses a batch that would " +
-                "end with more than 20 tags. Changing sandboxes " +
-                "or the expiry needs sandbox access that your XBOX developer token grants; a sandbox it " +
-                "does not grant is refused.",
-            ],
+                "tags, and job ID. --output json writes its batchId, jobId, state, sandboxes, accessExpirationDate, " +
+                "and keywords. state is updated, unchanged when nothing needed to change, or updating with --no-wait " +
+                "or when the wait ends first.",
             Examples:
             [
-                "xbox test-account batch update 123456 --tag regression --tag nightly --confirm",
-                "xbox test-account batch update 123456 --tag nightly --replace-tags --confirm",
-                "xbox test-account batch update 123456 --add-sandbox-id ABCD.1 --access-expiration 2026-12-31",
-                "xbox test-account batch update 123456 --remove-sandbox-id ABCD.2 --no-wait --confirm",
+                new("Add two tags", "xbox test-account batch update 123456 --tag regression --tag nightly --seller-id 1234567"),
+                new("Replace every tag with one", "xbox test-account batch update 123456 --tag nightly --replace-tags --seller-id 1234567"),
+                new("Add a sandbox, and set when sandbox access expires", "xbox test-account batch update 123456 --add-sandbox-id ABCD.2 --access-expiration 2026-12-31 --seller-id 1234567"),
+            ],
+            ExitCodes:
+            [
+                new(0, "Updated, already had these values, or accepted with --no-wait."),
+                new(1, "Not updated: the request was rejected, or nothing was sent."),
+                new(2, "The update job ended, but the batch doesn't show the change."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to check it."),
             ],
             Table: XboxPartnerCommandSupport.TestAccountBatchUpdateView,
             Terminal: TestAccountTerminalViews.Update));
@@ -220,7 +179,7 @@ internal static partial class TestAccountCommandFactory
                 parseResult,
                 sellerOption,
                 (client, sellerId, token) => UpdateAsync(
-                    parseResult, client, sellerId, batchId, request, allowNotMine, confirmed, noWait, timeout, dependencies, token),
+                    parseResult, client, sellerId, sellerOption.GetSource(parseResult), batchId, request, allowNotMine, confirmed, noWait, timeout, dependencies, token),
                 cancellationToken);
         });
         return command;
@@ -236,6 +195,7 @@ internal static partial class TestAccountCommandFactory
         ParseResult parseResult,
         XboxPartnerClient client,
         long? sellerId,
+        string? sellerSource,
         long batchId,
         UpdateTestAccountBatchRequest request,
         bool allowNotMine,
@@ -253,14 +213,17 @@ internal static partial class TestAccountCommandFactory
         string id = batchId.ToString(CultureInfo.InvariantCulture);
         string getBatch = recovery.Build("batch", "get", id);
 
-        if (!confirmed && !await ConfirmUpdateAsync(
-                client, sellerId, batchId, request, output, dependencies, stderr, cancellationToken).ConfigureAwait(false))
+        if (!await ConfirmUpdateAsync(
+                client, sellerId, sellerSource, batchId, request, confirmed, output, dependencies, stderr, cancellationToken).ConfigureAwait(false))
         {
             return 1;
         }
 
         Program.WriteVerbose(verbose, () => $"Updating test account batch {id} using the signed in Entra ID token");
         var log = Steps(stderr);
+        var updating = Stopwatch.StartNew();
+        bool showsJob = XboxPartnerCommandSupport.ShowsJob(parseResult, noWait, stderr);
+        StatusRow? sentRow = null;
         string? sentCorrelationId = null;
         TestAccountBatchUpdateResult accepted;
         try
@@ -272,12 +235,19 @@ internal static partial class TestAccountCommandFactory
                 $"Updating test account batch {id}",
                 () => client.UpdateTestAccountBatchAsync(
                     sellerId, batchId, request, allowNotMine, cancellationToken, correlationId => sentCorrelationId = correlationId),
-                result => result.Update.IsUnchanged
-                    ? StatusRow.Info(
-                        "Update",
-                        $"Batch {id}",
-                        Line.Join([Line.Plain("Already has these values. Nothing was changed."), Accepted(null, result.CorrelationId)]))
-                    : StatusRow.Done("Update", $"Batch {id}", Accepted(result.Update.JobId, result.CorrelationId)),
+                result =>
+                {
+                    if (result.Update.IsUnchanged)
+                    {
+                        return StatusRow.Info(
+                            "Update",
+                            $"Batch {id}",
+                            Line.Join([Line.Plain("Already has these values. Nothing was changed."), Accepted(null, result.CorrelationId)]));
+                    }
+
+                    sentRow = StatusRow.Done("Update", $"Batch {id}", Accepted(result.Update.JobId, result.CorrelationId));
+                    return showsJob ? sentRow : null;
+                },
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception))
                 .ConfigureAwait(false);
         }
@@ -356,11 +326,29 @@ internal static partial class TestAccountCommandFactory
         if (noWait)
         {
             WriteUpdateAfterSteps(accepted, state: null, output, stdout, stderr);
-            log.Note($"The update continues on the service. {checkBatch}");
+            log.Note("The update continues on the service. The batch's jobId clears once the update completes.");
+            log.Write(StatusRow.Info("Next", getBatch));
             return 0;
         }
 
-        log.Write(StatusRow.Info("Wait", $"Up to {FormatDuration(timeout)}", $"Batch {id} to be updated"));
+        // A wait that doesn't end in the update's success writes its held row first.
+        StatusRow? held = showsJob ? null : sentRow;
+        void ShowSent()
+        {
+            if (held is not null)
+            {
+                log.Write(held);
+                held = null;
+            }
+        }
+
+        StatusRow? Unfinished(StatusRow? row)
+        {
+            ShowSent();
+            return row;
+        }
+
+        var waiting = Stopwatch.StartNew();
         try
         {
             TestAccountBatchWait wait = await log.RunAsync(
@@ -380,7 +368,11 @@ internal static partial class TestAccountCommandFactory
                     cancellationToken),
                 result => result.Outcome == TestAccountBatchWaitOutcome.JobEnded && result.LastBatch is not null
                     ? null
-                    : StatusRow.Warning("Status", "Not updated yet", $"not updated within {FormatDuration(timeout)}"))
+                    : Unfinished(StatusRow.Warning("Status", "Not updated yet", $"not updated within {FormatDuration(timeout)}")),
+                settleFailure: false,
+                waiting: showsJob
+                    ? StatusRow.Info("Wait", $"Up to {FormatDuration(timeout)}", $"Batch {id} to be updated")
+                    : null)
                 .ConfigureAwait(false);
 
             if (wait.Outcome == TestAccountBatchWaitOutcome.JobEnded && wait.LastBatch is { } batch)
@@ -388,6 +380,7 @@ internal static partial class TestAccountCommandFactory
                 IReadOnlyList<string> mismatches = TestAccountBatchWaiter.FindMismatches(request, update, batch);
                 if (mismatches.Count > 0)
                 {
+                    ShowSent();
                     log.Write(StatusRow.Failed(
                         "Status",
                         "Change not shown",
@@ -397,7 +390,7 @@ internal static partial class TestAccountCommandFactory
                     return JobFailedExitCode;
                 }
 
-                WriteUpdateAfterSteps(accepted, UpdatedState, output, stdout, stderr);
+                WriteUpdateAfterSteps(accepted, UpdatedState, output, stdout, stderr, updating.Elapsed);
                 return 0;
             }
 
@@ -408,6 +401,7 @@ internal static partial class TestAccountCommandFactory
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            ShowSent();
             ErrorWriter.WriteWarning($"Stopped waiting. {StillUpdating}", stderr);
             log.Note(checkBatch);
         }
@@ -415,6 +409,12 @@ internal static partial class TestAccountCommandFactory
         // check rather than crash.
         catch (Exception exception)
         {
+            ShowSent();
+            if (exception is not OperationCanceledException)
+            {
+                log.Write(StepLog.WithElapsed(StatusRow.Failed("Status", "Failed"), waiting.Elapsed));
+            }
+
             WriteJobReadError(exception, output, stderr, TestAccountRequest.Get);
             ErrorWriter.WriteWarning($"Could not read batch {id}. {StillUpdating}", stderr);
             log.Note(checkBatch);
@@ -432,48 +432,49 @@ internal static partial class TestAccountCommandFactory
         string? state,
         OutputOptions output,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        TimeSpan? elapsed = null)
     {
         if (output.IsTerminal)
         {
-            stderr.WriteLine();
+            ResultWriter.SetApart(stderr);
         }
         else if (state == UpdatedState)
         {
-            Steps(stderr).Write(StatusRow.Done("Updated", FormattableString.Invariant($"Batch {result.Update.BatchId}")));
+            Steps(stderr).Write(StatusRow.Outcome("Updated", FormattableString.Invariant($"Batch {result.Update.BatchId}")));
         }
 
-        WriteUpdate(result, state, output, stdout, stderr);
+        WriteUpdate(result, state, output, stdout, stderr, elapsed);
     }
 
     /// <summary>
-    /// Asks before changing a batch. In a terminal the batch is read first, so the prompt shows its
-    /// current values beside the requested ones; a batch that cannot be read is not changed. Outside
-    /// a terminal the CLI refuses without reading anything.
+    /// Shows what the update changes and asks. In a terminal the batch is read first, so the prompt
+    /// shows its current values beside the requested ones; a batch that cannot be read is not
+    /// changed. With <paramref name="confirmed"/>, or outside a terminal, nothing is read: the rows
+    /// show only the requested changes, and the CLI goes ahead or refuses.
     /// </summary>
     private static async Task<bool> ConfirmUpdateAsync(
         XboxPartnerClient client,
         long? sellerId,
+        string? sellerSource,
         long batchId,
         UpdateTestAccountBatchRequest request,
+        bool confirmed,
         OutputOptions output,
         TestAccountCommandDependencies dependencies,
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
         string id = batchId.ToString(CultureInfo.InvariantCulture);
-        string seller = sellerId is { } sellerValue
-            ? $"seller {sellerValue.ToString(CultureInfo.InvariantCulture)}"
-            : "your only seller (no seller was given, so the service uses your only one and refuses if " +
-                "you have several; pass --seller-id to choose)";
         var log = Steps(stderr);
-        const string Question = "Update this batch?";
-        if (!dependencies.Prompt.IsInteractive)
+        string question = $"Update batch {id}?";
+        if (confirmed || !dependencies.Prompt.IsInteractive)
         {
-            log.Write(StatusRow.Info("Change", $"This changes test account batch {id} for {seller}:"));
+            log.Write(SellerRow(sellerId, sellerSource));
+            log.Write(BatchRow(batchId, batch: null));
             WriteRequestedChanges(request, current: null, log);
             return await log.ConfirmAsync(
-                confirmed: false, dependencies.Prompt, Question, cancellationToken)
+                confirmed, dependencies.Prompt, question, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -495,62 +496,71 @@ internal static partial class TestAccountCommandFactory
             return false;
         }
 
-        log.Write(StatusRow.Info("Change", FormattableString.Invariant(
-            $"This changes test account batch {id} ({Clean(XboxPartnerCommandSupport.TestAccountText(batch.EmailTemplate))}, ") +
-            FormattableString.Invariant($"{batch.BatchSize} accounts) for {seller}:")));
+        log.Write(SellerRow(sellerId, sellerSource));
+        log.Write(BatchRow(batchId, batch));
         WriteRequestedChanges(request, batch, log);
         if (!string.IsNullOrWhiteSpace(batch.JobId))
         {
-            ErrorWriter.WriteWarning(
-                $"A job is running on this batch ({Clean(batch.JobId)}); the service refuses the update until it stops.",
-                stderr);
+            log.Write(RunningJobRow(batch.JobId, "update"));
         }
 
         return await log.ConfirmAsync(
             confirmed: false,
             dependencies.Prompt,
-            Question,
+            question,
             cancellationToken,
-            "Nothing was changed").ConfigureAwait(false);
+            "Nothing was changed.").ConfigureAwait(false);
     }
 
-    /// <summary>A row per requested change, with the batch's current value when it was read.</summary>
+    /// <summary>
+    /// A row per requested change: the new sandbox access expiry beside the current one, and the
+    /// sandboxes and tags added or removed, beside the batch's current ones, when it was read.
+    /// </summary>
     private static void WriteRequestedChanges(UpdateTestAccountBatchRequest request, TestAccountBatch? current, StepLog log)
     {
-        static string List(IReadOnlyList<string>? values) =>
-            Clean(XboxPartnerCommandSupport.TestAccountList(values));
-        static string Day(DateTimeOffset? value) =>
-            value?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-";
-        void Change(string text) => log.Write(StatusRow.Field(string.Empty, text));
+        static Line List(IEnumerable<string> values) =>
+            Line.Join(values.Select(value => (Line?)Line.Plain(value)));
+        static Line Expiry(DateTimeOffset? value) =>
+            value is { } time ? TerminalValues.Time(time) : TerminalValues.Missing;
+        static Line Now(IReadOnlyList<string>? values) =>
+            values is { Count: > 0 } ? Line.Plain("Now ").Then(List(values)) : "Now none";
 
-        if (request.AddSandboxes is { Count: > 0 } || request.RemoveSandboxes is { Count: > 0 })
+        var sandboxes = new List<Line>();
+        if (request.AddSandboxes is { Count: > 0 } added)
         {
-            string now = current is null ? string.Empty : $" (now {List(current.SandboxAccess)})";
-            if (request.AddSandboxes is { Count: > 0 } added)
-            {
-                Change($"Give access to sandboxes: {List(added)}{now}");
-            }
+            sandboxes.Add(Line.Plain("Add ").Then(List(added)));
+        }
 
-            if (request.RemoveSandboxes is { Count: > 0 } removed)
+        if (request.RemoveSandboxes is { Count: > 0 } removed)
+        {
+            sandboxes.Add(Line.Plain("Remove ").Then(List(removed)));
+        }
+
+        if (sandboxes.Count > 0)
+        {
+            log.Write(StatusRow.Done("Sandboxes", sandboxes[0], current is null ? null : Now(current.SandboxAccess)));
+            foreach (var more in sandboxes.Skip(1))
             {
-                Change($"Take away access to sandboxes: {List(removed)}{now}");
+                log.Write(StatusRow.Field(string.Empty, more));
             }
         }
 
         if (request.AccessExpirationDate is { } expiry)
         {
-            string now = current is null ? string.Empty : $" (now {Day(current.AccessExpirationDate)})";
-            Change($"Sandbox access expires: {Day(expiry)}{now}");
+            log.Write(StatusRow.Done(
+                "Expires",
+                current is null ? Expiry(expiry) : Line.Range(Expiry(current.AccessExpirationDate), Expiry(expiry)),
+                "Sandbox access"));
         }
 
         if (request.Keywords is { } keywords)
         {
-            string now = current is null ? string.Empty : $" (now {List(current.Keywords)})";
-            Change(keywords.Count == 0
-                ? $"Remove every tag{now}"
-                : request.ReplaceKeywords == true
-                    ? $"Replace tags with: {List(keywords)}{now}"
-                    : $"Add tags: {List(keywords)}{now}");
+            log.Write(StatusRow.Done(
+                "Tags",
+                keywords.Count == 0
+                    ? "Remove every tag"
+                    : Line.Plain(request.ReplaceKeywords == true ? "Replace with " : "Add ").Then(List(keywords)),
+                current is null ? null : Now(current.Keywords)));
         }
     }
 
@@ -595,7 +605,8 @@ internal static partial class TestAccountCommandFactory
         string? state,
         OutputOptions output,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        TimeSpan? elapsed)
     {
         if (output.TableView is not null)
         {
@@ -623,7 +634,7 @@ internal static partial class TestAccountCommandFactory
             return;
         }
 
-        ResultWriter.Write(body, output, stdout, stderr, envelope: false);
+        ResultWriter.Write(body, output, stdout, stderr, envelope: false, elapsed: elapsed);
     }
 
     /// <summary>Hints for update failures, keyed on the problem <c>code</c> only, never the detail.</summary>

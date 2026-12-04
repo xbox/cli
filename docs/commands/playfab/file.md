@@ -89,7 +89,7 @@ $ xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name
 ```console
 $ xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123
 · Source      D:\NodArena\save.json
-✓ Uploaded    save.json                   2048 bytes
+↑ Uploaded    save.json                   2048 bytes
 ```
 
 ### If an upload fails

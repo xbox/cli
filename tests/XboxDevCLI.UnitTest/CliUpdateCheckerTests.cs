@@ -5,6 +5,7 @@ using System.CommandLine;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using NuGet.Versioning;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
@@ -45,7 +46,6 @@ public class CliUpdateCheckerTests
             Assert.DoesNotContain(result.Instructions, step => step.Contains("appsettings", StringComparison.Ordinal));
             Assert.Contains(result.Instructions, step => step.Contains("Windows", StringComparison.Ordinal));
             Assert.Contains(result.Instructions, step => step.Contains("package-managed", StringComparison.Ordinal));
-            Assert.Contains(result.Instructions, step => step.Contains("winget upgrade XBOX.cli", StringComparison.Ordinal));
             Assert.Contains(result.Instructions, step => step.Contains("xbox --version", StringComparison.Ordinal));
             Assert.Contains(result.Instructions, step => step.Contains(ProjectLinks.InstallationGuide, StringComparison.Ordinal));
             Assert.Contains(result.Instructions, step => step.Contains("PATH needs no change", StringComparison.Ordinal));
@@ -62,6 +62,25 @@ public class CliUpdateCheckerTests
             Assert.Empty(result.Instructions);
             Assert.Contains("equal to or newer", result.Message, StringComparison.Ordinal);
         }
+
+        Assert.Null(result.PackageManager);
+    }
+
+    [Theory]
+    [InlineData("WinGet", "winget upgrade XBOX.cli")]
+    [InlineData("Homebrew", "brew update; brew upgrade xbox/tap/cli")]
+    public async Task APackageManagersCopyIsUpdatedThroughIt(string manager, string command)
+    {
+        using var handler = new ReleaseHandler(Release());
+        using var http = new HttpClient(handler);
+        var installation = manager == "WinGet" ? PackageInstallation.WinGet : PackageInstallation.Homebrew("/opt/homebrew");
+
+        var result = await new CliUpdateChecker(http, installation).CheckAsync("1.0.0", CancellationToken.None);
+
+        Assert.Equal(manager, result.PackageManager);
+        Assert.Contains(result.Instructions, step => step.Contains("'xbox upgrade --install'", StringComparison.Ordinal)
+            && step.Contains($"'{command}'", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Instructions, step => step.Contains("ZIP", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -160,10 +179,11 @@ public class CliUpdateCheckerTests
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Error);
         using var json = JsonDocument.Parse(result.Output);
-        Assert.Equal(7, json.RootElement.EnumerateObject().Count());
+        Assert.Equal(8, json.RootElement.EnumerateObject().Count());
         Assert.Equal(1, json.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.True(json.RootElement.GetProperty("updateAvailable").GetBoolean());
         Assert.NotEmpty(json.RootElement.GetProperty("instructions").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("packageManager").ValueKind);
         Assert.DoesNotContain("canUpgrade", result.Output, StringComparison.Ordinal);
         Assert.Single(handler.Requests);
         if (invocation.Contains("json-compact", StringComparison.Ordinal))
@@ -173,27 +193,31 @@ public class CliUpdateCheckerTests
     }
 
     [Theory]
+    [InlineData("v1.0.1", false)]
     [InlineData("v1.0.1", true)]
     [InlineData("v1.0.0", false)]
-    public async Task TerminalOutputSaysWhetherAndHowToUpdate(string tag, bool updateAvailable)
+    public async Task TerminalOutputSaysWhetherAndHowToUpdate(string tag, bool winGet)
     {
         using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
         using var handler = new ReleaseHandler(Release(tag));
 
-        var result = await CaptureAsync(() => CreateRoot(handler).Parse("upgrade", Program.NoResponseFileConfig).InvokeAsync());
+        var result = await CaptureAsync(() =>
+            CreateRoot(handler, winGet ? PackageInstallation.WinGet : null).Parse("upgrade", Program.NoResponseFileConfig).InvokeAsync());
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Error);
+        var how = winGet
+            ? "  Install     xbox upgrade --install      with WinGet"
+            : $"  Manual      {ProjectLinks.InstallationGuide}";
         Assert.Equal(
-            updateAvailable
-                ? $"""
+            tag == "v1.0.0"
+                ? "✓ Up to date  1.0.0                       Latest release 1.0.0" + Environment.NewLine
+                : $"""
                   ! Update      1.0.0 → 1.0.1               Newer release available
                     Release     {ProjectLinks.ReleaseTags}/v1.0.1
-                    WinGet      winget upgrade XBOX.cli
-                    Manual      {ProjectLinks.InstallationGuide}
+                  {how}
 
-                  """.ReplaceLineEndings()
-                : "✓ Up to date  1.0.0                       Latest release 1.0.0" + Environment.NewLine,
+                  """.ReplaceLineEndings(),
             result.Output);
     }
 
@@ -215,7 +239,7 @@ public class CliUpdateCheckerTests
 
     [Theory]
     [InlineData("upgrade --status")]
-    [InlineData("upgrade --install")]
+    [InlineData("upgrade --check --install")]
     [InlineData("upgrade --output xml")]
     [InlineData("upgrade unexpected")]
     public void UnknownInputsAreParseErrors(string invocation)
@@ -319,11 +343,11 @@ public class CliUpdateCheckerTests
     }
 
     [Fact]
-    public async Task HelpAndMetadataDescribeOnlyAnAdvisoryCommand()
+    public async Task HelpAndMetadataDescribeCheckAndInstall()
     {
         var root = Program.BuildRootCommand();
         var upgrade = Assert.Single(root.Subcommands, command => command.Name == "upgrade");
-        Assert.Equal(CommandSafety.ReadOnly, CommandMetadataRegistry.GetMetadata(upgrade).Safety);
+        Assert.Equal(CommandSafety.LocalState, CommandMetadataRegistry.GetMetadata(upgrade).Safety);
         Assert.False(Program.SupportsTableOutput(upgrade));
         var direct = await CaptureAsync(() => root.Parse("upgrade --help", Program.NoResponseFileConfig).InvokeAsync());
         var path = await CaptureAsync(() => root.Parse("help upgrade", Program.NoResponseFileConfig).InvokeAsync());
@@ -331,7 +355,7 @@ public class CliUpdateCheckerTests
         Assert.Equal(0, direct.ExitCode);
         Assert.Equal(0, path.ExitCode);
         Assert.Empty(direct.Error);
-        Assert.Contains("manual", direct.Output, StringComparison.Ordinal);
+        Assert.Contains("--install", direct.Output, StringComparison.Ordinal);
         Assert.Contains("--check", direct.Output, StringComparison.Ordinal);
         Assert.Contains(ProjectLinks.InstallationGuide, direct.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("--confirm", direct.Output, StringComparison.Ordinal);
@@ -347,17 +371,309 @@ public class CliUpdateCheckerTests
         Assert.Contains("does not declare a table view", refused.Error, StringComparison.Ordinal);
         var help = await CaptureAsync(() => Program.Main(["upgrade", "--help", "--output", "table"]));
         Assert.Equal(0, help.ExitCode);
-        Assert.Contains("manual", help.Output, StringComparison.Ordinal);
+        Assert.Contains("--install", help.Output, StringComparison.Ordinal);
     }
 
-    private static RootCommand CreateRoot(ReleaseHandler handler)
+    [Fact]
+    public async Task InstallRefusesACopyNoPackageManagerInstalledBeforeChecking()
+    {
+        using var handler = new ReleaseHandler(Release());
+        var upgrader = new FakeUpgrader();
+
+        var result = await CaptureAsync(() =>
+            CreateRoot(handler, upgrader: upgrader).Parse("upgrade --install", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Contains("isn't in one", result.Error, StringComparison.Ordinal);
+        Assert.Contains(ProjectLinks.InstallationGuide, result.Error, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(0, upgrader.Started + upgrader.Ran);
+    }
+
+    [Fact]
+    public async Task InstallLeavesAnUpToDateCliAlone()
+    {
+        using var handler = new ReleaseHandler(Release("v1.0.0"));
+        var upgrader = new FakeUpgrader();
+
+        var result = await CaptureAsync(() => CreateRoot(handler, PackageInstallation.WinGet, upgrader)
+            .Parse("upgrade --install --output json", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.Error);
+        using var json = JsonDocument.Parse(result.Output);
+        Assert.Equal("upToDate", json.RootElement.GetProperty("install").GetProperty("status").GetString());
+        Assert.Equal(0, upgrader.Started + upgrader.Ran);
+    }
+
+    [Fact]
+    public async Task InstallHasWinGetUpdateTheCliOnceItExits()
+    {
+        using var handler = new ReleaseHandler(Release());
+        var upgrader = new FakeUpgrader();
+
+        var result = await CaptureAsync(() => CreateRoot(handler, PackageInstallation.WinGet, upgrader)
+            .Parse("upgrade --install --output json", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(1, upgrader.Started);
+        Assert.Equal(0, upgrader.Ran);
+        using var json = JsonDocument.Parse(result.Output);
+        Assert.Equal("WinGet", json.RootElement.GetProperty("packageManager").GetString());
+        Assert.Empty(json.RootElement.GetProperty("instructions").EnumerateArray());
+        var install = json.RootElement.GetProperty("install");
+        Assert.Equal("winget upgrade --id XBOX.cli --exact --source winget --disable-interactivity", install.GetProperty("command").GetString());
+        Assert.Equal("started", install.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InstallRefusesWhileAnotherCopyRuns(bool winGet)
+    {
+        using var handler = new ReleaseHandler(Release());
+        var upgrader = new FakeUpgrader { OtherCopies = [4242, 4343] };
+
+        var result = await CaptureAsync(() => CreateRoot(handler, winGet ? PackageInstallation.WinGet : Homebrew, upgrader)
+            .Parse("upgrade --install", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Contains("process IDs 4242, 4343", result.Error, StringComparison.Ordinal);
+        Assert.Equal(0, upgrader.Started + upgrader.Ran);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CtrlCBeforeThePackageManagerStartsStartsNothing(bool winGet)
+    {
+        using var tokenSource = new CancellationTokenSource();
+        using var handler = new ReleaseHandler(Release());
+        var upgrader = new FakeUpgrader { OnFindCopies = tokenSource.Cancel };
+        var root = CreateRoot(handler, winGet ? PackageInstallation.WinGet : Homebrew, upgrader);
+        CommandErrorBoundary.Install(root);
+
+        var result = await CaptureAsync(() =>
+            root.Parse("upgrade --install", Program.NoResponseFileConfig).InvokeAsync(cancellationToken: tokenSource.Token));
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Equal(0, upgrader.Started + upgrader.Ran);
+    }
+
+    [Theory]
+    [InlineData(0, "1.0.1", 0, "updated")]
+    [InlineData(0, "1.0.0", 1, "It might not have 1.0.1 yet")]
+    [InlineData(2, "1.0.0", 1, "failed with exit code 2")]
+    public async Task InstallWaitsForHomebrewAndChecksWhatItInstalled(int brewExitCode, string installed, int exitCode, string expected)
+    {
+        using var handler = new ReleaseHandler(Release());
+        var upgrader = new FakeUpgrader { ExitCode = brewExitCode, Installed = installed };
+
+        var result = await CaptureAsync(() => CreateRoot(handler, Homebrew, upgrader)
+            .Parse("upgrade --install --output json", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Equal(1, upgrader.Ran);
+        if (exitCode == 0)
+        {
+            using var json = JsonDocument.Parse(result.Output);
+            Assert.Equal(expected, json.RootElement.GetProperty("install").GetProperty("status").GetString());
+            Assert.Equal(Homebrew.UpgradeCommand, json.RootElement.GetProperty("install").GetProperty("command").GetString());
+        }
+        else
+        {
+            Assert.Empty(result.Output);
+            Assert.Contains(expected, result.Error, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task CtrlCWhileHomebrewRunsSaysTheUpdateMightStillFinish()
+    {
+        using var tokenSource = new CancellationTokenSource();
+        using var handler = new ReleaseHandler(Release());
+        var root = CreateRoot(handler, Homebrew, new FakeUpgrader { OnRun = tokenSource.Cancel });
+        CommandErrorBoundary.Install(root);
+
+        var result = await CaptureAsync(() =>
+            root.Parse("upgrade --install", Program.NoResponseFileConfig).InvokeAsync(cancellationToken: tokenSource.Token));
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Empty(result.Output);
+        Assert.Contains("Canceled", result.Error, StringComparison.Ordinal);
+        Assert.Contains("Homebrew might still finish or undo the update.", result.Error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InstallShowsWhatThePackageManagerDid(bool winGet)
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var handler = new ReleaseHandler(Release());
+        var installation = winGet ? PackageInstallation.WinGet : Homebrew;
+
+        var result = await CaptureAsync(() => CreateRoot(handler, installation, new FakeUpgrader { Installed = "1.0.1" })
+            .Parse("upgrade --install", Program.NoResponseFileConfig).InvokeAsync());
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            winGet
+                ? """
+                  ! Update      1.0.0 → 1.0.1               Newer release available
+
+
+                  """.ReplaceLineEndings()
+                : $"""
+                  ! Update      1.0.0 → 1.0.1               Newer release available
+                  · Updating    {Homebrew.UpgradeCommand}
+
+
+                  """.ReplaceLineEndings(),
+            result.Error);
+        Assert.Equal(
+            winGet
+                ? """
+                  ● Started     WinGet                      Updates the CLI once this command exits
+                                Wait for it to finish before you use this terminal or run xbox again.
+                                WinGet can get a release hours after GitHub, so it might not have 1.0.1 yet.
+
+                  """.ReplaceLineEndings()
+                : "● Updated     1.0.0 → 1.0.1               with Homebrew" + Environment.NewLine,
+            result.Output);
+    }
+
+    [Theory]
+    [InlineData(false, "Run xbox upgrade")]
+    [InlineData(true, "Run xbox upgrade --install")]
+    public async Task UpdateNoticeShowsANewerReleaseAtMostOnceADay(bool packageManaged, string run)
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var handler = new ReleaseHandler(Release());
+        var state = Directory.CreateTempSubdirectory();
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            UpdateNotice? Start(DateTimeOffset at) => UpdateNotice.Start(
+                state.FullName, at, "1.0.0", () => new HttpClient(handler), () => packageManaged ? Homebrew : null);
+            using var stderr = new StringWriter();
+
+            await Start(now)!.WriteAsync(new StepLog(TerminalStream.For(stderr)), Timeout.InfiniteTimeSpan);
+
+            Assert.Equal(
+                Environment.NewLine + $"! Update      1.0.0 → 1.0.1               {run}" + Environment.NewLine,
+                stderr.ToString());
+            Assert.Null(Start(now.AddHours(23)));
+            Assert.NotNull(Start(now.AddDays(1)));
+
+            // A check recorded in the future, as when the clock was ahead, doesn't count.
+            Assert.NotNull(Start(now));
+        }
+        finally
+        {
+            state.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("v1.0.0", HttpStatusCode.OK, false)]
+    [InlineData("v1.0.1", HttpStatusCode.InternalServerError, false)]
+    [InlineData("v1.0.1", HttpStatusCode.OK, true)]
+    public async Task UpdateNoticeSaysNothingWithoutANewerReleaseInTime(string tag, HttpStatusCode status, bool slow)
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        var answer = new TaskCompletionSource<HttpResponseMessage>();
+        if (!slow)
+        {
+            answer.SetResult(new HttpResponseMessage(status) { Content = new StringContent(Release(tag)) });
+        }
+
+        using var handler = new AsyncRoutingHandler((_, _) => answer.Task);
+        var state = Directory.CreateTempSubdirectory();
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            UpdateNotice? Start(DateTimeOffset at) =>
+                UpdateNotice.Start(state.FullName, at, "1.0.0", () => new HttpClient(handler), () => null);
+            using var stderr = new StringWriter();
+
+            await Start(now)!.WriteAsync(
+                new StepLog(TerminalStream.For(stderr)), slow ? TimeSpan.Zero : Timeout.InfiniteTimeSpan);
+
+            Assert.Empty(stderr.ToString());
+            Assert.Null(Start(now.AddHours(23)));
+        }
+        finally
+        {
+            answer.TrySetCanceled();
+            state.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("info", false, false, "1.0.0", null, true)]
+    [InlineData("info --output json", false, false, "1.0.0", null, false)]
+    [InlineData("upgrade", false, false, "1.0.0", null, false)]
+    [InlineData("completion zsh", false, false, "1.0.0", null, false)]
+    [InlineData("info", true, false, "1.0.0", null, false)]
+    [InlineData("info", false, true, "1.0.0", null, false)]
+    [InlineData("info", false, false, "1.0.0+abc", null, false)]
+    [InlineData("info", false, false, "1.0.0", "false", false)]
+    [InlineData("info", false, false, "1.0.0", "0", false)]
+    public void UpdateNoticeIsOnlyForPeopleAtATerminal(
+        string args, bool errorRedirected, bool ci, string version, string? enabled, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["UpdateCheck:Enabled"] = enabled })
+            .Build();
+        var parseResult = Program.BuildRootCommand().Parse(args, Program.NoResponseFileConfig);
+
+        Assert.Equal(expected, UpdateNotice.Applies(parseResult, configuration, errorRedirected, ci, version));
+    }
+
+    private static readonly PackageInstallation Homebrew = PackageInstallation.Homebrew("/opt/homebrew");
+
+    private static RootCommand CreateRoot(
+        ReleaseHandler handler, PackageInstallation? installation = null, FakeUpgrader? upgrader = null)
     {
         var root = new RootCommand();
         root.Options.Add(Program.OutputOption);
         root.Options.Add(Program.ConfirmOption);
         root.Options.Add(Program.DataOnlyOption);
-        root.Subcommands.Add(UpgradeCommandFactory.Create(() => new HttpClient(handler), () => "1.0.0"));
+        root.Subcommands.Add(UpgradeCommandFactory.Create(
+            () => new HttpClient(handler), () => "1.0.0", () => installation, (upgrader ?? new FakeUpgrader()).Upgrader));
         return root;
+    }
+
+    /// <summary>Stands in for the package managers, so no test starts one.</summary>
+    private sealed class FakeUpgrader
+    {
+        internal IReadOnlyList<int> OtherCopies { get; init; } = [];
+        internal int ExitCode { get; init; }
+        internal string? Installed { get; init; }
+        internal Action? OnFindCopies { get; init; }
+        internal Action? OnRun { get; init; }
+        internal int Started { get; private set; }
+        internal int Ran { get; private set; }
+
+        internal PackageUpgrader Upgrader => new(
+            () =>
+            {
+                OnFindCopies?.Invoke();
+                return OtherCopies;
+            },
+            _ => Started++,
+            (_, cancellationToken) =>
+            {
+                Ran++;
+                OnRun?.Invoke();
+                cancellationToken.ThrowIfCancellationRequested();
+                return Task.FromResult(ExitCode);
+            },
+            _ => Installed);
     }
 
     private static async Task<(int ExitCode, string Output, string Error)> CaptureAsync(Func<Task<int>> action)

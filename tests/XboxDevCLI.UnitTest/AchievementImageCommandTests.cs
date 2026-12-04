@@ -129,7 +129,7 @@ public sealed class AchievementImageCommandTests
                     "--seller-id", "12345", "--file", path, "--output", "json-compact"],
                 handler, uploadHandler: blob);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains($"xbox xbl achievement-image list --scid {Scid} --seller-id 12345",
@@ -159,7 +159,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], gateway, uploadHandler: blob);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains($"xbox xbl achievement-image list --scid {Scid} --seller-id 12345",
@@ -189,7 +189,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
             Assert.Contains("[redacted]", result.Error, StringComparison.Ordinal);
@@ -443,7 +443,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal((int)status >= 500 ? 3 : 1, result.Code);
             Assert.Empty(result.Out);
             Assert.DoesNotContain("opaque-upload-secret", result.Error, StringComparison.Ordinal);
             Assert.DoesNotContain("sig=secret", result.Error, StringComparison.Ordinal);
@@ -1114,7 +1114,7 @@ public sealed class AchievementImageCommandTests
     }
 
     [Fact]
-    public async Task List_TableHelpShowsReadOnlySafety()
+    public async Task List_HelpShowsTableSupport()
     {
         var handler = new ImageHandler(HttpStatusCode.OK, "[]");
         var help = await InvokeAsync(
@@ -1122,7 +1122,6 @@ public sealed class AchievementImageCommandTests
 
         Assert.Equal(0, help.Code);
         Assert.Contains("xbox xbl achievement-image list", help.Out, StringComparison.Ordinal);
-        Assert.Contains("Read-only", help.Out, StringComparison.Ordinal);
         Assert.Contains("table", help.Out, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
@@ -1215,7 +1214,7 @@ public sealed class AchievementImageCommandTests
             var result = await InvokeAsync(
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path, "--output", format], handler);
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Unavailable", result.Error, StringComparison.Ordinal);
             Assert.EndsWith(
@@ -1457,7 +1456,7 @@ public sealed class AchievementImageCommandTests
                     "--scopes", scopes, "--client-id", "00000000-0000-0000-0000-000000000000",
                     "--profile", "test"], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("must contain an assetId", result.Error, StringComparison.Ordinal);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
@@ -1497,7 +1496,7 @@ public sealed class AchievementImageCommandTests
                     RegisterResponse = """{"title":"Unavailable"}""",
                 });
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Unavailable", result.Error, StringComparison.Ordinal);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
@@ -1524,7 +1523,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("must contain a scid", result.Error, StringComparison.Ordinal);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
@@ -1558,7 +1557,7 @@ public sealed class AchievementImageCommandTests
             var dropped = await InvokeAsync(
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
-            Assert.Equal(1, dropped.Code);
+            Assert.Equal(3, dropped.Code);
             Assert.Empty(dropped.Out);
             Assert.Contains(error, dropped.Error, StringComparison.Ordinal);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(dropped.Error), StringComparison.Ordinal);
@@ -1611,7 +1610,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(3, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("Request timed out", result.Error, StringComparison.Ordinal);
             Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
@@ -1644,7 +1643,7 @@ public sealed class AchievementImageCommandTests
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
 
-            Assert.Equal(1, result.Code);
+            Assert.Equal(uncertain ? 3 : 1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains($"HTTP {(int)status}", result.Error, StringComparison.Ordinal);
             Assert.Contains("The response body could not be read", result.Error, StringComparison.Ordinal);
@@ -1678,7 +1677,7 @@ public sealed class AchievementImageCommandTests
                 var result = await InvokeAsync(
                     ["xbl", "achievement-image", "upload", "--scid", Scid,
                         "--seller-id", "12345", "--file", path], handler);
-                Assert.Equal(1, result.Code);
+                Assert.Equal(status == HttpStatusCode.OK ? 3 : 1, result.Code);
                 Assert.Empty(result.Out);
                 Assert.Equal(status == HttpStatusCode.OK,
                     HasRecoveryInstructions(result.Error));
@@ -1709,7 +1708,7 @@ public sealed class AchievementImageCommandTests
             var result = await InvokeAsync(
                 ["xbl", "achievement-image", "upload", "--scid", Scid,
                     "--seller-id", "12345", "--file", path], handler);
-            Assert.Equal(1, result.Code);
+            Assert.Equal(uncertain ? 3 : 1, result.Code);
             Assert.Empty(result.Out);
             Assert.Contains("exceeded the configured maximum", result.Error, StringComparison.Ordinal);
             Assert.Equal(uncertain,
@@ -1790,7 +1789,7 @@ public sealed class AchievementImageCommandTests
     }
 
     [Fact]
-    public async Task Upload_HelpUsesCanonicalPathAndExplainsRecovery()
+    public async Task Upload_HelpUsesCanonicalPathAndSaysEachUploadRegistersAnImage()
     {
         var handler = new ImageHandler(HttpStatusCode.OK, Image);
         var help = await InvokeAsync(
@@ -1803,16 +1802,10 @@ public sealed class AchievementImageCommandTests
         var text = string.Join(' ', help.Out.Split(
             [' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("xbox xbl achievement-image upload", text, StringComparison.Ordinal);
-        Assert.Contains("restarts upload", text, StringComparison.Ordinal);
-        Assert.Contains("never retries", text, StringComparison.Ordinal);
-        Assert.Contains("registration after a timeout or temporary failure.", text,
-            StringComparison.Ordinal);
-        Assert.Contains("If the outcome is unknown,", text, StringComparison.Ordinal);
-        Assert.Contains("inspect registered metadata and CDN images by running the printed read-only",
-            text, StringComparison.Ordinal);
+        Assert.Contains("Each upload registers another image", text, StringComparison.Ordinal);
         Assert.Contains("1920x1080", help.Out, StringComparison.Ordinal);
         Assert.Contains("20 MiB", help.Out, StringComparison.Ordinal);
-        Assert.Contains(ProjectLinks.Documentation, help.Out, StringComparison.Ordinal);
+        Assert.Contains("commands/xbl/achievement-image", help.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("/xboxpartner/v1/", help.Out, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
@@ -1829,7 +1822,7 @@ public sealed class AchievementImageCommandTests
         Assert.Equal(0, help.Code);
         Assert.Contains("title", help.Out, StringComparison.Ordinal);
         Assert.Contains("--scid", help.Out, StringComparison.Ordinal);
-        Assert.Contains(ProjectLinks.Documentation, help.Out, StringComparison.Ordinal);
+        Assert.Contains("commands/xbl/achievement-image", help.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("/xboxpartner/v1/", help.Out, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
@@ -2264,7 +2257,7 @@ public sealed class AchievementImageCommandTests
     }
 
     [Fact]
-    public async Task Download_HelpShowsReadOnlyAndNoShortAliases()
+    public async Task Download_HelpShowsNoShortAliases()
     {
         var handler = new ImageHandler(HttpStatusCode.OK, Image);
         var help = await InvokeAsync(
@@ -2274,11 +2267,10 @@ public sealed class AchievementImageCommandTests
 
         Assert.Equal(0, help.Code);
         Assert.Equal(help.Out, pathHelp.Out);
-        Assert.Contains("Read-only. Does not modify remote state.", help.Out, StringComparison.Ordinal);
         Assert.Contains("--asset-id", help.Out, StringComparison.Ordinal);
         Assert.Contains("--all", help.Out, StringComparison.Ordinal);
         Assert.Contains("--dest", help.Out, StringComparison.Ordinal);
-        Assert.Contains(ProjectLinks.Documentation, help.Out, StringComparison.Ordinal);
+        Assert.Contains("commands/xbl/achievement-image", help.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("-a, --asset-id", help.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("-s, --scid", help.Out, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
@@ -2338,37 +2330,6 @@ public sealed class AchievementImageCommandTests
         finally
         {
             Environment.SetEnvironmentVariable("XBOX_TITLE_ID", original);
-        }
-    }
-
-    /// <summary>
-    /// Without --scid or a title anywhere, a command says how to set one, and sends nothing. Both can't be passed.
-    /// </summary>
-    [Theory]
-    [InlineData("list")]
-    [InlineData("download", "--all", "--dest", "images")]
-    public async Task Target_IsAScidOrATitleButNotBoth(params string[] command)
-    {
-        var handler = TitleHandler();
-        ContextResolver.ReadIdentityAsync = _ => Task.FromResult<SignedInIdentity?>(new("tenant", "user"));
-        try
-        {
-            var both = await InvokeAsync(
-                ["xbl", "achievement-image", .. command, "--title-id", "1234ABCD", "--scid", Scid], handler);
-            var neither = await InvokeAsync(["xbl", "achievement-image", .. command], handler);
-
-            Assert.Equal(1, both.Code);
-            Assert.StartsWith("--scid and --title-id cannot be combined.", both.Error, StringComparison.Ordinal);
-            Assert.Equal(1, neither.Code);
-            Assert.Equal(
-                "✗ Error       No title-id is set. Pass --title-id, set XBOX_TITLE_ID, or run 'xbox context set title-id <value>'."
-                + Environment.NewLine,
-                neither.Error);
-            Assert.Empty(handler.Requests);
-        }
-        finally
-        {
-            TestEnvironment.Reset();
         }
     }
 

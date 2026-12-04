@@ -794,6 +794,31 @@ public class GameCommandTests
             result.Stderr);
     }
 
+    /// <summary>
+    /// A seller the account can't use is named as the request sent it, in the seller header, with the
+    /// service's detail kept.
+    /// </summary>
+    [Fact]
+    public async Task GameList_ASellerTheAccountCantUse_IsNamed()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            new HttpResponseMessage(HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent(
+                    """{"title":"Identity override not authorized.","status":403,"detail":"Not one of your sellers.","code":"identity_override_not_authorized"}"""),
+            });
+        using var http = new HttpClient(handler);
+        using var client = XboxPartnerClientTests.CreateClient(http);
+
+        var result = await InvokeAsync(client, "game", "list", "--seller-id", "1234567");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains("Your account can't use seller 1234567.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("'xbox seller list'", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("Detail +Not one of your sellers.", result.Stderr);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("""{"games":{}}""")]

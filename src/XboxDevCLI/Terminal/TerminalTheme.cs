@@ -25,10 +25,10 @@ internal static class StyleNames
     /// <summary>The <c>$</c> before an example command, as in Help's examples.</summary>
     internal const string CommandPrompt = "command.prompt";
 
-    /// <summary>A step or fact that needed no check.</summary>
+    /// <summary>A note beside the steps.</summary>
     internal const string StatusInfo = "status.info";
 
-    /// <summary>A step that passed.</summary>
+    /// <summary>A step that passed, or a part of the change that's settled.</summary>
     internal const string StatusDone = "status.done";
 
     /// <summary>A question waiting for an answer.</summary>

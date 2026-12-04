@@ -63,22 +63,22 @@ internal static class EconomyCommandFactory
 
     private static Command CreateInventoryCommand()
     {
-        var inventory = new Command("inventory", "Read and mutate an entity's Economy v2 inventory.");
+        var inventory = new Command("inventory", "Read and change an entity's Economy v2 inventory");
         inventory.Subcommands.Add(CreateListCommand());
         inventory.Subcommands.Add(CreateAddCommand());
 
         // collection: the set of named inventory collections an entity owns.
-        var collection = new Command("collection", "Inspect an entity's inventory collections.");
+        var collection = new Command("collection", "List an entity's inventory collections");
         collection.Subcommands.Add(CreateCollectionsCommand());
         inventory.Subcommands.Add(collection);
 
         // transaction: the entity's inventory transaction history.
-        var transaction = new Command("transaction", "Inspect an entity's inventory transactions.");
+        var transaction = new Command("transaction", "List an entity's inventory transactions");
         transaction.Subcommands.Add(CreateHistoryCommand());
         inventory.Subcommands.Add(transaction);
 
         // operation: batched inventory operations, and the status of inventory transfers.
-        var operation = new Command("operation", "Execute batched inventory operations, and check the status of inventory transfers.");
+        var operation = new Command("operation", "Run batches of inventory operations, and check inventory transfers");
         operation.Subcommands.Add(CreateOpsCommand());
         operation.Subcommands.Add(CreateStatusCommand());
         inventory.Subcommands.Add(operation);
@@ -88,22 +88,19 @@ internal static class EconomyCommandFactory
 
     #region Shared option factories
 
-    private const string EntityPurpose = "The entity whose inventory to target";
+    private const string EntityPurpose = "Entity whose inventory to use";
 
     private static Option<string?> CollectionIdOption() =>
-        OptionalOption("--collection-id", "Optional inventory collection id to target (default: 'default').");
+        OptionalOption("--collection-id", "Inventory collection ID. Default: default.");
 
     private static Option<int?> CountOption() =>
         new("--limit")
         {
-            Description =
-                $"Maximum number of records to return (default {DefaultCount}). Because each " +
-                "invocation fetches a single page, this is also the page size sent to PlayFab; " +
-                "use --continuation-token to retrieve further pages.",
+            Description = $"Page size. Default: {DefaultCount}.",
         };
 
     private static Option<string?> ContinuationTokenOption() =>
-        OptionalOption("--continuation-token", "Opaque token from a previous page's response to retrieve the next page.");
+        OptionalOption("--continuation-token", "ContinuationToken from the previous page, to get the next.");
 
     #endregion
 
@@ -114,9 +111,9 @@ internal static class EconomyCommandFactory
         var collectionIdOption = CollectionIdOption();
         var countOption = CountOption();
         var continuationTokenOption = ContinuationTokenOption();
-        var filterOption = OptionalOption("--filter", "Optional OData filter over inventory item properties 'type', 'id', and 'stackId' (e.g. \"type eq 'currency'\").");
+        var filterOption = OptionalOption("--filter", "OData filter on type, id, or stackId, such as \"type eq 'currency'\".");
 
-        var command = new Command("list", "List an entity's inventory items (GetInventoryItems).")
+        var command = new Command("list", "List an entity's inventory items")
         {
             collectionIdOption,
             countOption,
@@ -139,9 +136,7 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetInventoryItemsPath],
-            Scope: "Reads one collection of one entity's inventory.",
-            Output: "A row for each inventory item in the page, with its ID, type, stack, and amount. "
-                + "--output json writes the response as JSON, with the continuation token for the next page.",
+            Output: "A row for each inventory item, with its ID, type, stack, and amount. --output json writes Items.",
             Terminal: TerminalView.Collection(
                 nameof(GetInventoryItemsResponse.Items),
                 "item",
@@ -159,9 +154,8 @@ internal static class EconomyCommandFactory
                     new TableColumn("AMOUNT", nameof(InventoryItem.Amount), 10),
                 ]),
             Examples: [
-                "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123",
-                "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123 --limit 50",
-                "xbox playfab economy inventory list --entity-id TITLEPLAYER123 --entity-type title_player_account",
+                new("List a player's inventory", "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123"),
+                new("List up to 50 items", "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123 --limit 50"),
             ]));
     }
 
@@ -199,7 +193,7 @@ internal static class EconomyCommandFactory
         var countOption = CountOption();
         var continuationTokenOption = ContinuationTokenOption();
 
-        var command = new Command("list", "List an entity's inventory collection ids (GetInventoryCollectionIds).")
+        var command = new Command("list", "List an entity's inventory collection IDs")
         {
             countOption,
             continuationTokenOption,
@@ -218,9 +212,7 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetInventoryCollectionIdsPath],
-            Scope: "Reads the ids of every inventory collection the entity owns.",
-            Output: "The ID of each collection in the page. --output json writes the response as JSON, with the "
-                + "continuation token for the next page.",
+            Output: "The ID of each collection. --output json writes CollectionIds.",
             Terminal: TerminalView.Collection(
                 nameof(GetInventoryCollectionIdsResponse.CollectionIds),
                 "collection",
@@ -233,8 +225,7 @@ internal static class EconomyCommandFactory
                     new TableColumn("COLLECTION ID", string.Empty, 60),
                 ]),
             Examples: [
-                "xbox playfab economy inventory collection list --entity title_player_account/TITLEPLAYER123",
-                "xbox playfab economy inventory collection list --entity-id TITLEPLAYER123 --entity-type title_player_account",
+                new("List a player's collections", "xbox playfab economy inventory collection list --entity title_player_account/TITLEPLAYER123"),
             ]));
     }
 
@@ -270,10 +261,10 @@ internal static class EconomyCommandFactory
         var collectionIdOption = CollectionIdOption();
         var countOption = CountOption();
         var continuationTokenOption = ContinuationTokenOption();
-        var filterOption = OptionalOption("--filter", "Optional OData filter over 'timestamp', 'transactionid', 'apiname', and 'operationtype' (e.g. \"apiname eq 'AddInventoryItems'\").");
-        var orderByOption = OptionalOption("--order-by", "Optional OData orderby: 'timestamp asc' (default) or 'timestamp desc'.");
+        var filterOption = OptionalOption("--filter", "OData filter on timestamp, transactionid, apiname, or operationtype, such as \"apiname eq 'AddInventoryItems'\".");
+        var orderByOption = OptionalOption("--order-by", "timestamp asc (default) or timestamp desc.");
 
-        var command = new Command("list", "List an entity's inventory transaction history (GetTransactionHistory).")
+        var command = new Command("list", "List an entity's inventory transactions")
         {
             collectionIdOption,
             countOption,
@@ -298,10 +289,8 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetTransactionHistoryPath],
-            Scope: "Reads the entity's inventory transaction history.",
-            Output: "A row for each transaction in the page, with when it happened, the API and operation that "
-                + "made it, and its ID. --output json writes the response as JSON, with each transaction's "
-                + "operations and the continuation token for the next page.",
+            Output: "A row for each transaction, with when it happened, the API and operation that made it, and its "
+                + "ID. --output json writes Transactions, with each transaction's operations.",
             Terminal: TerminalView.Collection(
                 nameof(GetTransactionHistoryResponse.Transactions),
                 "transaction",
@@ -324,8 +313,8 @@ internal static class EconomyCommandFactory
                     new TableColumn("OPERATION", nameof(Transaction.OperationType), 16),
                 ]),
             Examples: [
-                "xbox playfab economy inventory transaction list --entity title_player_account/TITLEPLAYER123",
-                "xbox playfab economy inventory transaction list --entity-id TITLEPLAYER123 --entity-type title_player_account",
+                new("List a player's transactions", "xbox playfab economy inventory transaction list --entity title_player_account/TITLEPLAYER123"),
+                new("List the newest first", "xbox playfab economy inventory transaction list --entity title_player_account/TITLEPLAYER123 --order-by \"timestamp desc\""),
             ]));
     }
 
@@ -362,13 +351,13 @@ internal static class EconomyCommandFactory
     private static Command CreateAddCommand()
     {
         var collectionIdOption = CollectionIdOption();
-        var itemIdOption = OptionalOption("--item-id", "The catalog item id to add. Mutually exclusive with --item.");
-        var itemOption = OptionalOption("--item", "A full InventoryItemReference as JSON (e.g. '{\"Id\":\"abc\",\"StackId\":\"default\"}'). Mutually exclusive with --item-id/--stack-id.");
-        var stackIdOption = OptionalOption("--stack-id", "Optional stack id for the item (used with --item-id; default 'default').");
-        var amountOption = new Option<double?>("--amount") { Description = "The amount to add for the item." };
-        var idempotencyIdOption = OptionalOption("--idempotency-id", "Optional idempotency id to guard against duplicate application of this request.");
+        var itemIdOption = OptionalOption("--item-id", "Catalog item ID. Or pass --item.");
+        var itemOption = OptionalOption("--item", "Item as InventoryItemReference JSON, instead of --item-id and --stack-id.");
+        var stackIdOption = OptionalOption("--stack-id", "Stack for --item-id. Default: default.");
+        var amountOption = new Option<double?>("--amount") { Description = "Amount to add." };
+        var idempotencyIdOption = OptionalOption("--idempotency-id", "ID that keeps a repeated request from being applied twice.");
 
-        var command = new Command("add", "Add an item (or currency amount) to an entity's inventory (AddInventoryItems).")
+        var command = new Command("add", "Add an item or currency to an entity's inventory")
         {
             collectionIdOption,
             itemIdOption,
@@ -395,15 +384,12 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [AddInventoryItemsPath],
-            Scope: "Adds an item to one collection of one entity's inventory. PlayFab runs the call as the title, which can change any player's inventory.",
-            Output: "The item and amount added, and the transactions the write recorded. --output json writes an " +
-                "acknowledgement with 'ETag', 'IdempotencyId', and 'TransactionIds'. Neither includes the changed " +
-                "inventory or an operation token. Run 'inventory list' to see the inventory, or 'inventory " +
-                "transaction list' to see the transactions.",
+            Output: "The item and amount added, and the transactions the change recorded. --output json writes " +
+                "ETag, IdempotencyId, and TransactionIds, not the changed inventory.",
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Added",
-                    Line.Styled(context.Option(itemIdOption) ?? "Item", StyleNames.GridValueSubject),
+                    context.Option(itemIdOption) ?? "Item",
                     Line.Join([
                         context.ParseResult?.GetValue(amountOption) is { } amount
                             ? Line.Plain($"amount {amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}")
@@ -412,8 +398,7 @@ internal static class EconomyCommandFactory
                     ])),
                 context => TransactionRows(context.Payload)),
             Examples: [
-                "xbox playfab economy inventory add --entity title_player_account/TITLEPLAYER123 --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --playfab-title-id ABC123",
-                "xbox playfab economy inventory add --entity-id TITLEPLAYER123 --entity-type title_player_account --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --playfab-title-id ABC123",
+                new("Add one of an item to a player's inventory", "xbox playfab economy inventory add --entity title_player_account/TITLEPLAYER123 --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --playfab-title-id ABC123"),
             ]));
     }
 
@@ -453,11 +438,11 @@ internal static class EconomyCommandFactory
     private static Command CreateOpsCommand()
     {
         var collectionIdOption = CollectionIdOption();
-        var operationsOption = OptionalOption("--operations", "A JSON array of inventory operations to run transactionally. Mutually exclusive with --operations-file; exactly one is required.");
-        var operationsFileOption = OptionalOption("--operations-file", "Path to a file containing the JSON array of inventory operations. Mutually exclusive with --operations; exactly one is required.");
-        var idempotencyIdOption = OptionalOption("--idempotency-id", "Optional idempotency id to guard against duplicate application of this batch.");
+        var operationsOption = OptionalOption("--operations", "JSON array of operations. Or pass --operations-file.");
+        var operationsFileOption = OptionalOption("--operations-file", "File holding the JSON array of operations, instead of --operations.");
+        var idempotencyIdOption = OptionalOption("--idempotency-id", "ID that keeps a repeated batch from being applied twice.");
 
-        var command = new Command("execute", "Execute a batch of inventory operations transactionally (ExecuteInventoryOperations).")
+        var command = new Command("execute", "Run a batch of inventory operations as one transaction")
         {
             collectionIdOption,
             operationsOption,
@@ -481,22 +466,22 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ExecuteInventoryOperationsPath],
-            Scope: "Applies a batch of operations transactionally to one collection. PlayFab runs the call as the title, which can change any player's inventory.",
-            Output: "That the batch was applied, and the transactions it recorded. --output json writes an " +
-                "acknowledgement with 'ETag', 'IdempotencyId', and 'TransactionIds'. Neither includes " +
-                "per-operation results, the changed inventory, or an operation token. Run 'inventory list' to see " +
-                "the inventory, or 'inventory transaction list' to see the transactions.",
+            Confirms: true,
+            Details:
+                "A batch with a Delete operation, which permanently removes item stacks, runs only with " +
+                "--confirm, even in a terminal.",
+            Output: "That the batch was applied, and the transactions it recorded. --output json writes ETag, " +
+                "IdempotencyId, and TransactionIds, not each operation's result or the changed inventory.",
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Applied",
-                    Line.Styled("Operations", StyleNames.GridValueSubject),
+                    "Operations",
                     context.ParseResult is { } parsed && entityOptions.Named(parsed) is { } entity ? Line.Plain($"to {entity.Id}") : null),
                 context => TransactionRows(context.Payload)),
             Examples: [
-                "xbox playfab economy inventory operation execute --entity title_player_account/TITLEPLAYER123 --operations-file ops.json --playfab-title-id ABC123",
-                "xbox playfab economy inventory operation execute --entity-id TITLEPLAYER123 --entity-type title_player_account --operations-file ops.json --playfab-title-id ABC123",
-            ],
-            SafetyDetails: "Batches containing Delete operations require --confirm."));
+                new("Run the operations in ops.json", "xbox playfab economy inventory operation execute --entity title_player_account/TITLEPLAYER123 --operations-file ops.json --playfab-title-id ABC123"),
+                new("Run a batch that deletes items", "xbox playfab economy inventory operation execute --entity title_player_account/TITLEPLAYER123 --operations-file ops.json --confirm --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>
@@ -575,14 +560,14 @@ internal static class EconomyCommandFactory
     private static Command CreateStatusCommand()
     {
         var collectionIdOption = CollectionIdOption();
-        var operationTokenOption = RequiredOption("--operation-token", "The 'OperationToken' from a TransferInventoryItems or ExecuteTransferOperations response whose 'OperationStatus' is InProgress.");
+        var operationTokenOption = RequiredOption("--operation-token", "OperationToken an in-progress TransferInventoryItems or ExecuteTransferOperations returned.");
 
-        var command = new Command("status", "Get the status of an inventory transfer from its operation token (GetInventoryOperationStatus).")
+        var command = new Command("status", "Get the status of an inventory transfer")
         {
             collectionIdOption,
             operationTokenOption,
         };
-        var entityOptions = EntityOptions.AddTo(command, "The entity that gave the items, the transfer's GivingEntity", EntityRequirement.Required, titleTarget: false);
+        var entityOptions = EntityOptions.AddTo(command, "Entity that gave the items, the transfer's GivingEntity", EntityRequirement.Required, titleTarget: false);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
@@ -596,11 +581,7 @@ internal static class EconomyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetInventoryOperationStatusPath],
-            Scope: "Reads the status of an inventory transfer. Only TransferInventoryItems and " +
-                "ExecuteTransferOperations return an operation token, and only while the transfer is in " +
-                "progress. The CLI has no verb for either; 'playfab api' reaches them. 'inventory add' " +
-                "and 'inventory operation execute' don't return one.",
-            Output: "The operation's current status. --output json writes the response as JSON.",
+            Output: "The transfer's current status. --output json writes OperationStatus.",
             Terminal: TerminalView.Record(
                 new TerminalField("Status", nameof(GetInventoryOperationStatusResponse.OperationStatus), Subject: true)),
             Table: TableView.Record(
@@ -608,8 +589,7 @@ internal static class EconomyCommandFactory
                     new TableColumn("STATUS", nameof(GetInventoryOperationStatusResponse.OperationStatus), 32),
                 ]),
             Examples: [
-                "xbox playfab economy inventory operation status --entity title_player_account/TITLEPLAYER123 --operation-token OPERATIONTOKEN123",
-                "xbox playfab economy inventory operation status --entity-id TITLEPLAYER123 --entity-type title_player_account --operation-token OPERATIONTOKEN123",
+                new("Check a transfer from a player", "xbox playfab economy inventory operation status --entity title_player_account/TITLEPLAYER123 --operation-token OPERATIONTOKEN123"),
             ]));
     }
 

@@ -39,7 +39,7 @@ use another seller.
 | `--keyword <text>` | `get` | Find games whose name contains this text, ignoring case. Can't be combined with `title-id` or `--store-id`. |
 | `-d`, `--details` | `list`, `get` | Show every field of each game. Can't be combined with `--output`. |
 | `--name <name>` | `create` | Required. The game's name. |
-| `--supported-device <device>` | `create` | Required. `xbox` or `desktop`; repeat the option for both. |
+| `--supported-device <device>` | `create` | Required. `xbox` or `desktop`; repeat the option for both. `xbox` needs an [XBOX game program](#creating-a-game). |
 | `--sandbox-id <id>` | `create` | The game's development sandbox. It must be an existing Shared sandbox; [`sandbox get`](sandbox.md) shows a sandbox's type. |
 | `--confirm`, `--yes`, `-y` | `create` | Create the game without the confirmation prompt. |
 | `--output <format>` | all | `terminal` (default), `json`, or `json-compact`; `table` on `list` and `get` only. |
@@ -111,24 +111,38 @@ Neither the CLI nor Partner Center can delete a game. If you belong to several s
 check [the known issue](../known-issues.md#xbox-game-commands-ignore---seller-id) first: the game
 can be created in another seller.
 
+To create a game for XBOX consoles, your Partner Center account must be in an XBOX game program,
+such as [ID@XBOX](https://developer.microsoft.com/games/partner). Without one, Partner Center
+refuses `--supported-device xbox`, and the creation job fails.
+
+To create a game for XBOX consoles and PC:
+
 ```bash
 xbox game create --name "Nod Arena" --supported-device xbox --supported-device desktop --sandbox-id TESTSB.42 --seller-id 1234567
+```
+
+To create a game for PC only, which doesn't need an XBOX game program:
+
+```bash
+xbox game create --name "Nod Arena" --supported-device desktop --seller-id 1234567
 ```
 
 `game create` asks before it creates the game; without a terminal, it needs `--confirm`.
 
 The command sends the request once, waits up to two minutes for the creation job, and writes the
-job to stdout. It retries brief failures reading the job, such as throttling or a dropped
-connection. The job ID, correlation ID, and commands to check on the job go to stderr. If the
-wait ends first, the job keeps running: check it with `game job get`, and don't create the game
-again.
+finished job to stdout. It retries brief failures reading the job, such as throttling or a dropped
+connection. Unless the game is created, stderr gives the job ID, the request's correlation ID, and
+commands to check on the job. If the wait ends first, or the job can't be read, the command exits
+`4` and writes nothing to stdout. The job keeps running: check it with `game job get`, and don't
+create the game again.
 
-If the request fails, stderr says whether a game might have been created:
+If the request fails, the exit code and stderr say whether a game might have been created:
 
-- **No game was created** when the request wasn't sent, or the service refused it, such as with a
-  `400` for a sandbox the game can't use. Fix the problem and run the command again.
-- **The outcome is unknown** after a server error, a timeout, or a lost connection. Check
-  `game list` with the command printed on stderr before you try again.
+- **No game was created** (exit `1`) when the request wasn't sent, or the service refused it, such
+  as with a `400` for a sandbox the game can't use. Fix the problem and run the command again.
+- **The outcome is unknown** (exit `3`) after Ctrl+C, a server error, a timeout, or a lost
+  connection once the request was sent. Check `game list` with the command printed on stderr before
+  you try again.
 
 ## Checking a creation job
 
@@ -143,22 +157,24 @@ report problems in its `errors` field.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | The job succeeded or is still running. `create` also exits `0` when its wait ends, so `0` doesn't guarantee the game exists. |
-| `1` | The command failed. For `create`, stderr says whether a game might have been created. |
+| `0` | The job succeeded. For `job get`, also when the job is still running. |
+| `1` | The command failed. For `create`, no game was created. |
 | `2` | The job ended without creating the game. See its `errors` field. |
-| `130` | You pressed Ctrl+C at the confirmation prompt or while the command was reading. Nothing was sent or changed, and nothing more is written. Ctrl+C while `create` waited for an answer to its request also exits `130`; stderr then says it's unknown whether the game was created, and prints a command to check. |
-
-Don't decide whether to run `create` again from its exit code. If stderr says no game was
-created, fix the error and run it again. Otherwise, if it printed a `game job get` or `game list`
-command, check with that command.
+| `3` | `create` sent the request, but its outcome is unknown, because of Ctrl+C, a timeout, a lost connection, or a server error. Check with the `game list` command stderr shows before you run it again. |
+| `4` | `create`'s job started, but it hadn't finished when the wait ended, you pressed Ctrl+C, or the job couldn't be read. Check it with the `game job get` command stderr shows. |
+| `130` | You pressed Ctrl+C at the confirmation prompt or while the command was reading. Nothing was sent or changed, and nothing more is written. |
 
 ## End-to-end example
 
-Save a seller once, then create a game, which uses it:
+Save your seller once, with its ID from [`xbox seller list`](seller.md):
 
 ```bash
-xbox context set seller-id 1234567
+xbox context set seller-id <SELLER_ID>
+```
 
+Then create a game, which uses it:
+
+```bash
 xbox game create --name "Nod Arena" --supported-device xbox --supported-device desktop --sandbox-id TESTSB.42
 ```
 

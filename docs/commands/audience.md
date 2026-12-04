@@ -159,14 +159,15 @@ the members it adds and removes before it asks:
 
 ```console
 $ xbox audience update 1152921504606846976 --members-file testers.txt --seller-id 1234567
-· Change      Changing audience 1152921504606846976 under seller 1234567:
-              Replacing its 1 member with 2 members: 1 added, 0 removed.
-                + tester@nodpublishers.com
-? Confirm     Change this audience?       [y/N]
+✓ Audience    Nod Arena testers           User · 1 member
+  Members     1 member → 2 members        1 added · 0 removed
+              + tester@nodpublishers.com
+
+? Confirm     Update "Nod Arena testers"?  [y/N]
 ```
 
-The prompt lists up to 10 added and 10 removed members. `--confirm` skips the preview along with
-the question.
+The prompt lists up to 10 added and 10 removed members. With `--confirm`, `update` doesn't read
+the audience, so it shows only the new name and how many members replace the current ones.
 
 `--dry-run` reads the audience and shows the changes the update would make, without changing
 the audience or asking: the rename, the member counts before and after, and each member added and
@@ -262,7 +263,7 @@ List and get audiences:
 ```bash
 xbox audience list --name testers
 xbox audience list --output table
-xbox audience get 1152921504606846976 --seller-id 1234567
+xbox audience get 1152921504606846976
 xbox audience get 1152921504606846976 --members-only
 ```
 

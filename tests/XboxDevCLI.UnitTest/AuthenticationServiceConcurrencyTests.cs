@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Services;
@@ -35,20 +34,11 @@ public class AuthenticationServiceConcurrencyTests
             Interlocked.Decrement(ref lookups);
             return overlapped ? [] : [account];
         });
-        var auth = new AuthenticationService(CreateAuthConfig(), app.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), app.Object);
 
         IAccount?[] found = await Task.WhenAll(Enumerable.Range(0, 4)
             .Select(_ => Task.Run(() => auth.GetCachedAccountAsync(CancellationToken.None))));
 
         Assert.All(found, result => Assert.Same(account, result));
     }
-
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
 }

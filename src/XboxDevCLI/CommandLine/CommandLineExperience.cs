@@ -25,7 +25,7 @@ internal static class CommandLineExperience
 
         var helpOption = new HelpOption("--help", "-h")
         {
-            Description = "Show help for the command.",
+            Description = "Show help.",
             Action = new CommandHelpAction(rootCommand, cliName),
         };
         rootCommand.Options.Add(helpOption);
@@ -55,7 +55,7 @@ internal static class CommandLineExperience
     {
         var pathArgument = new Argument<string[]>("command")
         {
-            Description = "The command path to show help for, such as `playfab file list`.",
+            Description = "Command to show help for, such as playfab file list.",
             Arity = ArgumentArity.ZeroOrMore,
         };
 
@@ -66,7 +66,12 @@ internal static class CommandLineExperience
         helpCommand.Arguments.Add(pathArgument);
         helpCommand.WithMetadata(new CommandMetadata(
             Category: HelpCategory.Support,
-            Examples: ["xbox help", "xbox help playfab mps build list"],
+            WritesText: true,
+            Examples:
+            [
+                new("Show the command overview", "xbox help"),
+                new("Show Help for a command", "xbox help playfab mps build list"),
+            ],
             Terminal: Terminal.TerminalView.Rendered));
 
         helpCommand.Action = new HelpRenderingAction(parseResult =>

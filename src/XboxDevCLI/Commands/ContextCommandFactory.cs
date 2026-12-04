@@ -93,20 +93,14 @@ internal static class ContextCommandFactory
         var list = new Command("list", "List the profiles saved for the signed-in account");
         list.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            SafetyDetails: "Makes no network request.",
-            Scope: "The profiles saved for the signed-in account.",
+            Details: "Saving a value with 'xbox context set <key> <value> --profile <name>' creates that profile.",
             Output:
-                "The profiles, a row each, starting with 'default'. --output json writes a "
-                + "profiles array with each profile's name. Table output has a NAME column.",
+                "A row for each profile, starting with default. --output json writes a profiles array, each "
+                + "with its name.",
             Examples:
             [
-                "xbox context profile list",
-                "xbox context profile list --output table",
-            ],
-            LearnMore:
-            [
-                "A profile is created by the first value saved to it, for example "
-                + "'xbox context set playfab-title-id ABC12 --profile test'.",
+                new("List your profiles", "xbox context profile list"),
+                new("List your profiles as a table", "xbox context profile list --output table"),
             ],
             Table: ProfileTableView,
             Terminal: TerminalView.Collection("profiles", "profile", TerminalColumn.Of("NAME", "name", 64))));
@@ -128,24 +122,15 @@ internal static class ContextCommandFactory
         delete.Arguments.Add(nameArgument);
         delete.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.LocalState,
-            SafetyDetails: "Makes no network request.",
-            Scope: "The profile's values saved for the signed-in account, on every endpoint.",
-            Output:
-                "The deleted profile. --output json writes a profiles array with the deleted "
-                + "profile. Table output has a NAME column.",
+            Output: "The deleted profile. --output json writes a profiles array with the deleted profile's name.",
             Examples:
             [
-                "xbox context profile delete test",
-            ],
-            LearnMore:
-            [
-                "The default profile can't be deleted; "
-                + "'xbox context unset --all --profile default' clears it.",
+                new("Delete the test profile and its values", "xbox context profile delete test"),
             ],
             Table: ProfileTableView,
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Deleted",
-                Subject(FirstName(context.Payload, "profiles")),
+                FirstName(context.Payload, "profiles"),
                 "Profile and its saved values"))));
         delete.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
@@ -182,8 +167,7 @@ internal static class ContextCommandFactory
         var group = new Command("profile", "List and delete named sets of saved context");
         group.Subcommands.Add(list);
         group.Subcommands.Add(delete);
-        return group.WithMetadata(new CommandMetadata(
-            Scope: "Named sets of saved context. Pick one with --profile <name> on a command that uses saved context."));
+        return group;
     }
 
     /// <summary>
@@ -196,20 +180,13 @@ internal static class ContextCommandFactory
         var list = new Command("list", "List the supported context keys");
         list.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            SafetyDetails: "Makes no network request and needs no sign-in.",
             Output:
-                "The keys, a row each, with the command groups that use them. --output json writes "
-                + "a keys array with each key's name and usedBy. Table output has KEY and USED BY "
-                + "columns.",
+                "A row for each key, with the command groups that use it. --output json writes a keys array, "
+                + "each with its name, which is the option it fills in, and usedBy.",
             Examples:
             [
-                "xbox context key list",
-                "xbox context key list --output table",
-            ],
-            LearnMore:
-            [
-                "Each key is the name of an option commands take as a context value, and only these "
-                + "can be saved with 'context set'.",
+                new("List the keys you can save", "xbox context key list"),
+                new("List the keys as a table", "xbox context key list --output table"),
             ],
             Table: KeyTableView,
             Terminal: TerminalView.Collection(
@@ -233,39 +210,36 @@ internal static class ContextCommandFactory
 
         var group = new Command("key", "List the supported context keys");
         group.Subcommands.Add(list);
-        return group.WithMetadata(new CommandMetadata(
-            Scope: "The keys 'context get', 'context set', and 'context unset' accept."))
-            .Requires(CommandRequirement.None);
+        return group.Requires(CommandRequirement.None);
+    }
+
+    private static Option<string?> CreateBaseUrlOption()
+    {
+        var option = XboxPartnerCommandSupport.CreateBaseUrlOption();
+        option.Description = "Service endpoint the saved values belong to. Overrides XboxPartner:BaseUrl.";
+        return option;
     }
 
     private static Command CreateGetCommand(
         Func<ParseResult, AuthenticationService> authFactory,
         Func<ContextStore> storeFactory)
     {
-        var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
+        var baseUrlOption = CreateBaseUrlOption();
         var command = new Command("get", "Show the saved context values").ReadsProfile();
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope:
-                "The context saved for the signed-in account, in the profile --profile or "
-                + "XBOX_PROFILE selects.",
+            Details:
+                "Shows what's saved, not what a command uses: a flag or XBOX_ variable wins over a saved "
+                + "value. Run a command with --verbose to see where its values come from.",
             Output:
-                "The signed-in account, the profile, and each key's saved value, or - when "
-                + "nothing is saved. --output json writes the account (null when signed out), the "
-                + "profile, and a values array of key and value (null when nothing is saved). "
-                + "Table output has KEY and VALUE columns.",
+                "The signed-in account, the profile, and each key's saved value, or - when nothing is saved. "
+                + "--output json writes the account, null when signed out; the profile; and values, each key "
+                + "with its saved value, or null.",
             Examples:
             [
-                "xbox context get",
-                "xbox context get --output table",
-                "xbox context get --profile test",
-            ],
-            LearnMore:
-            [
-                "Shows saved values only. A command uses its own flag, then the option's XBOX_ "
-                + "variable, before a saved value; run it with --verbose to see which it used.",
-                "Makes no network request. Signed out, it still succeeds and shows no values.",
+                new("Show the saved values", "xbox context get"),
+                new("Show the values saved in the test profile", "xbox context get --profile test"),
             ],
             Table: TableView,
             Terminal: TerminalView.Rows(context => SavedValues(context.Payload))));
@@ -336,7 +310,7 @@ internal static class ContextCommandFactory
         {
             Description = "Value to save.",
         };
-        var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
+        var baseUrlOption = CreateBaseUrlOption();
         var command = new Command(
             "set",
             "Save a value that later commands use when no flag names it").ReadsProfile();
@@ -345,31 +319,20 @@ internal static class ContextCommandFactory
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.LocalState,
-            SafetyDetails: "Makes no network request; the value is checked only with its options' validation.",
-            Scope:
-                "Saved for the signed-in account, in the profile --profile or XBOX_PROFILE selects, "
-                + "and for the host and port of the endpoint the value belongs to.",
+            Details:
+                "Saves the value for the signed-in account without checking it with the service, so a seller "
+                + "you can't use fails on the first command that sends it.",
             Output:
-                "The saved key, its value, and the profile. --output json writes the profile and "
-                + "a values array with the saved key and value. Table output has KEY and VALUE "
-                + "columns.",
+                "The saved key, its value, and the profile. --output json writes the profile, and values with "
+                + "the saved key and value.",
             Examples:
             [
-                "xbox context set seller-id 1234567",
-                "xbox context set playfab-title-id ABC12",
-                "xbox context set playfab-title-id DEF34 --profile test",
-            ],
-            LearnMore:
-            [
-                "Keys are the names of the options commands take as context values; 'xbox context "
-                + "key list' lists them. The value has to pass those options' own validation.",
-                "Like 'git config set', the key and value are positional.",
-                "Saving to a named profile creates it.",
-                "A command's own flag, and the option's XBOX_ variable, still win over the saved value.",
+                new("Save the seller", "xbox context set seller-id 1234567"),
+                new("Save a PlayFab title in the test profile, creating the profile", "xbox context set playfab-title-id ABC123 --profile test"),
             ],
             Table: TableView,
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done("Saved", Subject(FirstValue(context.Payload, "key"))),
+                context => StatusRow.Outcome("Saved", FirstValue(context.Payload, "key")),
                 context =>
                 [
                     StatusRow.Field("Value", FirstValue(context.Payload, "value")),
@@ -427,39 +390,30 @@ internal static class ContextCommandFactory
         keysArgument.CompletionSources.Add(CompleteKeys);
         var allOption = new Option<bool>("--all")
         {
-            Description =
-                "Remove every value saved in the profile for the signed-in account, on every "
-                + "endpoint, including keys saved by newer CLI versions.",
+            Description = "Remove every value saved in the profile, for every endpoint.",
         };
-        var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
+        var baseUrlOption = CreateBaseUrlOption();
         var command = new Command("unset", "Remove saved values").ReadsProfile();
         command.Arguments.Add(keysArgument);
         command.Options.Add(allOption);
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.LocalState,
-            Scope:
-                "The context saved for the signed-in account, in the profile --profile or "
-                + "XBOX_PROFILE selects. Flags and environment variables are unaffected.",
             Output:
-                "The removed keys and the profile. --output json writes the profile and the "
-                + "removed keys, with null values. Table output has KEY and VALUE columns.",
+                "The removed keys and the profile. --output json writes the profile, and values with each "
+                + "removed key and a null value.",
             Examples:
             [
-                "xbox context unset seller-id",
-                "xbox context unset --all",
-            ],
-            LearnMore:
-            [
-                "Removing a value that isn't saved succeeds and changes nothing.",
+                new("Remove the saved seller", "xbox context unset seller-id"),
+                new("Remove every saved value", "xbox context unset --all"),
             ],
             Table: TableView,
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Removed",
-                    Subject(context.ParseResult?.GetValue(allOption) == true
+                    context.ParseResult?.GetValue(allOption) == true
                         ? "All saved values"
-                        : Line.Join(Values(context.Payload).Select(value => (Line?)Text(value, "key"))))),
+                        : Line.Join(Values(context.Payload).Select(value => (Line?)Text(value, "key")))),
                 context => [StatusRow.Field("Profile", Text(context.Payload, "profile"))])));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
@@ -553,19 +507,9 @@ internal static class ContextCommandFactory
             : gateway ??= XboxPartnerCommandSupport.ResolveBaseUrl(parseResult, baseUrlOption, configuration);
     }
 
-    /// <summary>
-    /// The top-level command group that takes <paramref name="use"/>'s option: its own, or, for an
-    /// option every command inherits, the group it applies to.
-    /// </summary>
+    /// <summary>The top-level command group that takes <paramref name="use"/>'s option.</summary>
     private static string GetGroup(Command root, (Command Command, Option Option) use)
     {
-        if (use.Command == root)
-        {
-            return ContextResolver.GetEndpoint(use.Option) == ContextEndpoint.PlayFab
-                ? CommandPath.PlayFabCommandName
-                : root.Name;
-        }
-
         var command = use.Command;
         while (command.Parents.OfType<Command>().FirstOrDefault() is { } parent && parent != root)
         {

@@ -63,7 +63,7 @@ The command pages follow the command tree:
     - [`relying-party`](commands/xbl/relying-party.md): relying parties, which set the tokens for your web services
     - [`business-partner`](commands/xbl/business-partner.md): business partners, which own relying parties and web services
   - [`info`](commands/info.md): version and links
-  - [`upgrade`](commands/upgrade.md): check for a newer release
+  - [`upgrade`](commands/upgrade.md): check for a newer release, and install it through WinGet or Homebrew
   - [`feedback`](commands/feedback.md): open a bug-report draft with environment information
   - [`completion`](commands/completion.md): shell completion scripts
   - [`help`](commands/help.md): help for any command

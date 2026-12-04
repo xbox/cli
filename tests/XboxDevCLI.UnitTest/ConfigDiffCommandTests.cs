@@ -236,7 +236,7 @@ public sealed class ConfigDiffCommandTests
                 $$"""{"sellerId":12345,"scid":"{{ScidText}}","sandbox":"CERT","scope":"sandbox"}""",
                 $$"""{"sellerId":12345,"scid":"{{ScidText}}","scope":"title"}""",
             ],
-            service.Requests.Where(request => request.Route == "get").Select(request => request.Body).Distinct());
+            service.Requests.Where(request => request.Route == "get").Select(request => request.Text).Distinct());
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement root = json.RootElement;
         Assert.Equal("CERT", root.GetProperty("new").GetProperty("sandbox").GetString());
@@ -255,7 +255,7 @@ public sealed class ConfigDiffCommandTests
         Assert.Equal(0, exitCode);
         Assert.Empty(stderr);
         Assert.DoesNotContain("documents", service.Routes);
-        Assert.Contains(service.Requests, request => request.Route == "history" && request.Body.Contains("\"CERT\"", StringComparison.Ordinal));
+        Assert.Contains(service.Requests, request => request.Route == "history" && request.Text.Contains("\"CERT\"", StringComparison.Ordinal));
         using JsonDocument json = JsonDocument.Parse(stdout);
         JsonElement root = json.RootElement;
         Assert.Equal(40UL, root.GetProperty("old").GetProperty("version").GetUInt64());
@@ -426,7 +426,7 @@ public sealed class ConfigDiffCommandTests
         Assert.Equal(0, exitCode);
         Assert.Equal(
             $$"""{"sellerId":12345,"documentType":"sandbox","scid":"{{ScidText}}","sandbox":"CERT","view":"working","version":41,"documents":[]}""",
-            Assert.Single(service.Requests, request => request.Route == "documents").Body);
+            Assert.Single(service.Requests, request => request.Route == "documents").Text);
         using JsonDocument json = JsonDocument.Parse(stdout);
         Assert.Equal("draft", json.RootElement.GetProperty("old").GetProperty("view").GetString());
         Assert.Equal(41UL, json.RootElement.GetProperty("old").GetProperty("version").GetUInt64());
@@ -474,7 +474,7 @@ public sealed class ConfigDiffCommandTests
         var (exitCode, _, _) = await RunAsync(service, Request(oldVersion: 52));
 
         Assert.Equal(0, exitCode);
-        Assert.Single(service.Requests, request => request.Route == "get" && request.Body.Contains("\"scope\":\"sandbox\"", StringComparison.Ordinal));
+        Assert.Single(service.Requests, request => request.Route == "get" && request.Text.Contains("\"scope\":\"sandbox\"", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -623,7 +623,7 @@ public sealed class ConfigDiffCommandTests
     {
         var (exitCode, stdout, stderr) = await InvokeAsync(
             ["xbl", "config", "diff", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "HISTORY"],
-            new FakeService.Handler(_ => throw new InvalidOperationException("No request is expected.")));
+            new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected.")));
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
@@ -666,7 +666,7 @@ public sealed class ConfigDiffCommandTests
         var (exitCode, stdout, stderr) = await InvokeAsync(
             ["xbl", "config", "diff", "--seller-id", "1234567", "--scid", ScidText, "--sandbox-id", "XDKS.1",
              "--file", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "*.xml")],
-            new FakeService.Handler(_ => throw new InvalidOperationException("No request is expected.")));
+            new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected.")));
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
@@ -805,11 +805,6 @@ public sealed class ConfigDiffCommandTests
             new HttpClient(handler),
             () => Task.FromResult<string?>("caller-token"));
 
-    private sealed record RecordedRequest(string Path, string Body)
-    {
-        public string Route => Path[(Path.LastIndexOf('/') + 1)..];
-    }
-
     /// <summary>
     /// XBOX services with recorded configuration sets: each sandbox's draft (<c>working</c>) and
     /// published versions, as the status, history, documents, and version routes
@@ -889,18 +884,9 @@ public sealed class ConfigDiffCommandTests
             },
         };
 
-        private readonly List<RecordedRequest> _requests = [];
+        private RoutingHttpHandler? _handler;
 
-        public IReadOnlyList<RecordedRequest> Requests
-        {
-            get
-            {
-                lock (_requests)
-                {
-                    return [.. _requests];
-                }
-            }
-        }
+        public IReadOnlyList<RecordedRequest> Requests => _handler?.Requests ?? [];
 
         public IReadOnlyList<string> Routes => [.. Requests.Select(request => request.Route)];
 
@@ -911,21 +897,13 @@ public sealed class ConfigDiffCommandTests
         public bool CorruptDocuments { get; init; }
 
         public IReadOnlyList<JsonElement> Bodies(string route) =>
-            [.. Requests.Where(request => request.Route == route).Select(request => JsonDocument.Parse(request.Body).RootElement.Clone())];
+            [.. Requests.Where(request => request.Route == route).Select(request => JsonDocument.Parse(request.Text).RootElement.Clone())];
 
-        public HttpMessageHandler CreateHandler() => new Handler(request =>
-        {
-            lock (_requests)
-            {
-                _requests.Add(request);
-            }
-
-            return Respond(request);
-        });
+        public HttpMessageHandler CreateHandler() => _handler = new RoutingHttpHandler(Respond);
 
         private HttpResponseMessage Respond(RecordedRequest request)
         {
-            using JsonDocument body = JsonDocument.Parse(request.Body);
+            using JsonDocument body = JsonDocument.Parse(request.Text);
             JsonElement root = body.RootElement;
             return request.Route switch
             {
@@ -1043,15 +1021,5 @@ public sealed class ConfigDiffCommandTests
         };
 
         private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
-
-        /// <summary>Records each request and answers it; requests can arrive concurrently.</summary>
-        internal sealed class Handler(Func<RecordedRequest, HttpResponseMessage> respond) : HttpMessageHandler
-        {
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            {
-                string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-                return respond(new RecordedRequest(request.RequestUri!.AbsolutePath, body));
-            }
-        }
     }
 }

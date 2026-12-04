@@ -46,7 +46,7 @@ internal static class PrivacyCommandFactory
 
         var command = new Command(
             "export",
-            "Queue a full export of a master player account's associated data; returns a job receipt id.")
+            "Queue an export of a player's data")
         {
             playFabIdOption,
         };
@@ -61,25 +61,24 @@ internal static class PrivacyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: ["/Admin/ExportMasterPlayerData"],
-            Output: "That the export is queued, and its job receipt ID. --output json writes the response as JSON.",
+            Details:
+                "PlayFab emails a download link to the notification email address configured for the " +
+                "title; the CLI doesn't return the data. The export holds the player's data from every " +
+                "title of the publisher they played. It can't be recalled once queued.",
+            Output: "That the export is queued, and its job receipt ID. --output json writes JobReceiptId.",
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Queued",
-                    Line.Styled("Export", StyleNames.GridValueSubject),
+                    "Export",
                     context.ParseResult?.GetValue(playFabIdOption) is { } playFabId ? $"player {playFabId}" : null),
                 context => [StatusRow.Field("Job receipt", context.Field(nameof(ExportMasterPlayerDataResult.JobReceiptId)) is { } id ? TerminalValues.Text(id) : TerminalValues.Missing)]),
             Examples:
             [
-                "xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123",
+                new("Queue an export of a player's data", "xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123"),
             ],
-            SafetyDetails:
-                "The CLI doesn't return the data. When the export is ready, PlayFab emails a " +
-                "download link to the notification email address configured for the title. The " +
-                "export holds this player's data from every title of the publisher they played. " +
-                "Once queued, the export and its email can't be recalled.",
             LearnMore:
             [
-                "What the export holds, and who PlayFab sends it to: " + PlayFabExportGuideUrl,
+                "PlayFab's export guide: " + PlayFabExportGuideUrl,
             ]));
     }
 
@@ -112,7 +111,7 @@ internal static class PrivacyCommandFactory
 
         var command = new Command(
             "played-titles",
-            "List the titles a player has played.")
+            "List the titles a player has played")
         {
             playFabIdOption,
         };
@@ -127,14 +126,14 @@ internal static class PrivacyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: ["/Admin/GetPlayedTitleList"],
-            Output: "The PlayFab title ID of each title the player has played. --output json writes the response as JSON.",
+            Output: "The PlayFab title ID of each title the player has played. --output json writes a TitleIds array.",
             Terminal: TerminalView.Collection(
                 nameof(GetPlayedTitleListResult.TitleIds),
                 "title",
                 new TerminalColumn("TITLE ID", TerminalValues.Text, 32)),
             Examples:
             [
-                "xbox playfab privacy played-titles --playfab-id PLAYER123",
+                new("List the titles a player has played", "xbox playfab privacy played-titles --playfab-id PLAYER123"),
             ]));
     }
 

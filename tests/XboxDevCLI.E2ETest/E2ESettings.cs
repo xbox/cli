@@ -81,7 +81,10 @@ internal sealed class E2ESettings
     /// <summary>One of the game's achievement image asset IDs.</summary>
     public string AchievementImageId { get; }
 
-    /// <summary>A playtest of the game that stays, so not one that another test creates and deletes.</summary>
+    /// <summary>
+    /// A playtest of the game that stays, so not one that another test creates and deletes, with a name no other
+    /// playtest of the game has.
+    /// </summary>
     public string PlaytestId { get; }
 
     /// <summary>An audience of the seller with at least one member.</summary>

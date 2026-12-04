@@ -20,6 +20,11 @@ public class DestructiveOperationsTests
     [InlineData("/MultiplayerServer/DeleteCertificate")]
     [InlineData("/MultiplayerServer/DeleteSecret")]
     [InlineData("/MultiplayerServer/ShutdownMultiplayerServer")]
+    [InlineData("/MultiplayerServer/RolloverContainerRegistryCredentials")]
+    [InlineData("/MultiplayerServer/UntagContainerImage")]
+    [InlineData("/MultiplayerServer/UpdateBuildRegions")]
+    [InlineData("/CloudScript/UnregisterFunction")]
+    [InlineData("/cloudscript/unregisterfunction")]
     [InlineData("Admin/DeleteTitle")]
     [InlineData("DeleteTitle")]
     [InlineData("/admin/deletetitle")]
@@ -47,9 +52,27 @@ public class DestructiveOperationsTests
     [InlineData("/Some/UndeletePath")]
     [InlineData("/MultiplayerServer/ListBuildSummariesV2")]
     [InlineData("/MultiplayerServer/GetBuild")]
+    [InlineData("/MultiplayerServer/UpdateBuildRegion")]
+    [InlineData("/CloudScript/RegisterHttpFunction")]
     public void IsDestructive_NonDestructiveOperations_ReturnFalse(string apiPath)
     {
         Assert.False(DestructiveOperations.IsDestructive(apiPath));
+    }
+
+    [Theory]
+    [InlineData("/Admin/UpdatePolicy", """{"OverwritePolicy":true}""", true)]
+    [InlineData("/admin/updatepolicy", """{"overwritepolicy":"True"}""", true)]
+    [InlineData("/Admin/UpdatePolicy", """{"OverwritePolicy":false}""", false)]
+    [InlineData("/Admin/UpdatePolicy", """{"Statements":[]}""", false)]
+    [InlineData("/Admin/UpdatePolicy", """{"OverwritePolicy":null}""", false)]
+    [InlineData("/Admin/UpdatePolicy", """{"OverwritePolicy":1}""", true)]
+    [InlineData("/Admin/UpdatePolicy", """{"OverwritePolicy":true,}""", true)]
+    [InlineData("/Admin/UpdatePolicy", "not json", true)]
+    [InlineData("/Admin/UpdatePolicy", null, false)]
+    [InlineData("/Admin/SetTitleData", """{"OverwritePolicy":true}""", false)]
+    public void IsDestructive_APolicyOverwriteInTheBody_IsDestructive(string apiPath, string? body, bool expected)
+    {
+        Assert.Equal(expected, DestructiveOperations.IsDestructive(apiPath, body));
     }
 
     [Theory]
@@ -62,8 +85,9 @@ public class DestructiveOperationsTests
     }
 
     /// <summary>
-    /// <c>DeleteTitle</c> deletes the title it's sent to, so its target is the PlayFab title in
-    /// context, classified the way the gate classifies it, disguises included.
+    /// <c>DeleteTitle</c> deletes the title it's sent to, and
+    /// <c>RolloverContainerRegistryCredentials</c> names nothing but the title, so their target is
+    /// the PlayFab title in context, classified the way the gate classifies it, disguises included.
     /// </summary>
     [Theory]
     [InlineData("/Admin/DeleteTitle")]
@@ -72,7 +96,8 @@ public class DestructiveOperationsTests
     [InlineData("  /Admin/DeleteTitle?foo=bar  ")]
     [InlineData("Admin\\DeleteTitle")]
     [InlineData("/Admin/%44eleteTitle")]
-    public void GetContextTarget_DeleteTitleActsOnThePlayFabTitle(string apiPath)
+    [InlineData("/MultiplayerServer/RolloverContainerRegistryCredentials")]
+    public void GetContextTarget_TitleWideOperationsActOnThePlayFabTitle(string apiPath)
     {
         Assert.Equal(new ContextTarget("--playfab-title-id"), DestructiveOperations.GetContextTarget(apiPath));
     }

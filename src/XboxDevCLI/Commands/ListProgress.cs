@@ -13,9 +13,6 @@ namespace XboxDevCLI.Commands;
 /// </summary>
 internal sealed class ListProgress : IDisposable
 {
-    /// <summary>What every paged list command's Help says about progress, in its OUTPUT section.</summary>
-    internal const string HelpOutput = "Progress goes to stderr while the CLI reads pages, when stderr is a terminal.";
-
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly string _activity;
     private readonly ProgressLine _line;

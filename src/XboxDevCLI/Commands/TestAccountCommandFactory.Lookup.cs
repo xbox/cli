@@ -21,7 +21,7 @@ internal static partial class TestAccountCommandFactory
         var sellerOption = new XdtsSellerOption();
         var accountArgument = new Argument<TestAccountKey>("email-or-xuid")
         {
-            Description = $"The test account's email, for example ABCD-tester00000@{TestAccountLookup.Domain}, or its XUID, for example 2814600000000001.",
+            Description = $"The account's email, such as ABCD-tester00000@{TestAccountLookup.Domain}, or its XUID, such as 2814600000000001.",
             CustomParser = result =>
             {
                 string? problem = TestAccountLookup.TryParseKey(result.Tokens[0].Value, out var parsed);
@@ -36,16 +36,14 @@ internal static partial class TestAccountCommandFactory
 
         var command = new Command("get", "Show which XBOX test account batch holds an account and whether its access expired");
         command.WithMetadata(XboxPartnerCommandSupport.ReadOnlyMetadata(
-            scope: "One XBOX test account and its batch for the selected seller.",
             output:
                 "The account's gamertag, email, and XUID, its batch, and whether its access has expired. " +
-                "--output json writes a JSON object with account, batch, expired, and expiredOn. Expired means " +
-                "the batch's sandbox access expiry has passed. --output table shows one row.",
+                "--output json writes its account, batch, expired, and expiredOn. expired is true once the batch's " +
+                "sandbox access has ended.",
             examples:
             [
-                $"xbox test-account get ABCD-tester00000@{TestAccountLookup.Domain}",
-                $"xbox test-account get ABCD-tester00000@{TestAccountLookup.Domain} --output table",
-                "xbox test-account get 2814600000000001",
+                new("Look up an account by its email", $"xbox test-account get ABCD-tester00000@{TestAccountLookup.Domain}"),
+                new("Look up an account by its XUID, as a table", "xbox test-account get 2814600000000001 --output table"),
             ],
             table: XboxPartnerCommandSupport.TestAccountLookupView,
             terminal: TestAccountTerminalViews.Lookup));

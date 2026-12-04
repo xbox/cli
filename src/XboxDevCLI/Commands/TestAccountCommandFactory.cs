@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
@@ -58,7 +59,7 @@ internal static partial class TestAccountCommandFactory
         };
         var createdByOption = new Option<long?>("--created-by-id")
         {
-            Description = "Only batches created by this numeric Partner Center user ID. Cannot be combined with --mine.",
+            Description = "Only batches created by this numeric Partner Center user ID. Can't be combined with --mine.",
         };
         createdByOption.Validators.Add(result =>
         {
@@ -95,37 +96,26 @@ internal static partial class TestAccountCommandFactory
         });
         var includeSandboxesOption = new Option<bool>("--include-sandboxes")
         {
-            Description =
-                "Also return each batch's tags and sandbox access. Reads each batch's details separately, so " +
-                FormattableString.Invariant(
-                    $"without --limit it lists at most the newest {IncludeSandboxesDefaultLimit} matching batches."),
+            Description = FormattableString.Invariant(
+                $"Also return each batch's tags and sandbox access, and a SANDBOXES column. Without --limit, only the newest {IncludeSandboxesDefaultLimit}."),
         };
         var expiredOption = new Option<bool>("--expired")
         {
-            Description =
-                "Only batches whose access expiry has passed. --limit then applies to the expired batches.",
+            Description = "Only batches whose sandbox access has expired. --limit then counts only these.",
         };
 
-        var command = new Command("list", "List XBOX test account batches for the selected seller, newest first");
+        var command = new Command("list", "List a seller's XBOX test account batches, newest first");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "XBOX test account batches for the selected seller.",
             Output:
-                "Each batch's ID, email template, size, state, and access expiry, a row each, and with " +
-                "--include-sandboxes its sandboxes. --output json writes a JSON object with a batches array. " +
-                "--output table shows one row per batch and adds SANDBOXES with --include-sandboxes; the batch " +
-                "count goes to stderr. " + ListProgress.HelpOutput,
+                "A row for each batch: its ID, email template, size, state, and access expiry, and with " +
+                "--include-sandboxes, its sandboxes. --output json writes a batches array with each batch's id, " +
+                "emailTemplate, batchSize, createdBy, creationDate, accessExpirationDate, isComplete, and jobId.",
             Examples:
             [
-                "xbox test-account batch list --mine --limit 5",
-                "xbox test-account batch list --state pending --output table",
-                "xbox test-account batch list --email-prefix ABCDEF-smoke --include-sandboxes",
-                "xbox test-account batch list --expired --limit 10",
-            ],
-            LearnMore:
-            [
-                "Reads the list a page at a time and prints every matching batch; a failed request prints no " +
-                    "partial results.",
+                new("List your five newest batches", "xbox test-account batch list --mine --limit 5"),
+                new("List the batches still being created, as a table", "xbox test-account batch list --state pending --output table"),
+                new("List the batches whose sandbox access has expired", "xbox test-account batch list --expired"),
             ],
             Table: XboxPartnerCommandSupport.TestAccountBatchesView,
             Terminal: TestAccountTerminalViews.BatchList));
@@ -176,16 +166,14 @@ internal static partial class TestAccountCommandFactory
 
         var command = new Command("get", "Show one XBOX test account batch and its accounts");
         command.WithMetadata(XboxPartnerCommandSupport.ReadOnlyMetadata(
-            scope: "One XBOX test account batch for the selected seller.",
             output:
                 "The batch's ID, email template, state, sandboxes, tags, and access expiry, then each account's " +
-                "email, gamertag, and XUID. --output json writes a JSON object with batch and accounts. Each " +
-                "account has xuid, email, gamertag, and isDeleted; passwords are never returned. --output table " +
-                "shows one row per account, and a summary of the batch goes to stderr.",
+                "email, gamertag, and XUID. --output json writes the batch and its accounts, each with xuid, email, " +
+                "gamertag, and isDeleted. With --output table, a summary of the batch goes to stderr.",
             examples:
             [
-                "xbox test-account batch get 123456",
-                "xbox test-account batch get 123456 --output table",
+                new("Show a batch and its accounts", "xbox test-account batch get 123456"),
+                new("Show its accounts as a table", "xbox test-account batch get 123456 --output table"),
             ],
             table: XboxPartnerCommandSupport.TestAccountBatchView,
             terminal: TestAccountTerminalViews.Batch));
@@ -209,7 +197,7 @@ internal static partial class TestAccountCommandFactory
     {
         var argument = new Argument<long>("batch-id")
         {
-            Description = "The numeric test account batch ID, as shown by 'xbox test-account batch list'.",
+            Description = "Batch ID, as batch list shows it.",
         };
         argument.Validators.Add(result =>
         {
@@ -423,6 +411,46 @@ internal static partial class TestAccountCommandFactory
 
     /// <summary>The steps, warnings, and guidance a test account command writes to <paramref name="stderr"/>.</summary>
     private static StepLog Steps(TextWriter stderr) => new(TerminalStream.For(stderr));
+
+    /// <summary>
+    /// The seller a change applies to, with <paramref name="source"/>, where it came from when it
+    /// wasn't on the command line, or, when none was given, a note that the service uses the
+    /// developer's only seller.
+    /// </summary>
+    private static StatusRow SellerRow(long? sellerId, string? source) =>
+        sellerId is { } id
+            ? StatusRow.Done("Seller", id.ToString(CultureInfo.InvariantCulture), source is null ? null : Line.Plain(source))
+            : StatusRow.Info("Seller", "Your only seller", "Refused if you have several; pass --seller-id");
+
+    /// <summary>
+    /// The batch a change applies to: by its email template once it's been read, with its ID and
+    /// size, and by its ID otherwise.
+    /// </summary>
+    private static StatusRow BatchRow(long batchId, TestAccountBatch? batch, bool creator = false)
+    {
+        if (batch is null)
+        {
+            return StatusRow.Done("Batch", Line.Plain(batchId.ToString(CultureInfo.InvariantCulture)).In(StyleNames.GridValueSubject));
+        }
+
+        return StatusRow.Done(
+            "Batch",
+            Line.Plain(Clean(XboxPartnerCommandSupport.TestAccountText(batch.EmailTemplate))).In(StyleNames.GridValueSubject),
+            Line.Join(
+            [
+                Line.Plain(FormattableString.Invariant($"Batch {batchId}")),
+                TerminalValues.Count(batch.BatchSize, "account"),
+                creator
+                    ? batch.CreatedBy > 0
+                        ? Line.Plain(FormattableString.Invariant($"created by user {batch.CreatedBy}"))
+                        : Line.Plain("created by an unknown user")
+                    : null,
+            ]));
+    }
+
+    /// <summary>The running job that keeps the service from accepting this change.</summary>
+    private static StatusRow RunningJobRow(string jobId, string change) =>
+        StatusRow.Warning("Job", Clean(jobId), $"Running; the service refuses the {change} until it stops");
 
     /// <summary>
     /// Writes a failure the error formatter described, <paramref name="formatted"/>, as a row naming

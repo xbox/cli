@@ -72,7 +72,9 @@ internal sealed class StepLog
     /// report. A command that reports a failure with rows of its own passes false. When
     /// <paramref name="outcomeUnknown"/> says a failure leaves the step's outcome unknown, such as a
     /// change that was sent but never answered, the step settles as <c>Outcome unknown</c> instead,
-    /// even when it was canceled.
+    /// even when it was canceled. A row passed as <paramref name="waiting"/>, such as
+    /// <c>· Wait  Up to 120 seconds  Job job-1</c>, is written before the work, so a step that waits
+    /// can say for how long where no spinner shows it, such as when stderr can't redraw.
     /// </remarks>
     internal Task<T> RunAsync<T>(
         string label,
@@ -80,8 +82,9 @@ internal sealed class StepLog
         Func<Task<T>> work,
         Func<T, StatusRow?> settle,
         bool settleFailure = true,
-        Func<Exception, bool>? outcomeUnknown = null) =>
-        RunAsync(label, () => activity, work, settle, settleFailure, outcomeUnknown);
+        Func<Exception, bool>? outcomeUnknown = null,
+        StatusRow? waiting = null) =>
+        RunAsync(label, () => activity, work, settle, settleFailure, outcomeUnknown, waiting);
 
     /// <summary>
     /// Runs a step whose description changes as it goes, such as the states an operation passes
@@ -93,8 +96,14 @@ internal sealed class StepLog
         Func<Task<T>> work,
         Func<T, StatusRow?> settle,
         bool settleFailure = true,
-        Func<Exception, bool>? outcomeUnknown = null)
+        Func<Exception, bool>? outcomeUnknown = null,
+        StatusRow? waiting = null)
     {
+        if (waiting is not null)
+        {
+            Write(waiting);
+        }
+
         var clock = Stopwatch.StartNew();
         T result;
         try
@@ -143,6 +152,7 @@ internal sealed class StepLog
     /// <param name="question">The question, naming what will change.</param>
     /// <param name="cancellationToken">Stops waiting for the answer.</param>
     /// <param name="canceled">What didn't happen when the answer is no, such as <c>Game 9N0000000000 wasn't bound</c>.</param>
+    /// <param name="word">A word to type to go ahead, such as <c>yes</c>, for a change that can't be undone; <c>y</c> doesn't count.</param>
     /// <returns>
     /// <c>true</c> to go ahead. Without <c>--confirm</c>, with <c>--no-input</c>, or without a
     /// terminal to ask at, nothing is asked and the answer is no, with a row saying how to confirm.
@@ -152,7 +162,8 @@ internal sealed class StepLog
         TerminalPrompt prompt,
         Line question,
         CancellationToken cancellationToken,
-        Line? canceled = null)
+        Line? canceled = null,
+        string? word = null)
     {
         const string Label = "Confirm";
         if (confirmed)
@@ -163,6 +174,7 @@ internal sealed class StepLog
 
         if (!prompt.IsInteractive)
         {
+            WriteLine();
             Write(StatusRow.Failed(Label, question, "Not confirmed"));
             Write(StatusRow.Field(string.Empty, Line.Styled(
                 "Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
@@ -171,7 +183,9 @@ internal sealed class StepLog
             return false;
         }
 
-        if (await prompt.ConfirmAsync(this, question, cancellationToken).ConfigureAwait(false))
+        if (await (word is null
+                ? prompt.ConfirmAsync(this, question, cancellationToken)
+                : prompt.ConfirmTypedAsync(this, question, word, cancellationToken)).ConfigureAwait(false))
         {
             return true;
         }
@@ -197,8 +211,7 @@ internal sealed class StepLog
             Line.Styled(label, StyleNames.GridLabel),
             question,
             choices.Length == 0 ? null : Line.Styled(choices, StyleNames.PromptChoices));
-        _stream.Writer.Write(_stream.Render(new StatusGrid([prompt], Layout).ToRenderable(_stream.Unicode)).TrimEnd('\r', '\n') + " ");
-        _stream.Writer.Flush();
+        _stream.Write(_stream.Render(new StatusGrid([prompt], Layout).ToRenderable(_stream.Unicode)).TrimEnd('\r', '\n') + " ");
     }
 
     private async Task<T> RunLiveAsync<T>(string label, Func<string> activity, Func<Task<T>> work, Stopwatch clock)

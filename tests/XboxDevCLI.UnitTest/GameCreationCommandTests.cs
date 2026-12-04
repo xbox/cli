@@ -7,6 +7,7 @@ using System.Text.Json;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -30,6 +31,12 @@ public class GameCreationCommandTests
         """{"jobId":"job-1","status":"completed","result":"succeeded","game":{"productId":"00000000000000000042","storeId":"9N0000000000","xboxTitleId":"FFFFFFFF","SCID":"00000000-0000-0000-0000-0000FFFFFFFF","primaryDevelopmentSandbox":"TESTSB.42","name":"Nod Arena","packageIdentityName":"Nod.Arena","packageIdentityPublisher":"CN=Nod Publishers","packageFamilyName":"Nod.Arena_123","msaAppId":null},"errors":null}""";
     private const string Failed =
         """{"jobId":"job-1","status":"completed","result":"failed","game":null,"errors":[{"code":"invalidRequest","message":"The name is reserved.","details":[{"code":"businessValidationError","message":"Another publisher."}]}]}""";
+    private const string NoXboxGameProgram =
+        """{"jobId":"job-1","status":"completed","result":"failed","errors":[{"code":"badRequest","message":"The request is invalid.","details":[{"code":"invalidRequest","message":"The product (11111111-2222-3333-4444-555555555555, publisher: 1234567) didn't pass validation; provisioning has been aborted. Details: SupportedDeviceFamilies has disallowed selection(s): xbox.","details":null}]}]}""";
+    private const string XboxGameProgramNote =
+        "Your Partner Center account can't create games for XBOX consoles without an XBOX game program, such as ID@XBOX: https://developer.microsoft.com/games/partner";
+    private const string PcGameNote =
+        "To create a PC game instead, run 'xbox game create' again with only --supported-device desktop.";
     private static readonly string[] CreateArguments =
         ["game", "create", "--name", "Nod Arena", "--supported-device", "xbox"];
     private const string NoGameCreated =
@@ -73,13 +80,11 @@ public class GameCreationCommandTests
 
         Assert.Equal(accepted ? 0 : 1, result.ExitCode);
         Assert.Equal(accepted ? 1 : 0, handler.Requests.Count);
-        Assert.Contains(
-            "The game 'Nod Arena' under seller seller-1 cannot be deleted after it is created.",
-            result.Stderr);
+        Assert.Contains("! Create | Can't be undone | A game can't be deleted", StepRowText.Flat(result.Stderr));
         Assert.DoesNotContain("POST ", result.Stderr);
         Assert.DoesNotContain("/xboxpartner/v1/games", result.Stderr);
         Assert.DoesNotContain("""{"name":"Nod Arena","deviceFamilies":["xbox"]}""", result.Stderr);
-        Assert.Matches("Confirm +Create this game?", result.Stderr);
+        Assert.Matches("Confirm +Create \"Nod Arena\"\\?", result.Stderr);
         Assert.Equal(interactive, result.Stderr.Contains("[y/N]", StringComparison.Ordinal));
         Assert.DoesNotContain("[y/N]", result.Stdout);
         if (!accepted)
@@ -102,7 +107,29 @@ public class GameCreationCommandTests
         Assert.Equal(1, reader.Reads);
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Create this game?           [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Create \"Nod Arena\"?         [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Confirmation_ShowsTheGameAndThatItCantBeUndone()
+    {
+        using var _ = Terminal.TerminalStream.Simulate(
+            new Terminal.TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        var handler = Handler(Succeeded);
+        var result = await InvokeAsync(
+            handler, [.. CreateArguments, "--supported-device", "desktop"], interactive: true, input: "n");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                "✓ Game        Nod Arena                   XBOX · PC · seller seller-1",
+                "! Create      Can't be undone             A game can't be deleted",
+                string.Empty,
+                "? Confirm     Create \"Nod Arena\"?         [y/N] ✗ Confirm     Canceled                    No game was created.",
+            }.Select(line => line + Environment.NewLine)),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
     [Fact]
@@ -235,7 +262,7 @@ public class GameCreationCommandTests
 
         var result = await InvokeAsync(Handler(body), args);
 
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(create ? 3 : 1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains(
             """{"jobId":"job-1","status":false}""" + Environment.NewLine,
@@ -443,13 +470,12 @@ public class GameCreationCommandTests
     {
         var handler = Handler(Enumerable.Repeat(Running, 25).ToArray());
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm", "--output", "json"]);
-        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
         Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
         Assert.Contains("game job get job-1 --seller-id seller-1 --base-url https://gateway.example", result.Stderr);
         Assert.DoesNotContain("x-ms-correlation-id: response-correlation", result.Stderr);
-        using var body = JsonDocument.Parse(result.Stdout);
-        Assert.Equal("running", body.RootElement.GetProperty("status").GetString());
+        Assert.Empty(result.Stdout);
     }
 
     [Fact]
@@ -458,7 +484,7 @@ public class GameCreationCommandTests
         var handler = Handler(Enumerable.Repeat(Running, 25).ToArray());
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm", "--profile", "default"]);
 
-        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Contains(
             "xbox game job get job-1 --seller-id seller-1 --base-url https://gateway.example --profile default",
             result.Stderr);
@@ -475,7 +501,7 @@ public class GameCreationCommandTests
         Assert.Contains("✓ Submit      Job job-1", result.Stderr);
         Assert.Contains("Submitting game creation for seller seller-1.", result.Stderr);
         Assert.Contains("Reading game creation job job-1.", result.Stderr);
-        Assert.StartsWith("✓ Created     Nod Arena", result.Stdout, StringComparison.Ordinal);
+        Assert.StartsWith("● Created     Nod Arena", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", result.Stderr.Replace(Environment.NewLine, "\n"));
     }
 
@@ -553,18 +579,93 @@ public class GameCreationCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(3, handler.Count);
         Assert.Equal(Succeeded, result.Stdout.Trim());
-        Assert.True(result.Stderr.IndexOf("[request 1 completed]", StringComparison.Ordinal)
-            < result.Stderr.IndexOf("✓ Submit      Job job-1", StringComparison.Ordinal));
-
-        const string message = "· Wait        Up to 120 seconds           Job job-1";
-        var waiting = result.Stderr.IndexOf(message, StringComparison.Ordinal);
-        Assert.True(waiting >= 0);
-        Assert.True(waiting < result.Stderr.IndexOf("[request 2 started]", StringComparison.Ordinal));
-        Assert.Equal(waiting, result.Stderr.LastIndexOf(message, StringComparison.Ordinal));
+        const string message = "✓ Submit      Job job-1";
+        var submitted = result.Stderr.IndexOf(message, StringComparison.Ordinal);
+        Assert.True(result.Stderr.IndexOf("[request 1 completed]", StringComparison.Ordinal) < submitted);
+        Assert.True(submitted < result.Stderr.IndexOf("[request 2 started]", StringComparison.Ordinal));
+        Assert.Equal(submitted, result.Stderr.LastIndexOf(message, StringComparison.Ordinal));
         Assert.DoesNotContain("\r", result.Stderr.Replace(Environment.NewLine, "\n"));
-        Assert.DoesNotContain("\u001b", result.Stderr[waiting..], StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", result.Stderr[submitted..], StringComparison.Ordinal);
         Assert.True(result.Stderr.IndexOf("[request 3 completed]", StringComparison.Ordinal)
             < result.Stderr.IndexOf("✓ Status      Completed                   Job job-1", StringComparison.Ordinal));
+    }
+
+    // At a terminal that can redraw, the wait shows while it runs, and the result says how it ended and names the job.
+    [Fact]
+    public async Task Create_AtATerminal_LeavesNoStepRowsOnceTheWaitFinishes()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+
+        var result = await InvokeAsync(Handler(Accepted, Running, Succeeded), [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                "● Created     Nod Arena",
+                "  Job ID      job-1",
+                "  Product ID  00000000000000000042",
+            }.Select(line => line + Environment.NewLine)),
+            result.Stdout);
+        Assert.DoesNotContain("✓ Submit", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("job-1", result.Stderr, StringComparison.Ordinal);
+
+        // The rows that say what it creates stay, with the confirmation as a settled row.
+        Assert.Equal(
+            [
+                "✓ Game | Nod Arena | XBOX · seller seller-1",
+                "! Create | Can't be undone | A game can't be deleted",
+                "✓ Confirm | Create \"Nod Arena\"? | --confirm",
+            ],
+            StepRowText.FlatLines(System.Text.RegularExpressions.Regex.Replace(result.Stderr, "\u001b\\[[0-9;]*m", string.Empty))
+                .Where(line => line.Contains(" | ", StringComparison.Ordinal))
+                .Take(3));
+    }
+
+    // A terminal that can't redraw, such as with TERM=dumb, shows no spinner, so it gets the job at once.
+    [Fact]
+    public async Task Create_AtATerminalThatCantRedraw_ShowsTheJobAtOnce()
+    {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(Handler(Accepted, Running, Succeeded), [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Create_AtATerminal_ShowsTheJobBeforeTheStatusReadThatFailed()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = new XboxPartnerHttpMessageHandler(
+            Response(Running), Response("""{"title":"boom"}""", HttpStatusCode.InternalServerError));
+
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(GameCommandFactory.WaitEndedExitCode, result.ExitCode);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
+        var submitted = result.Stderr.IndexOf("✓ Submit", StringComparison.Ordinal);
+        var failed = result.Stderr.IndexOf("Status      Failed", StringComparison.Ordinal);
+        Assert.True(submitted < failed, result.Stderr);
+        Assert.True(
+            failed < result.Stderr.IndexOf("submitted, but its status could not be read", StringComparison.Ordinal),
+            result.Stderr);
+    }
+
+    [Theory]
+    [InlineData("failed", 2)]
+    [InlineData("timeout", GameCommandFactory.WaitEndedExitCode)]
+    public async Task Create_AtATerminal_ShowsTheJobWhenTheGameIsntCreated(string ending, int exitCode)
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = ending == "failed" ? Handler(Accepted, Failed) : Handler(Enumerable.Repeat(Running, 25).ToArray());
+
+        var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Matches("✓ Submit +Job job-1 +Correlation ID response-correlation", result.Stderr);
     }
 
     [Fact]
@@ -572,7 +673,7 @@ public class GameCreationCommandTests
     {
         var handler = Handler(Enumerable.Repeat(Running, 25).ToArray());
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Equal(24, handler.Requests.Count);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
         Assert.Contains("not finished within 120 seconds", result.Stderr);
@@ -585,7 +686,7 @@ public class GameCreationCommandTests
         var handler = new XboxPartnerHttpMessageHandler(
             Response(Running), Response("""{"title":"boom"}""", HttpStatusCode.InternalServerError));
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
         Assert.Contains("submitted, but its status could not be read", result.Stderr);
@@ -603,7 +704,7 @@ public class GameCreationCommandTests
     {
         var handler = Handler(body);
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(3, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
         Assert.Contains("Do not resubmit", result.Stderr);
@@ -619,7 +720,7 @@ public class GameCreationCommandTests
     {
         var handler = new XboxPartnerHttpMessageHandler(Response("{}", status));
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(3, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
         Assert.Contains("Do not resubmit", result.Stderr);
@@ -669,7 +770,7 @@ public class GameCreationCommandTests
     {
         var handler = new XboxPartnerHttpMessageHandler(Response(body, status));
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(3, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
         Assert.Contains("it is unknown whether the game was created. Do not resubmit.", result.Stderr, StringComparison.Ordinal);
@@ -727,7 +828,7 @@ public class GameCreationCommandTests
         });
         var result = await InvokeAsync(
             handler, [.. CreateArguments, "--confirm"], cancellationToken: cancellation.Token);
-        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(3, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Contains("it is unknown whether the game was created. Do not resubmit.", result.Stderr, StringComparison.Ordinal);
         StepRowText.AssertOutcomeUnknown(result.Stderr, "Submit");
@@ -748,7 +849,7 @@ public class GameCreationCommandTests
 
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
 
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Matches(@"✓ Submit +Job \[31mjob-1Forged: done +Correlation ID corr\[2J-1", result.Stderr);
         Assert.Matches(@"· Wait +Up to 120 seconds +Job \[31mjob-1Forged: done", result.Stderr);
         Assert.DoesNotContain("\u001b", result.Stderr, StringComparison.Ordinal);
@@ -802,7 +903,37 @@ public class GameCreationCommandTests
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
         Assert.Equal(2, result.ExitCode);
         Assert.StartsWith("✗ Failed      Nod Arena                   The game wasn't created", result.Stdout, StringComparison.Ordinal);
+        Assert.Matches("Error +invalidRequest · The name is reserved\\.", result.Stdout);
+        Assert.Matches("Error +businessValidationError · Another publisher\\.", result.Stdout);
+        Assert.Contains("Review the job with:", result.Stderr);
+        Assert.DoesNotContain("XBOX game program", result.Stderr);
         Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Create_WithoutAnXboxGameProgram_SaysWhyAndKeepsTheJob()
+    {
+        var result = await InvokeAsync(
+            Handler(Accepted, NoXboxGameProgram), [.. CreateArguments, "--confirm", "--output", "json-compact"]);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal(NoXboxGameProgram, result.Stdout.Trim());
+        Assert.Contains(XboxGameProgramNote, result.Stderr);
+        Assert.Contains(PcGameNote, result.Stderr);
+        Assert.DoesNotContain("Review the job", result.Stderr);
+    }
+
+    [Fact]
+    public async Task JobGet_WithoutAnXboxGameProgram_SaysWhy()
+    {
+        var result = await InvokeAsync(Handler(NoXboxGameProgram), ["game", "job", "get", "job-1"]);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Matches(
+            "Error +invalidRequest · The product .* SupportedDeviceFamilies has disallowed selection\\(s\\): xbox\\.",
+            result.Stdout);
+        Assert.Contains(XboxGameProgramNote, result.Stderr);
+        Assert.Contains(PcGameNote, result.Stderr);
     }
 
     [Theory]
@@ -875,10 +1006,8 @@ public class GameCreationCommandTests
         Assert.DoesNotContain("Calls:", first.Stdout);
         if (path == "create")
         {
-            Assert.Contains("Mutates production state", first.Stdout);
-            Assert.Contains("Submission is never retried.",
+            Assert.Contains("can't delete a game",
                 string.Join(' ', first.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
-            Assert.Contains("120", first.Stdout);
             Assert.DoesNotContain("--service-management-id", first.Stdout);
             Assert.DoesNotContain("--no-wait", first.Stdout);
             Assert.DoesNotContain("--wait-timeout", first.Stdout);
@@ -1021,7 +1150,7 @@ public class GameCreationCommandTests
         var result = await InvokeAsync(handler,
             [.. CreateArguments, "--confirm", "--client-id", "client-override",
                 "--tenant-id", "tenant-override", "--scopes", "api://scope/.default"]);
-        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(4, result.ExitCode);
         Assert.Contains("xbox game job get job-1 --seller-id seller-1 --base-url https://gateway.example " +
             "--client-id client-override --tenant-id tenant-override --scopes api://scope/.default", result.Stderr);
     }
@@ -1037,7 +1166,7 @@ public class GameCreationCommandTests
             ? Response(Running)
             : throw new TaskCanceledException("Simulated interrupted request."));
         var result = await InvokeAsync(handler, [.. CreateArguments, "--confirm"]);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(afterSubmission ? 4 : 3, result.ExitCode);
         // An interrupted status read is retried as a transient failure until the limit; the submission never is.
         Assert.Equal(afterSubmission ? 1 + XboxPartnerPoller.MaxConsecutiveReadFailures : 1, handler.Requests.Count);
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);

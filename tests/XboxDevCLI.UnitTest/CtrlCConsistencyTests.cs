@@ -12,7 +12,8 @@ namespace XboxDevCLI.UnitTest;
 
 /// <summary>
 /// Ctrl+C during a read stops every command the same way: exit 130, and nothing written. Ctrl+C
-/// before a write sends its change says nothing changed and exits 1.
+/// after an error status arrives reports that status instead. Ctrl+C before a write sends its
+/// change says nothing changed and exits 1.
 /// </summary>
 [Collection("ConsoleRedirect")]
 public class CtrlCConsistencyTests
@@ -26,11 +27,15 @@ public class CtrlCConsistencyTests
         { new[] { "audience", "list" } },
         { new[] { "audience", "get", "1152921504606846976" } },
         { new[] { "test-account", "batch", "list" } },
+        { new[] { "xbl", "schema", "list" } },
         { new[] { "xbl", "schema", "get", "--type", "userstats", "--version", "2" } },
         { new[] { "xbl", "config", "status", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1" } },
+        { new[] { "xbl", "config", "diff", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1" } },
+        { new[] { "xbl", "config", "history", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1" } },
         { new[] { "xbl", "achievement-image", "list", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" } },
         { new[] { "xbl", "achievement-image", "get", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--asset-id", "11111111-2222-3333-4444-555555555555" } },
         { new[] { "package", "list", "--store-id", "9N0000000000" } },
+        { new[] { "package", "get", "11111111-2222-3333-4444-555555555555", "--store-id", "9N0000000000" } },
         { new[] { "playtest", "list", "--store-id", "9N0000000000" } },
         { new[] { "playtest", "get", "My sample playtest", "--store-id", "9N0000000000" } },
         { new[] { "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us" } },
@@ -112,7 +117,7 @@ public class CtrlCConsistencyTests
             1, "so no certificate was created."
         },
         {
-            new[] { "xbl", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{cer}", "-y" },
+            new[] { "xbl", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner-id", "11111111-2222-3333-4444-555555555555", "-y" },
             1, "so no relying party was created."
         },
         {
@@ -155,6 +160,58 @@ public class CtrlCConsistencyTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Reads))]
+    public async Task CancelingWhileReadingAnErrorBodyReportsTheStatus(string[] arguments)
+    {
+        string directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            arguments = await PrepareAsync(arguments, directory);
+            using var cancellation = new CancellationTokenSource();
+            var handler = new RoutingHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+            {
+                Content = new StreamContent(new CancelOnReadStream(cancellation)),
+            });
+
+            var result = await InvokeAsync(handler, arguments, cancellation.Token);
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Empty(result.Stdout);
+            Assert.Contains("403", result.Stderr);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>A response body that cancels the caller once its headers have arrived, then waits.</summary>
+    private sealed class CancelOnReadStream(CancellationTokenSource caller) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await caller.CancelAsync();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     [Theory]
@@ -215,6 +272,7 @@ public class CtrlCConsistencyTests
                 Content = new StringContent(request.Path switch
                 {
                     var path when path.EndsWith("/readiness", StringComparison.Ordinal) => """{"ready":true,"checks":[]}""",
+                    var path when path.EndsWith("/businesspartners", StringComparison.Ordinal) => """{"businessPartners":[]}""",
                     var path when path.EndsWith("/upload/initialize", StringComparison.Ordinal) =>
                         """{"uploadUri":"https://nodpublishers.blob.core.windows.net/images/badge.png?sig=secret","xfusId":"11111111-2222-3333-4444-555555555555","uploadToken":"token","expiresAt":"2099-01-01T00:00:00Z"}""",
                     _ => """{"details":{"playtestId":"11111111-2222-3333-4444-555555555555","name":"Beta","status":"Draft"},"etag":"\"v1\""}""",

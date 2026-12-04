@@ -136,14 +136,19 @@ internal sealed record XboxLiveCreateRelyingPartyRequest(
     bool? JkuEnabled,
     IReadOnlyList<string>? Claims);
 
-/// <summary>A change to a relying party's settings: a null setting is kept, and claims replace all of its claims.</summary>
+/// <summary>
+/// A change to a relying party's settings: a null setting is kept. <c>AddClaims</c> and <c>RemoveClaims</c> change only
+/// the claims they name, applied by the service to the claims it reads just before saving, so a change saved at the
+/// same time isn't lost.
+/// </summary>
 internal sealed record XboxLiveUpdateRelyingPartyRequest(
     long? SellerId,
     string Name,
     string? EncryptionCertificate,
     int? LifetimeInHours,
     bool? JkuEnabled,
-    IReadOnlyList<string>? Claims);
+    IReadOnlyList<string>? AddClaims,
+    IReadOnlyList<string>? RemoveClaims);
 
 internal sealed record XboxLiveBusinessPartnerRequest(long? SellerId, Guid BusinessPartnerId);
 

@@ -84,7 +84,7 @@ internal static class ApiPolicyCommandFactory
 
     private static Command CreateShowCommand()
     {
-        var command = new Command("get", "Get a title's API access policy (POST /Admin/GetPolicy).");
+        var command = new Command("get", "Get the title's API access policy");
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
@@ -92,13 +92,13 @@ internal static class ApiPolicyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetPolicyPath],
-            Output: "The policy's version, which 'api-policy set' needs, when it was last updated, and a row for each "
-                + "statement: whether it allows or denies, the resource, and its action, principal, and comment. "
-                + "--output json writes the response as JSON.",
+            Output: "The policy's version, which api-policy set takes, when it was last updated, and each statement: "
+                + "whether it allows or denies, and its resource, action, principal, and comment. --output json "
+                + "writes Statements and PolicyVersion.",
             Terminal: TerminalView.Rows(context => PolicyRows(context.Payload)),
             Examples:
             [
-                "xbox playfab api-policy get",
+                new("Get the title's API access policy", "xbox playfab api-policy get --playfab-title-id ABC123"),
             ]));
     }
 
@@ -127,21 +127,21 @@ internal static class ApiPolicyCommandFactory
     {
         var statementsOption = OptionalOption(
             "--statements",
-            "Inline JSON array of permission statements. Mutually exclusive with --statements-file; exactly one is required.");
+            "The statements, as a JSON array. Pass this or --statements-file.");
         var statementsFileOption = OptionalOption(
             "--statements-file",
-            "Path to a file containing the JSON array of permission statements. Mutually exclusive with --statements; exactly one is required.");
+            "File holding the statements as a JSON array. Pass this or --statements.");
         var policyVersionOption = new Option<double>("--policy-version")
         {
-            Description = "Current policy version to update, as returned by 'playfab api-policy get'. UpdatePolicy fails unless this is the latest version.",
+            Description = "The policy's current version, from api-policy get. Fails if the policy changed since.",
             Required = true,
         };
         var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite the existing policy with these statements instead of appending them to it (default: append). Requires --confirm, since every statement not supplied here is discarded, and the title named with --playfab-title-id on the command line, not from XBOX_PLAYFAB_TITLE_ID or saved context.",
+            Description = "Replace the whole policy instead of adding to it. Needs --confirm, and --playfab-title-id on the command line.",
         };
 
-        var command = new Command("set", "Update a title's API access policy (POST /Admin/UpdatePolicy).")
+        var command = new Command("set", "Add statements to the title's API access policy, or replace it")
         {
             statementsOption,
             statementsFileOption,
@@ -163,26 +163,25 @@ internal static class ApiPolicyCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UpdatePolicyPath],
-            Output: "Whether the statements were appended or replaced the policy, a row for each statement the "
-                + "policy now has, and any warnings. --output json writes the response as JSON.",
+            Confirms: true,
+            Details:
+                "A wrong policy can lock every player out of the title. With --overwrite, the statements " +
+                "you leave out are deleted, and the CLI can't restore them.",
+            Output: "Whether the statements were appended or replaced the policy, each statement the policy now "
+                + "has, and any warnings. --output json writes Statements, the policy's statements after the update.",
             Terminal: TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     context.ParseResult?.GetValue(overwriteOption) == true ? "Replaced" : "Appended",
-                    Line.Styled("API policy", StyleNames.GridValueSubject),
+                    "API policy",
                     TerminalValues.Read(context.Payload, nameof(UpdatePolicyResponse.Statements)) is { } statements
                         ? TerminalValues.CountOf("statement")(statements)
                         : null),
                 context => UpdatedRows(context.Payload)),
             Examples:
             [
-                "xbox playfab api-policy set --policy-version 3 --statements-file policy.json --playfab-title-id ABC123",
-                "xbox playfab api-policy set --policy-version 3 --statements-file policy.json --overwrite --playfab-title-id ABC123 --confirm",
-            ],
-            SafetyDetails:
-                "UpdatePolicy is not a Delete operation, so the runtime gate does not cover it; " +
-                "--overwrite discards every statement it does not restate and requires --confirm " +
-                "on its own. It also refuses a title from XBOX_PLAYFAB_TITLE_ID or saved context: " +
-                "name the title with --playfab-title-id on the command line."));
+                new("Add the statements in policy.json", "xbox playfab api-policy set --policy-version 3 --statements-file policy.json --playfab-title-id ABC123"),
+                new("Replace the whole policy with the statements in policy.json", "xbox playfab api-policy set --policy-version 3 --statements-file policy.json --overwrite --playfab-title-id ABC123 --confirm"),
+            ]));
     }
 
     /// <summary>
@@ -265,7 +264,8 @@ internal static class ApiPolicyCommandFactory
             Statements = parsedStatements,
         };
 
-        return await RunAsync(client, UpdatePolicyPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
+        return await RunAsync(
+            client, UpdatePolicyPath, request, output, stdout, stderr, cancellationToken, confirmedDestructive: overwrite);
     }
 
     #endregion

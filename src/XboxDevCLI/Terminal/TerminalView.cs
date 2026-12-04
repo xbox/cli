@@ -16,7 +16,8 @@ namespace XboxDevCLI.Terminal;
 /// The response. For PlayFab commands this is the <c>data</c> object inside the response envelope.
 /// </param>
 /// <param name="ParseResult">The command line, for a view that names what the command acted on.</param>
-internal sealed record TerminalContext(JsonElement Payload, ParseResult? ParseResult = null)
+/// <param name="Elapsed">How long the change took, which a change's result shows in its first row.</param>
+internal sealed record TerminalContext(JsonElement Payload, ParseResult? ParseResult = null, TimeSpan? Elapsed = null)
 {
     /// <summary>The value of <paramref name="option"/>, trimmed, or <c>null</c> when it wasn't passed.</summary>
     internal string? Option(Option<string?> option) =>
@@ -96,20 +97,16 @@ internal abstract record TerminalView
         new CollectionView(collection, noun, plural, columns);
 
     /// <summary>
-    /// A change's result: <paramref name="outcome"/> heads it, as in <c>✓ Saved   MOTD</c>,
-    /// with any <paramref name="fields"/> under it.
+    /// A change's result: <paramref name="outcome"/> heads it, as in <c>● Saved   MOTD</c>,
+    /// with any <paramref name="fields"/> under it, laid out as <see cref="GridLayout.Steps"/> are,
+    /// so it lines up with any steps before or after it.
     /// </summary>
     /// <param name="outcome">The row naming what happened.</param>
     /// <param name="fields">The rows under it.</param>
-    /// <param name="layout">
-    /// A fixed layout, such as <see cref="GridLayout.Steps"/> for a result that steps on stderr
-    /// follow or precede, so they line up.
-    /// </param>
     internal static TerminalView Outcome(
         Func<TerminalContext, StatusRow> outcome,
-        Func<TerminalContext, IEnumerable<StatusRow>>? fields = null,
-        GridLayout? layout = null) =>
-        new OutcomeView(outcome, fields, layout);
+        Func<TerminalContext, IEnumerable<StatusRow>>? fields = null) =>
+        new OutcomeView(outcome, fields);
 
     /// <summary>
     /// The response itself, indented, for a command whose response has no shape the CLI knows,
@@ -210,11 +207,13 @@ internal abstract record TerminalView
 
     private sealed record OutcomeView(
         Func<TerminalContext, StatusRow> Head,
-        Func<TerminalContext, IEnumerable<StatusRow>>? Fields,
-        GridLayout? Layout) : TerminalView
+        Func<TerminalContext, IEnumerable<StatusRow>>? Fields) : TerminalView
     {
-        internal override IRenderable Render(TerminalContext context, bool unicode) =>
-            new StatusGrid([Head(context), .. Fields?.Invoke(context) ?? []], Layout).ToRenderable(unicode);
+        internal override IRenderable Render(TerminalContext context, bool unicode)
+        {
+            var head = context.Elapsed is { } elapsed ? StepLog.WithElapsed(Head(context), elapsed) : Head(context);
+            return new StatusGrid([head, .. Fields?.Invoke(context) ?? []], GridLayout.Steps).ToRenderable(unicode);
+        }
     }
 
     // The same text as --output json --data-only, line for line: a Spectre Text would wrap long
@@ -303,8 +302,12 @@ internal static class TerminalValues
     internal static Line Time(JsonElement value) =>
         value.ValueKind == JsonValueKind.String
             && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)
-                ? Line.Plain(time.ToUniversalTime().ToString("MMM d, yyyy HH:mm 'UTC'", CultureInfo.InvariantCulture))
+                ? Time(time)
                 : Text(value);
+
+    /// <summary>A time in UTC, as in <c>Dec 4, 2026 14:30 UTC</c>.</summary>
+    internal static Line Time(DateTimeOffset time) =>
+        Line.Plain(time.ToUniversalTime().ToString("MMM d, yyyy HH:mm 'UTC'", CultureInfo.InvariantCulture));
 
     /// <summary>
     /// A range of dates in UTC, as in <c>Dec 4 → Dec 18, 2026</c>, with how long it lasts, as in

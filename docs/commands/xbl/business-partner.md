@@ -25,7 +25,8 @@ or be removed. See [Experimental commands](../../cli-command-lifecycle.md).
 > [!WARNING]
 > Nobody can delete a business partner or change its type, in the CLI or in Partner Center.
 
-An account gets its default business partner with its first relying party, from
+`create` gives the new business partner its own ID and anonymizing salt. An account gets its
+default business partner with its first relying party, from
 [`relying-party create`](relying-party.md). Until then, `list` returns none, and `create` fails.
 `create` and `save` change the account's draft, which
 [`xbl config publish --scope account`](../xbl.md#account-publishing) publishes.
@@ -46,7 +47,7 @@ An account gets its default business partner with its first relying party, from
 List the account's business partners:
 
 ```bash
-xbox xbl business-partner list --seller-id 1234567 --output table
+xbox xbl business-partner list --output table
 ```
 
 Create a business partner for Nod Arena's services:
@@ -87,16 +88,16 @@ name, ID, type, and whether it's the default; `create` and `save` first say what
 | `businessPartnerId` | Its ID. A default business partner without an ID of its own has the account's ID. |
 | `name` | Its name, which is often empty for the default one. |
 | `type` | Its type. |
-| `isDefault` | Whether it's the account's default business partner, which `relying-party create` uses when you don't pass `--business-partner-id`. |
+| `isDefault` | Whether it's the account's default business partner, which owns the account's first relying party. |
 
 `list` writes them as an array, the default one first. They come from the
 account's draft, so they include changes that aren't published yet. The table shows `ID`, `NAME`,
 `TYPE`, and `DEFAULT`.
 
-On stderr, `create` and `save` say how to publish the change:
+On stderr, `create` and `save` end with the command that publishes the change:
 
 ```text
-Saved to the account draft. Not published yet. Run 'xbox xbl config publish --scope account --seller-id 1234567' to publish it.
+· Next        xbox xbl config publish --scope account --seller-id 1234567
 ```
 
 ## Exit codes

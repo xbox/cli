@@ -627,13 +627,12 @@ internal sealed partial class XboxPartnerClient : IXboxPartnerClient
                 serviceName,
                 recordFailure: false);
         }
-        // The caller's own cancellation isn't a failure of the request, so it propagates as is.
-        catch (Exception ex) when ((ex is OperationCanceledException or IOException
+        // Ctrl+C here still reports the status that already arrived.
+        catch (Exception ex) when (ex is OperationCanceledException or IOException
             or HttpRequestException or InvalidOperationException)
-            && !cancellationToken.IsCancellationRequested)
         {
             throw new XboxPartnerApiException(
-                statusCode, reasonPhrase, string.Empty, requestUri, correlationId, retryAfter, ex);
+                statusCode, reasonPhrase, string.Empty, requestUri, correlationId, retryAfter, ex, sellerId);
         }
         finally
         {
@@ -646,7 +645,8 @@ internal sealed partial class XboxPartnerClient : IXboxPartnerClient
             responseBody,
             requestUri,
             correlationId,
-            retryAfter);
+            retryAfter,
+            sellerId: sellerId);
     }
 
     /// <summary>

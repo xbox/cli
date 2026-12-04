@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.Services;
@@ -35,7 +34,7 @@ public sealed class AuthenticationServiceLogoutTests : IDisposable
         var account1 = Mock.Of<IAccount>(account => account.Username == "first@example.com");
         var account2 = Mock.Of<IAccount>(account => account.Username == "second@example.com");
         var mockApp = CreateMockApplication(account1, account2);
-        var auth = new AuthenticationService(CreateAuthConfig(), mockApp.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), mockApp.Object);
 
         var result = await auth.LogoutAsync(CancellationToken.None);
 
@@ -50,7 +49,7 @@ public sealed class AuthenticationServiceLogoutTests : IDisposable
     public async Task LogoutAsync_WithNoCachedAccounts_ReturnsEmptyResult()
     {
         var mockApp = CreateMockApplication();
-        var auth = new AuthenticationService(CreateAuthConfig(), mockApp.Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), mockApp.Object);
 
         var result = await auth.LogoutAsync(CancellationToken.None);
 
@@ -85,7 +84,7 @@ public sealed class AuthenticationServiceLogoutTests : IDisposable
         var accounts = Enumerable.Range(0, signedInAccounts)
             .Select(_ => Mock.Of<IAccount>(account => account.Username == "dev@nodpublishers.com"))
             .ToArray();
-        var auth = new AuthenticationService(CreateAuthConfig(), CreateMockApplication(accounts).Object);
+        var auth = new AuthenticationService(TestSettings.SignIn(), CreateMockApplication(accounts).Object);
 
         await auth.LogoutAsync(CancellationToken.None);
 
@@ -102,13 +101,4 @@ public sealed class AuthenticationServiceLogoutTests : IDisposable
         mockApp.Setup(app => app.RemoveAsync(It.IsAny<IAccount>())).Returns(Task.CompletedTask);
         return mockApp;
     }
-
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
 }

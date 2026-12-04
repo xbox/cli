@@ -15,7 +15,7 @@ internal static class LogoutCommandFactory
 
     internal static Command Create(Func<ParseResult, AuthenticationService> authenticationServiceFactory)
     {
-        var command = new Command("logout", "Sign out and clear cached Microsoft Entra credentials");
+        var command = new Command("logout", "Sign out every account the CLI has cached");
 
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
         {
@@ -41,10 +41,10 @@ internal static class LogoutCommandFactory
             StatusCommandFactory.WriteRows(
             [
                 usernames.Length == 0
-                    ? StatusRow.Done("Signed out", accounts)
-                    : StatusRow.Done(
+                    ? StatusRow.Outcome("Signed out", accounts)
+                    : StatusRow.Outcome(
                         "Signed out",
-                        Line.Join(usernames.Select(username => (Line?)username)).In(StyleNames.GridValueSubject),
+                        Line.Join(usernames.Select(username => (Line?)username)),
                         result.RemovedAccountCount == 1 ? null : accounts),
             ]);
             return 0;
@@ -53,8 +53,10 @@ internal static class LogoutCommandFactory
         return command
             .FormatsErrors((_, message) => $"Logout failed: {message}")
             .WithMetadata(new CommandMetadata(
-                Output: "The accounts signed out. --output doesn't change it.",
-                Examples: ["xbox auth logout"],
+                Details: "Keeps the values saved with 'xbox context set', for when the same account signs in again.",
+                Output: "The accounts signed out, or that none was signed in.",
+                WritesText: true,
+                Examples: [new("Sign out", "xbox auth logout")],
                 Terminal: TerminalView.Rendered));
     }
 }

@@ -16,7 +16,13 @@ Install with WinGet on Windows:
 winget install XBOX.cli
 ```
 
-Run the install script on macOS or Linux:
+Install with Homebrew on macOS or Linux:
+
+```bash
+brew install xbox/tap/cli
+```
+
+Or run the install script on macOS or Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xbox/cli/main/install.sh | sh
@@ -25,13 +31,18 @@ curl -fsSL https://raw.githubusercontent.com/xbox/cli/main/install.sh | sh
 No .NET installation is required. To install from an archive instead, see
 [Installation](docs/installation.md).
 
-Sign in, which opens your browser, then list your Partner Center sellers, save the one
-you work with, and list its games:
+Sign in, which opens your browser, then list your Partner Center sellers:
 
 ```bash
 xbox auth login
 xbox seller list
-xbox context set seller-id 1234567
+```
+
+Copy your organization's `SELLER ID`. Save it in place of `<SELLER_ID>`, so later commands
+use it, then list its games:
+
+```bash
+xbox context set seller-id <SELLER_ID>
 xbox game list
 ```
 

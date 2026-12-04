@@ -24,7 +24,7 @@ internal static class ConfigStatusCommandFactory
     {
         var sellerOption = new XdtsSellerOption();
         var scope = new XboxLiveConfigurationScope(
-            "The case-sensitive sandbox ID. ALL and HIDDEN are the same as --scope title.",
+            "Case-sensitive sandbox ID. ALL and HIDDEN mean --scope title.",
             account: true);
 
         var command = new Command(
@@ -32,31 +32,18 @@ internal static class ConfigStatusCommandFactory
             "Show what's in a configuration's draft, what's published, and the last publish");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title's sandbox or title configuration, or the seller account's configuration.",
             Output:
-                "By default, the configuration's published and draft versions, its last publish, and each " +
-                "document whose draft differs from what's published, with what changed. With --output json, " +
-                "one JSON object: each document's state (draft-only, published-only, " +
-                "changed, or same) with its draft and published hashes; the draft and published versions " +
-                "and who saved or published them; the last publish under lastPublish; and, for a " +
-                "sandbox, what each save since the last publish changed. Table output shows one " +
-                "row per change that isn't published yet, and writes the published and draft versions to stderr. " +
-                "With --scope title, it lists every title document with where it goes live (publishesWith), and " +
-                "compares only those a publish to HIDDEN makes live.",
+                "The published and draft versions, the last publish, and each document whose draft differs " +
+                "from what's published. --output json writes each document's state (draft-only, " +
+                "published-only, changed, or same), the versions and who saved or published them, lastPublish, " +
+                "and, for a sandbox, what each save since then changed. The account has no lastPublish: its " +
+                "draft is live when hasChanges is false.",
             Examples:
             [
-                "xbox xbl config status --sandbox-id XDKS.1",
-                "xbox xbl config status --sandbox-id XDKS.1 --output table",
-                "xbox xbl config status --title-id 1234ABCD --sandbox-id XDKS.1",
-                "xbox xbl config status --scope title",
-                "xbox xbl config status --scope title --output table",
-                "xbox xbl config status --scope account",
-            ],
-            LearnMore:
-            [
-                "A save changes the draft; config publish updates the published version with every document in the draft, and never removes a published document. Players and test accounts see only what's published.",
-                "A sandbox's status also lists the title documents that go live with the sandbox's own publish: dataplatformconfig, titlepriv, and nsal. --scope title lists every title document and compares the rest, which go live through a publish to HIDDEN.",
-                "config publish waits for the publish to finish by default. After --no-wait, or when its wait ends early, run config status until lastPublish.status settles. The account has no lastPublish: its draft is live when hasChanges is false.",
+                new("Show a sandbox's draft, what's published, and the last publish", "xbox xbl config status --title-id 1234ABCD --sandbox-id XDKS.1"),
+                new("List the changes a publish would make live, as a table", "xbox xbl config status --title-id 1234ABCD --sandbox-id XDKS.1 --output table"),
+                new("Show the title-wide configuration", "xbox xbl config status --title-id 1234ABCD --scope title"),
+                new("Show the seller account's configuration", "xbox xbl config status --scope account"),
             ],
             Terminal: XboxLiveTerminalViews.ConfigurationStatus,
             Table: XboxPartnerCommandSupport.ConfigurationStatusTableView));
@@ -107,12 +94,14 @@ internal static class ConfigStatusCommandFactory
     /// <summary>
     /// Whether a failed read is reported with <see cref="XboxPartnerCommandSupport.WriteUncertainCause"/>:
     /// the service's refusal or unreadable response, a timeout, or another failure the error boundary
-    /// expects. Ctrl+C and bugs reach the boundary instead.
+    /// expects. Ctrl+C and bugs reach the boundary instead, unless the service's error status already
+    /// arrived, which is reported.
     /// </summary>
     internal static bool IsReadFailure(Exception exception, CancellationToken cancellationToken) =>
-        !cancellationToken.IsCancellationRequested
-        && (exception is XboxPartnerApiException or XboxPartnerResponseException or OperationCanceledException
-            || CommandErrorBoundary.IsExpected(exception));
+        exception is XboxPartnerApiException
+        || (!cancellationToken.IsCancellationRequested
+            && (exception is XboxPartnerResponseException or OperationCanceledException
+                || CommandErrorBoundary.IsExpected(exception)));
 
     /// <summary>
     /// Whether a description read failed in a way that only removes descriptions: the service

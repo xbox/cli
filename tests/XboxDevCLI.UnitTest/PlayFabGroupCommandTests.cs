@@ -409,7 +409,7 @@ public class PlayFabGroupCommandTests
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
-                "✓ Added       2 members",
+                "● Added       2 members",
                 "  Group       GROUP123",
                 "  Role        Member role",
                 "  Members     TITLEPLAYER123 · TITLEPLAYER456"),
@@ -421,14 +421,14 @@ public class PlayFabGroupCommandTests
     public async Task Update_ThatChangesNothing_SaysWhy()
     {
         var (exitCode, stdout, _) = await RenderAsync(
-            """{"SetResult":"None","OperationReason":"The name is unchanged.","ProfileVersion":4}""",
-            "group", "update", "--group-id", "GROUP123", "--group-name", "Nod Arena clan");
+            """{"SetResult":"None","OperationReason":"The profile version is 4, not 3.","ProfileVersion":4}""",
+            "group", "update", "--group-id", "GROUP123", "--group-name", "Nod Arena clan", "--expected-profile-version", "3");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
-                "! Unchanged        GROUP123                    The name is unchanged.",
-                "  Name             Nod Arena clan",
+                "! Skipped     GROUP123                    The profile version is 4, not 3.",
+                "  Name        Nod Arena clan",
                 "  Profile version  4"),
             stdout);
     }

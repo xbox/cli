@@ -148,7 +148,7 @@ public class CommitDocumentsCommandTests
 
             Assert.Equal(0, exitCode);
             Assert.Equal(
-                $"Saved to the XDKS.1 draft. Not published yet. Run '{CliIdentity.CommandName} xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --seller-id 12345' to publish it.",
+                $"· Next | {CliIdentity.CommandName} xbl config publish --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --sandbox-id XDKS.1 --seller-id 12345",
                 StepRowText.Flat(stderr.ToString()));
             Assert.Equal(
                 "http://localhost:8080/xboxpartner/v1/xboxlive/documents/commit",
@@ -1061,8 +1061,8 @@ public class CommitDocumentsCommandTests
             Assert.True(cancellation.IsCancellationRequested);
             Assert.Equal(0, exitCode);
             Assert.Equal(
-                CommitDocumentsCommandFactory.DescribeSaved(
-                    "", 12345, Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), "XDKS.1"),
+                "· Next | " + CommitDocumentsCommandFactory.DescribeSaved(
+                    "", 12345, Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), "XDKS.1").Command,
                 StepRowText.Flat(stderr.ToString()));
             using JsonDocument output = JsonDocument.Parse(stdout.ToString());
             Assert.True(output.RootElement.GetProperty("result").GetProperty("Committed").GetBoolean());

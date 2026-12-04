@@ -85,14 +85,15 @@ internal static class XboxLiveCommandSupport
 
     /// <summary>
     /// Writes a response as the command's terminal view, as the service sent it, or as the command's table: one
-    /// record, or a bare array of them.
+    /// record, or a bare array of them. The terminal view of a change shows <paramref name="elapsed"/>, how long
+    /// it took.
     /// </summary>
-    public static void Write(ParseResult result, string body)
+    public static void Write(ParseResult result, string body, TimeSpan? elapsed = null)
     {
         var output = OutputOptions.From(result);
         if (output.IsTerminal)
         {
-            ResultWriter.Write(body, output, Console.Out, Console.Error, envelope: false);
+            ResultWriter.Write(body, output, Console.Out, Console.Error, envelope: false, elapsed: elapsed);
             return;
         }
 
@@ -128,11 +129,11 @@ internal static class XboxLiveCommandSupport
         }, cancellationToken);
 
     /// <summary>
-    /// Asks <paramref name="confirm"/> first when there is one, then sends one write, and writes its result and what
-    /// <paramref name="done"/> says about it. A failure after it was sent, other than a refusal (4xx other than 408),
-    /// leaves its outcome unknown: exit 3, with the command that checks it. A name resolution or TLS failure means it
-    /// never left the machine: exit 1. <paramref name="explain"/> returns what to add to a failure it knows, which
-    /// then exits 1 whatever its status.
+    /// Asks <paramref name="confirm"/> first when there is one, then sends one write, and writes its result, what
+    /// <paramref name="done"/> says about it, and what <paramref name="next"/> says to run next. A failure after it
+    /// was sent, other than a refusal (4xx other than 408), leaves its outcome unknown: exit 3, with the command that
+    /// checks it. A name resolution or TLS failure means it never left the machine: exit 1.
+    /// <paramref name="explain"/> returns what to add to a failure it knows, which then exits 1 whatever its status.
     /// </summary>
     public static async Task<int> ChangeAsync<T>(
         ParseResult result,
@@ -141,7 +142,8 @@ internal static class XboxLiveCommandSupport
         Func<T, string> done,
         CancellationToken cancellationToken,
         Func<Task<bool>>? confirm = null,
-        Func<XboxPartnerApiException, string?>? explain = null)
+        Func<XboxPartnerApiException, string?>? explain = null,
+        ChangeSteps.NextStep? next = null)
     {
         string correlationId = Guid.NewGuid().ToString();
         var sent = false;
@@ -192,6 +194,11 @@ internal static class XboxLiveCommandSupport
 
         Write(result, changed.Body);
         WriteMessages(done(changed.Value), Console.Error);
+        if (next is not null)
+        {
+            ChangeSteps.WriteNext(StepLog.Start(), next);
+        }
+
         return 0;
     }
 
@@ -215,8 +222,8 @@ internal static class XboxLiveCommandSupport
         }
     }
 
-    /// <summary>What stderr says after a write to the account draft: that it isn't published yet, and how to publish it.</summary>
-    public static string Saved(ParseResult result, long? sellerId) =>
+    /// <summary>What to run after a write to the account draft: the command that publishes it.</summary>
+    public static ChangeSteps.NextStep Saved(ParseResult result, long? sellerId) =>
         CommitDocumentsCommandFactory.DescribeSaved(
             RecoveryCommandArguments.Suffix(result), sellerId, scid: null, sandbox: null);
 
@@ -224,7 +231,14 @@ internal static class XboxLiveCommandSupport
     /// A read-only command, with the caller's sign-in options and the seller. <paramref name="command"/>'s values
     /// must already be quoted.
     /// </summary>
-    public static string CheckCommand(ParseResult result, long? sellerId, params string[] command)
+    public static string CheckCommand(ParseResult result, long? sellerId, params string[] command) =>
+        SellerCommand(result, sellerId, command);
+
+    /// <summary>
+    /// A command, with the caller's sign-in options and the seller. <paramref name="command"/>'s values must already
+    /// be quoted.
+    /// </summary>
+    public static string SellerCommand(ParseResult result, long? sellerId, params string[] command)
     {
         var arguments = new List<string>(command);
         if (sellerId is { } seller)
@@ -235,9 +249,9 @@ internal static class XboxLiveCommandSupport
         return RecoveryCommandArguments.Build(result, arguments);
     }
 
-    /// <summary>"for seller 1234567", or nothing when the service uses the developer's only seller.</summary>
-    public static string ForSeller(long? sellerId) =>
-        sellerId is { } seller ? $" for seller {seller.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+    /// <summary>"seller 1234567", or nothing when the service uses the developer's only seller.</summary>
+    public static Line? Seller(long? sellerId) =>
+        sellerId is { } seller ? $"seller {seller.ToString(CultureInfo.InvariantCulture)}" : null;
 
     public static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 }

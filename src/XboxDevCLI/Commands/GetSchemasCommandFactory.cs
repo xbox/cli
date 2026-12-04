@@ -18,18 +18,16 @@ internal static class GetSchemasCommandFactory
     public static Command CreateList()
     {
         var typeOption = CreateTypeOption(
-            "Document schema type whose versions to list. Default: omitted, which lists all types.");
+            "List this schema type's versions, such as achievements2017, instead of every type.");
         var command = new Command("list", "List XBOX services configuration schema types, or one type's versions");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "XBOX services configuration schemas.",
-            Output: "By default, a row per schema type, or with --type, per version of that type with its namespace. "
-                + "With --output json, a JSON array of schema types, or of one type's versions.",
+            Output: "A row per schema type, or with --type, per version of that type with its namespace. "
+                + "--output json writes an array of the schema types, or of the type's versions.",
             Examples:
             [
-                "xbox xbl schema list",
-                "xbox xbl schema list --output table",
-                "xbox xbl schema list --type achievements2017",
+                new("List every schema type", "xbox xbl schema list"),
+                new("List the versions of one type", "xbox xbl schema list --type achievements2017"),
             ],
             Terminal: XboxLiveTerminalViews.SchemaTypes,
             Table: XboxPartnerCommandSupport.SchemaTableView));
@@ -41,19 +39,17 @@ internal static class GetSchemasCommandFactory
     /// <summary>Builds <c>schema get</c>: one schema version's type, version, and namespace.</summary>
     public static Command CreateGet()
     {
-        var typeOption = CreateTypeOption("Document schema type.");
+        var typeOption = CreateTypeOption("Schema type, such as achievements2017.");
         typeOption.Required = true;
-        var versionOption = CreateVersionOption("Positive schema version. Default: the type's latest version.");
+        var versionOption = CreateVersionOption("Schema version. Default: the latest.");
         var command = new Command("get", "Get one XBOX services configuration schema version");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX services configuration schema version.",
-            Output: "By default, the schema's type, version, and namespace. With --output json, a JSON object with " +
-                "type, version, and namespace. To save the XSD itself, use schema download.",
+            Output: "The schema's type, version, and namespace. --output json writes type, version, and namespace.",
             Examples:
             [
-                "xbox xbl schema get --type achievements2017",
-                "xbox xbl schema get --type achievements2017 --version 1 --output table",
+                new("Get the latest version of a schema type", "xbox xbl schema get --type achievements2017"),
+                new("Get version 1, as a table", "xbox xbl schema get --type achievements2017 --version 1 --output table"),
             ],
             Terminal: XboxLiveTerminalViews.Schema,
             Table: XboxPartnerCommandSupport.SchemaVersionTableView));
@@ -87,12 +83,13 @@ internal static class GetSchemasCommandFactory
     /// <summary>Builds <c>schema download</c>: XSD files saved into a directory.</summary>
     public static Command CreateDownload()
     {
-        var typeOption = CreateTypeOption("Document schema type. Default: omitted, which downloads every type.");
-        var versionOption = CreateVersionOption(
-            "Positive schema version. Requires --type. Default: omitted, which downloads every version.");
+        var typeOption = CreateTypeOption("Schema type, such as achievements2017. Default: every type.");
+        var versionOption = CreateVersionOption("Schema version. Needs --type. Default: every version.");
         var destinationOption = new Option<string>("--dest")
         {
-            Description = "Directory for XSD files, or - to write one XSD to stdout, which requires --type and --version.",
+            HelpName = "directory",
+            Description = "Directory to save the XSD files in, or - to write one to stdout, which needs --type and "
+                + "--version.",
             Required = true,
         };
         destinationOption.Validators.Add(result =>
@@ -105,16 +102,14 @@ internal static class GetSchemasCommandFactory
         var command = new Command("download", "Download XBOX services configuration schemas (XSD files)");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "XBOX services configuration schemas.",
-            Output: "Saves XSD files named <type>_<version>.xsd. By default, writes how many it saved and where. " +
-                "With --output json, the saved paths: a JSON object with type, version, and path for one schema, " +
-                "or a JSON array of paths. With --dest -, the raw XSD on stdout, and --output doesn't apply.",
+            Output: "How many XSD files it saved, each named <type>_<version>.xsd, and where. --output json writes "
+                + "type, version, and path for one schema, or an array of paths. With --dest -, the XSD itself, "
+                + "and --output doesn't apply.",
             Examples:
             [
-                "xbox xbl schema download --type achievements2017 --version 1 --dest schemas",
-                "xbox xbl schema download --type achievements2017 --version 1 --dest -",
-                "xbox xbl schema download --type achievements2017 --dest schemas",
-                "xbox xbl schema download --dest schemas",
+                new("Download one version of a schema", "xbox xbl schema download --type achievements2017 --version 1 --dest schemas"),
+                new("Write it to stdout", "xbox xbl schema download --type achievements2017 --version 1 --dest -"),
+                new("Download every version of every schema type", "xbox xbl schema download --dest schemas"),
             ],
             Terminal: XboxLiveTerminalViews.SchemasDownloaded,
             Table: XboxPartnerCommandSupport.SchemaTableView));
@@ -304,7 +299,7 @@ internal static class GetSchemasCommandFactory
                     output.IsCompact ? CompactJsonOptions : PrettyJsonOptions));
             return 0;
         }
-        catch (XboxPartnerApiException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (XboxPartnerApiException ex)
         {
             XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;
@@ -489,7 +484,7 @@ internal static class GetSchemasCommandFactory
             return 0;
         }
 
-        catch (XboxPartnerApiException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (XboxPartnerApiException ex)
         {
             XboxPartnerCommandSupport.WriteProblem(XboxPartnerCommandErrorFormatter.Format(ex, compact: true), stderr);
             return 1;

@@ -45,7 +45,6 @@ internal static class XboxPartnerPackageErrors
 {
     public const string PermissionDenied = "package_permission_denied";
     public const string SellerSelectionRequired = "seller_selection_required";
-    public const string IdentityOverrideNotAuthorized = "identity_override_not_authorized";
     public const string MainPackageSetNotFound = "main_package_set_not_found";
 }
 

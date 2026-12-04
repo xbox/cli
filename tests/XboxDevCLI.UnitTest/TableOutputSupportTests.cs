@@ -520,12 +520,13 @@ public class TableOutputSupportTests
         var root = Program.BuildRootCommand();
 
         var supported = RenderHelp(root, "playfab", "mps", "build", "list");
-        Assert.Contains("TABLE OUTPUT", supported, StringComparison.Ordinal);
-        Assert.Contains("BUILD ID", supported, StringComparison.Ordinal);
-        Assert.Contains("CREATED", supported, StringComparison.Ordinal);
+        Assert.Contains("Table columns: BUILD ID, NAME, CREATED.", supported, StringComparison.Ordinal);
+        Assert.Contains(Program.OutputDescription, NormalizeWhitespace(supported), StringComparison.Ordinal);
 
         var unsupported = RenderHelp(root, "playfab", "api");
-        Assert.DoesNotContain("TABLE OUTPUT", unsupported, StringComparison.Ordinal);
+        Assert.DoesNotContain("Table columns:", unsupported, StringComparison.Ordinal);
+        Assert.DoesNotContain("table", unsupported.Split(Environment.NewLine)
+            .Single(line => line.StartsWith("  -o, --output", StringComparison.Ordinal)), StringComparison.Ordinal);
     }
 
     /// <summary>Every command declaring a view advertises it, so none is left undiscoverable.</summary>
@@ -546,7 +547,7 @@ public class TableOutputSupportTests
             var help = RenderHelp(command, root);
 
             Assert.True(
-                help.Contains("TABLE OUTPUT", StringComparison.Ordinal),
+                help.Contains("Table columns:", StringComparison.Ordinal),
                 $"'{path}' declares a table view but its help never mentions it.");
 
             foreach (var column in view.Columns.Where(column => !column.IsElementItself))
@@ -576,4 +577,7 @@ public class TableOutputSupportTests
         CommandHelpWriter.Write(writer, root, command, "xbox", width: 100, useAnsi: false);
         return writer.ToString();
     }
+
+    private static string NormalizeWhitespace(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

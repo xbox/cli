@@ -49,22 +49,26 @@ internal static class AchievementImageCommandFactory
         var scidOption = CreateScidOption();
         var fileOption = new Option<string>("--file")
         {
-            Description = "Path to a PNG with a .png filename, exactly 1920x1080 pixels and at most 20 MiB.",
+            Description = ".png file, exactly 1920x1080 pixels and at most 20 MiB.",
             Required = true,
         };
         var command = new Command("upload", "Upload and register an achievement image");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: "An XBOX title; --scid identifies its service configuration, and --seller-id selects its authorized seller.",
-            Output: "By default, the image's asset ID, which an achievement in achievements2017.xml names as its "
-                + "iconImageId, then its CDN file, size, type, and URL. With --output json, the registered image object, "
-                + "including iconImageId.",
+            Details: "Each upload registers another image, even of the same file.",
+            Output: "The image's asset ID, which achievements2017.xml takes as iconImageId, then its CDN file, size, "
+                + "type, and URL. --output json writes the registered image, including iconImageId.",
             Examples:
             [
-                "xbox xbl achievement-image upload --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --file achievement-1920x1080.png --seller-id 1234567",
+                new("Upload an achievement image", "xbox xbl achievement-image upload --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --file achievement-1920x1080.png --seller-id 1234567"),
+            ],
+            ExitCodes:
+            [
+                new(0, "Registered."),
+                new(1, "Not registered: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives commands to check it."),
             ],
             Terminal: XboxLiveTerminalViews.ImageUploaded,
-            SafetyDetails: "Registers a new image in production through a direct Blob upload. The CLI restarts upload once only when the service requires a new upload session; it never retries registration after a timeout or temporary failure. If the outcome is unknown, inspect registered metadata and CDN images by running the printed read-only get or list command, and reuse an asset ID if you can identify your upload. Otherwise retry the upload.",
             Table: ImageRecordTable));
         sellerOption.AddTo(command);
         command.Options.Add(scidOption);
@@ -107,7 +111,7 @@ internal static class AchievementImageCommandFactory
         var target = new XboxLiveConfigurationTarget();
         var assetIdOption = new Option<Guid>("--asset-id")
         {
-            Description = "Asset ID returned by achievement-image upload.",
+            Description = "Asset ID, as achievement-image upload or list returns it.",
             Required = true,
         };
         assetIdOption.Validators.Add(result =>
@@ -121,17 +125,12 @@ internal static class AchievementImageCommandFactory
         var command = new Command("get", "Get an already registered achievement image");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One image in an XBOX title's service configuration, chosen by --scid or --title-id.",
-            Output: "By default, the image's asset ID, CDN file, size, type, and URL. With --output json, the "
-                + "registered image object, including iconImageId for achievements2017.xml.",
+            Output: "The image's asset ID, CDN file, size, type, and URL. --output json writes the registered image, "
+                + "including iconImageId, the value achievements2017.xml takes.",
             Examples:
             [
-                "xbox xbl achievement-image get --asset-id 11111111-2222-3333-4444-555555555555 --seller-id 1234567",
-                "xbox xbl achievement-image get --title-id 1234ABCD --asset-id 11111111-2222-3333-4444-555555555555",
-            ],
-            LearnMore:
-            [
-                "Use the asset ID returned by upload or list to verify a registered image.",
+                new("Get an image of the title in saved context", "xbox xbl achievement-image get --asset-id 11111111-2222-3333-4444-555555555555"),
+                new("Get an image of another title", "xbox xbl achievement-image get --title-id 1234ABCD --asset-id 11111111-2222-3333-4444-555555555555"),
             ],
             Terminal: XboxLiveTerminalViews.Image,
             Table: ImageRecordTable));
@@ -161,18 +160,13 @@ internal static class AchievementImageCommandFactory
         var command = new Command("list", "List registered achievement images for a title or SCID");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "Registered images in an XBOX title's service configuration, chosen by --scid or --title-id.",
-            Output: "By default, a row per registered image with its asset ID, CDN file, size, type, and whether it's " +
-                "public. With --output json, a JSON array of registered images with iconImageId for " +
-                "achievements2017.xml. " + ListProgress.HelpOutput,
+            Output: "A row per registered image: its asset ID, CDN file, size, type, and whether it's public. "
+                + "--output json writes an array of the images, each including iconImageId, the value "
+                + "achievements2017.xml takes.",
             Examples:
             [
-                "xbox xbl achievement-image list --seller-id 1234567 --output json-compact",
-                "xbox xbl achievement-image list --title-id 1234ABCD --output table",
-            ],
-            LearnMore:
-            [
-                "Find image asset IDs registered for this title.",
+                new("List the images of the title in saved context", "xbox xbl achievement-image list"),
+                new("List another title's images, as a table", "xbox xbl achievement-image list --title-id 1234ABCD --output table"),
             ],
             Terminal: XboxLiveTerminalViews.Images,
             Table: ImageListTable));
@@ -202,8 +196,8 @@ internal static class AchievementImageCommandFactory
     {
         var option = new Option<Guid>("--scid")
         {
-            Description = "Service configuration ID of the XBOX title. No default. To find it from a title ID, run "
-                + "'xbox xbl config status --scope title --title-id <id>' and use its scid field.",
+            Description = "Service configuration ID (SCID) of the XBOX title, as xbox xbl config status --scope "
+                + "title shows it.",
             Required = true,
         };
         option.Validators.Add(result =>
@@ -330,7 +324,7 @@ internal static class AchievementImageCommandFactory
             log.Note(BuildRecoveryCommand(parseResult, scid, sellerId, ex.AssetId));
             log.Note("Use the existing asset ID if you find your image, or retry the upload.");
             log.Note("Each upload creates a separate image asset.");
-            return 1;
+            return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
         }
         catch (XboxPartnerImageRegistrationRejectedException ex)
         {

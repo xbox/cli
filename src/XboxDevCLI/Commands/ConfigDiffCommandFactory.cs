@@ -56,19 +56,17 @@ internal static class ConfigDiffCommandFactory
         var sellerOption = new XdtsSellerOption();
         var oldArgument = VersionArgument(
             "old-version",
-            "The old side, whose lines are marked '-'. Default: the layer below the new side: published under the draft, and the draft under --file files.");
+            "Old side, marked -. Default: the published version, or with --file, the draft.");
         var newArgument = VersionArgument(
             "new-version",
-            "The new side, whose lines are marked '+'. Default: the draft, or the --file files.");
+            "New side, marked +. Default: the draft, or the --file files.");
         var scope = new XboxLiveConfigurationScope(
-            "The case-sensitive sandbox ID: the sandbox whose draft, published version, and numbered " +
-            "versions are compared. ALL and HIDDEN are the same as --scope title.",
+            "Case-sensitive sandbox ID whose versions are compared. ALL and HIDDEN mean --scope title.",
             account: true);
         var filesOption = new Option<string[]>("--file")
         {
             Description =
-                "A local file or filename glob pattern, as for config save. Repeat --file to select " +
-                "more. The files are the new side, and only their documents are compared.",
+                "File to compare as the new side, or a quoted pattern, as config save takes. Repeat for more.",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };
@@ -84,14 +82,13 @@ internal static class ConfigDiffCommandFactory
         {
             HelpName = "name",
             Description =
-                "Compare only this feature: its name as the output shows it, a document name such as " +
-                "achievements2017.xml, or a document type such as achievements2017. Repeat for more.",
+                "Compare only this feature, such as achievements2017.xml or achievements2017. Repeat for more.",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };
         var linesOption = new Option<bool>("--lines")
         {
-            Description = "Add each differing document's line diff. Default: false.",
+            Description = "Add a line diff of each document that differs.",
         };
 
         var command = new Command(
@@ -99,27 +96,16 @@ internal static class ConfigDiffCommandFactory
             "Compare the draft, the published version, any version, or local files");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title's sandbox or title configuration, or the seller account's configuration.",
             Output:
-                "By default, the old and new sides, and each document that differs, with its state and what " +
-                "changed; --lines adds each one's unified line diff after them. Table output shows one row per " +
-                "difference, writes the two sides to stderr, and with --lines writes the line diffs after the " +
-                "table. With --output json, one JSON object: the old and new sides, and each compared document " +
-                "by feature, with its state (added, removed, changed, or same) and both hashes, and the documents " +
-                "left out under notCompared; --lines adds each differing document's line diff. Exit code 0 " +
-                "whenever the comparison runs.",
+                "The two sides, then each document that differs, with what changed. --output json writes the " +
+                "sides and each document by feature with its state (added, removed, changed, or same), and " +
+                "the documents left out under notCompared. Exits 0 whether or not the sides differ.",
             Examples:
             [
-                "xbox xbl config diff --sandbox-id XDKS.1",
-                "xbox xbl config diff 52 --sandbox-id XDKS.1 --output table",
-                "xbox xbl config diff 52 55 --sandbox-id XDKS.1 --feature achievements2017 --lines",
-                "xbox xbl config diff --sandbox-id XDKS.1 --file \"nod-arena/*.xml\"",
-            ],
-            LearnMore:
-            [
-                "With no version, the draft is compared with the published version: what publishing would change.",
-                "config status shows the draft and published version numbers. Both sides are versions of one sandbox: for another sandbox's versions, run config status and config diff with its --sandbox-id.",
-                "Descriptions of each change, such as '1 achievements added', come with a sandbox's draft compared with its own published version.",
+                new("Show what publishing a sandbox would change", "xbox xbl config diff --title-id 1234ABCD --sandbox-id XDKS.1"),
+                new("Compare version 52 with the draft, as a table", "xbox xbl config diff 52 --title-id 1234ABCD --sandbox-id XDKS.1 --output table"),
+                new("Show the achievement lines two versions change", "xbox xbl config diff 52 55 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017 --lines"),
+                new("Compare edited files with the draft before you save them", "xbox xbl config diff --title-id 1234ABCD --sandbox-id XDKS.1 --file \"nod-arena/*.xml\""),
             ],
             Terminal: XboxLiveTerminalViews.ConfigurationDiff,
             Table: DiffTableView));

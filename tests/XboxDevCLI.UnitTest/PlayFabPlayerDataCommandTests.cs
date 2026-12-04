@@ -362,8 +362,8 @@ public class PlayFabPlayerDataCommandTests
         var help = writer.ToString();
 
         Assert.DoesNotContain("Optional", help, StringComparison.Ordinal);
-        Assert.Contains("Required, except with '--visibility internal'", help, StringComparison.Ordinal);
-        Assert.Contains("replacing the one it had", help, StringComparison.Ordinal);
+        Assert.Contains("Required, except with --visibility internal", help, StringComparison.Ordinal);
+        Assert.Contains("Replaces each key's permission", help, StringComparison.Ordinal);
     }
 
     [Fact]

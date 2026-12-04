@@ -77,8 +77,20 @@ public class PlaytestCommandTests
         var result = await InvokeAsync(handler, "playtest", "list", "--store-id", Store, "--output", "table");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("PLAYTEST ID", result.Stdout, StringComparison.Ordinal);
+        Assert.Matches(new Regex(@"^PLAYTEST ID +NAME +STATUS +START +END *\r?$", RegexOptions.Multiline), result.Stdout);
         Assert.Contains("Alpha", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Get_ShowsTheStatusAlone()
+    {
+        var handler = Handler(Detail.Replace("\"status\":\"Live\"", "\"status\":\"Live\",\"type\":\"Private\"", StringComparison.Ordinal));
+
+        var result = await InvokeAsync(handler, "playtest", "get", Playtest, "--store-id", Store);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Matches(new Regex(@"^Status +Live *\r?$", RegexOptions.Multiline), result.Stdout);
+        Assert.DoesNotContain("Private", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -174,14 +186,20 @@ public class PlaytestCommandTests
             Assert.Empty(unnamed.Requests);
 
             var handler = Handler(GamesJson, WithStatus("Draft"));
+            using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
             var declined = await InvokeAsync(
                 handler, true, new StringReader("n\n"), CancellationToken.None, "playtest", "delete", Playtest);
             Assert.Equal(1, declined.ExitCode);
             Assert.Equal(2, handler.Requests.Count);
-            var title = declined.Stderr.IndexOf("· Context     --title-id 1234ABCD         XBOX_TITLE_ID", StringComparison.Ordinal);
-            var store = declined.Stderr.IndexOf($"· Game        {Store}                Game · title 1234ABCD · seller 1234567", StringComparison.Ordinal);
-            var prompt = declined.Stderr.IndexOf("? Confirm     Delete \"Beta\"?", StringComparison.Ordinal);
-            Assert.True(title >= 0 && store > title && prompt > store, declined.Stderr);
+            Assert.Equal(
+                Lines(
+                    "✓ Game        Game                        title 1234ABCD (XBOX_TITLE_ID)",
+                    "✓ Playtest    Beta                        Draft",
+                    $"  ID          {Playtest}",
+                    "! Delete      Can't be undone",
+                    string.Empty,
+                    "? Confirm     Delete \"Beta\"?              [y/N] ✗ Confirm     Canceled"),
+                TestEnvironment.WithoutEndpointWarnings(declined.Stderr));
         }
         finally
         {
@@ -271,6 +289,19 @@ public class PlaytestCommandTests
         Assert.Contains("packages.packages[PC].packageId", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("etag", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("gameArtUri", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Get_TableOutput_ShowsTheShareUrlWhenThePlaytestHasOne()
+    {
+        const string ShareUrl = "https://example.test/playtest?productId=123";
+        var handler = Handler($$"""{"details":{"name":"Alpha","shareUrl":"{{ShareUrl}}"},"etag":"\"1\""}""");
+
+        var result = await InvokeAsync(handler, "playtest", "get", Playtest, "--store-id", Store, "--output", "table");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("details.shareUrl", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains(ShareUrl, result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -667,7 +698,9 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, prompt.ExitCode);
         Assert.Contains(
-            ", with PC package 22222222-3333-4444-5555-666666666666 and console package 33333333-4444-5555-6666-777777777777.", prompt.Stderr, StringComparison.Ordinal);
+            "Packages | PC 22222222-3333-4444-5555-666666666666 · Console 33333333-4444-5555-6666-777777777777",
+            StepRowText.Flat(prompt.Stderr),
+            StringComparison.Ordinal);
         Assert.Equal(0, result.ExitCode);
         using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body!);
         Assert.Equal("22222222-3333-4444-5555-666666666666", body.RootElement.GetProperty("pcPackageId").GetString());
@@ -716,7 +749,7 @@ public class PlaytestCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(Created, result.Stdout.Trim());
         Assert.Matches(
-            "✓ Created +Beta" + Regex.Escape(Environment.NewLine) + "· Next +"
+            "● Created +Beta" + Regex.Escape(Environment.NewLine) + "· Next +"
                 + Regex.Escape($"xbox playtest publish {PlaytestId} --title-id 1234ABCD --seller-id 1234567 "
                 + "--base-url https://gateway.example" + Environment.NewLine),
             result.Stderr);
@@ -736,7 +769,7 @@ public class PlaytestCommandTests
             "--start", "2026-11-01", "--end", "2026-11-02", "--confirm");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.StartsWith("✓ Created     Beta'; rm -rf ~$(whoami)", result.Stdout, StringComparison.Ordinal);
+        Assert.StartsWith("● Created     Beta'; rm -rf ~$(whoami)", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Stdout.Split('\n'), line => line.StartsWith("$(whoami)", StringComparison.Ordinal));
         Assert.EndsWith(
             $"· Next        xbox playtest publish {PlaytestId} --store-id {Store} --seller-id 1234567 "
@@ -805,8 +838,8 @@ public class PlaytestCommandTests
     }
 
     [Theory]
-    [InlineData("2w", "2026-11-15T00:00:00.0000000+00:00", "2026-11-15 00:00 UTC")]
-    [InlineData("36h", "2026-11-02T12:00:00.0000000+00:00", "2026-11-02 12:00 UTC")]
+    [InlineData("2w", "2026-11-15T00:00:00.0000000+00:00", "Window | Nov 1 → Nov 15, 2026 | 14 days · UTC")]
+    [InlineData("36h", "2026-11-02T12:00:00.0000000+00:00", "Window | Nov 1 00:00 → Nov 2, 2026 12:00 | 1d 12h · UTC")]
     public async Task Create_EndAsADuration_EndsThatLongAfterTheStart(string duration, string expected, string shown)
     {
         var handler = Handler(Created);
@@ -816,7 +849,7 @@ public class PlaytestCommandTests
         var prompt = await InvokeAsync(handler, arguments);
         var result = await InvokeAsync(handler, [.. arguments, "--confirm"]);
 
-        Assert.Contains($"from 2026-11-01 00:00 UTC to {shown}", prompt.Stderr, StringComparison.Ordinal);
+        Assert.Contains(shown, StepRowText.Flat(prompt.Stderr), StringComparison.Ordinal);
         Assert.Equal(0, result.ExitCode);
         using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body!);
         Assert.Equal(expected, body.RootElement.GetProperty("endDate").GetString());
@@ -896,22 +929,24 @@ public class PlaytestCommandTests
         string[] arguments = verb == "create"
             ? ["playtest", "create", "--store-id", Store, "--name", "Beta", "--start", "2026-11-01", "--end", "2026-11-02"]
             : ["playtest", "update", PlaytestId, "--store-id", Store, "--name", "Beta"];
-        var question = verb == "create" ? "Create this playtest?" : "Update this playtest?";
+        var question = verb == "create" ? "Create \"Beta\"?" : $"Update playtest {PlaytestId}?";
 
         var result = await InvokeAsync(handler, interactive,         new StringReader(input), CancellationToken.None, arguments);
 
         Assert.Equal(accepted ? 0 : 1, result.ExitCode);
         Assert.Equal(accepted ? 1 : 0, handler.Requests.Count);
-        Assert.Contains(verb == "create" ? "Creating the playtest 'Beta'" : $"Updating playtest {PlaytestId}", result.Stderr);
+        var rows = StepRowText.Flat(result.Stderr);
+        Assert.Contains($"✓ Game | {Store}", rows, StringComparison.Ordinal);
         if (verb == "create")
         {
-            Assert.Contains("from 2026-11-01 00:00 UTC to 2026-11-02 00:00 UTC", result.Stderr, StringComparison.Ordinal);
-            Assert.Contains("Remove it later with 'xbox playtest delete'.", result.Stderr, StringComparison.Ordinal);
+            Assert.Contains("✓ Playtest | Beta | New draft", rows, StringComparison.Ordinal);
+            Assert.Contains("Window | Nov 1 → Nov 2, 2026 | 1 day · UTC", rows, StringComparison.Ordinal);
         }
         else
         {
-            Assert.Contains("name to 'Beta'", result.Stderr, StringComparison.Ordinal);
-            Assert.Contains("A published playtest returns to draft", result.Stderr, StringComparison.Ordinal);
+            Assert.Contains($"✓ Playtest | {PlaytestId}", rows, StringComparison.Ordinal);
+            Assert.Contains("Name | Beta", rows, StringComparison.Ordinal);
+            Assert.Contains("! Status | If published | Returns to draft", rows, StringComparison.Ordinal);
         }
 
         Assert.Matches($@"Confirm +{Regex.Escape(question)}", result.Stderr);
@@ -1405,13 +1440,14 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("returns to draft", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("! Status | If published | Returns to draft", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Update_PromptDescribesClearedTextAndUtcEnd()
+    public async Task Update_RendersWhatItChangesBeforeAsking()
     {
         var handler = Handler(Created);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
 
         var result = await InvokeAsync(
             handler, "playtest", "update", PlaytestId, "--store-id", Store,
@@ -1419,10 +1455,75 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains(
-            $"Updating playtest {PlaytestId} of game {Store} under seller 1234567: clear the description, long description, end to 2026-11-16 00:00 UTC.",
-            result.Stderr,
-            StringComparison.Ordinal);
+        Assert.Equal(
+            Lines(
+                "✓ Game        9N0000000000",
+                $"✓ Playtest    {PlaytestId}",
+                "  Description  Cleared",
+                "  Long description  x",
+                "  End         Nov 16, 2026 00:00 UTC",
+                "! Status      If published                Returns to draft; publish it again with 'xbox playtest publish'",
+                string.Empty,
+                $"✗ Confirm     Update playtest {PlaytestId}?  Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt."),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
+    [Fact]
+    public async Task Update_StartAlone_ShowsTheNewStart()
+    {
+        var handler = Handler(Created);
+
+        var result = await InvokeAsync(handler, "playtest", "update", PlaytestId, "--store-id", Store, "--start", "2026-12-01T17:30:00Z");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Start | Dec 1, 2026 17:30 UTC", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_WithConfirm_ShowsWhatItCreatesAndConfirmsWithoutAsking()
+    {
+        var handler = Handler(Created);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(
+            handler, "playtest", "create", "--store-id", Store, "--name", "Nod Arena alpha", "--start", "2026-12-04",
+            "--duration", "2w", "--confirm");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(handler.Requests);
+        Assert.StartsWith(
+            Lines(
+                "✓ Game        9N0000000000",
+                "✓ Playtest    Nod Arena alpha             New draft",
+                "  Window      Dec 4 → Dec 18, 2026        14 days · UTC",
+                "✓ Confirm     Create \"Nod Arena alpha\"?   --confirm"),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
+    [Fact]
+    public async Task Create_RendersWhatItCreatesBeforeAsking()
+    {
+        var handler = Handler(Created);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeAsync(
+            handler, "playtest", "create", "--store-id", Store, "--name", "Nod Arena alpha", "--start", "2026-12-04",
+            "--duration", "2w", "--audience-id", Audience, "--pc-package-id", "22222222-3333-4444-5555-666666666666");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Equal(
+            Lines(
+                "✓ Game        9N0000000000",
+                "✓ Playtest    Nod Arena alpha             New draft",
+                "  Window      Dec 4 → Dec 18, 2026        14 days · UTC",
+                $"  Audiences   {Audience}",
+                "  Packages    PC 22222222-3333-4444-5555-666666666666",
+                string.Empty,
+                "✗ Confirm     Create \"Nod Arena alpha\"?   Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt."),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
     private const string Audience = "1152921504606846976";
@@ -1501,8 +1602,8 @@ public class PlaytestCommandTests
     }
 
     [Theory]
-    [InlineData(new[] { Audience, OtherAudience }, $"audiences to {Audience}, {OtherAudience}.")]
-    [InlineData(new[] { "" }, "clear the audiences, so it can't be published until it has one.")]
+    [InlineData(new[] { Audience, OtherAudience }, $"Audiences | {Audience} · {OtherAudience}")]
+    [InlineData(new[] { "" }, "Audiences | None | It can't be published until it has one")]
     public async Task Update_PromptDescribesTheAudiences(string[] ids, string expected)
     {
         var handler = Handler(Created);
@@ -1512,7 +1613,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(expected, StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1527,7 +1628,7 @@ public class PlaytestCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
         Assert.Contains(
-            $"to 2026-11-02 00:00 UTC, for audiences {Audience}, {OtherAudience}.", result.Stderr, StringComparison.Ordinal);
+            $"Audiences | {Audience} · {OtherAudience}", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1562,7 +1663,10 @@ public class PlaytestCommandTests
         var result = await InvokeAsync(handler, [.. arguments, "--confirm"]);
 
         Assert.Equal(1, prompt.ExitCode);
-        Assert.Contains(": PC package to 22222222-3333-4444-5555-666666666666, remove the console package.", prompt.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            "Packages | PC 22222222-3333-4444-5555-666666666666 · Console removed",
+            StepRowText.Flat(prompt.Stderr),
+            StringComparison.Ordinal);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("""{"pcPackageId":"22222222-3333-4444-5555-666666666666","consolePackageId":""}""", Assert.Single(handler.Requests).Body);
     }
@@ -1603,6 +1707,20 @@ public class PlaytestCommandTests
         Assert.Contains("✓ Publish     Queued                      job job1", result.Stderr, StringComparison.Ordinal);
     }
 
+    // At a terminal that can redraw, the wait shows as a spinner, and the result names the playtest that went live.
+    [Fact]
+    public async Task Publish_AtATerminalThatCanRedraw_LeavesNoQueuedRow()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = Handler(WithStatus("Draft", "\"v7\""), Ready, Queued, WithStatus("Publishing", "\"v8\""), WithStatus("Live", "\"v9\""));
+
+        var result = await InvokeAsync(handler, "playtest", "publish", Playtest, "--store-id", Store, "--confirm");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.DoesNotMatch("Publish +Queued", result.Stderr);
+        Assert.Contains("● Live", result.Stdout, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Publish_Blocked_ListsEachCheckAndExplainsTheAgeRatingRule()
     {
@@ -1623,6 +1741,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
+        Assert.Contains($"  ID          {Playtest}", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("these checks failed", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Error: The game has no age ratings. (PlaytestMissingAgeRatings)", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("complete the age-rating questionnaire in Partner Center", result.Stderr, StringComparison.Ordinal);
@@ -1847,6 +1966,9 @@ public class PlaytestCommandTests
                 status,
                 startDate = "2026-12-04T00:00:00Z",
                 endDate = "2026-12-18T00:00:00Z",
+
+                // The service returns the link only for a published playtest.
+                shareUrl = status == "Live" ? "msxbox://playtest/?productId=9N0000000001" : null,
             },
             audiences = new { audienceIds = new[] { "1152921504606846976", "1152921504606846977" } },
             packages = new { packages = new[] { new { platform = "PC" }, new { platform = "Xbox" } } },
@@ -1860,12 +1982,11 @@ public class PlaytestCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
             Lines(
-                "· Game        9N0000000000                seller 1234567",
-                "✓ Playtest    First Look                  Draft · 2 audiences",
-                $"  ID          {Playtest}",
-                "  Window      Dec 4 → Dec 18, 2026        14 days · UTC",
+                "✓ Game        9N0000000000",
+                "✓ Playtest    First Look                  Draft · 2 audiences · Dec 4 → Dec 18, 2026 UTC",
                 "✓ Readiness   Passed                      XBOX services OK · Embargo date OK",
                 "✓ Confirm     Publish \"First Look\"?       --confirm",
+                "✓ Publish     Queued                      job job1",
                 string.Empty),
             TestEnvironment.WithoutEndpointWarnings(result.Stderr));
         Assert.Equal(
@@ -1874,8 +1995,105 @@ public class PlaytestCommandTests
                 "  Window      Dec 4 → Dec 18, 2026        14 days · UTC",
                 "  Audiences   2 audiences",
                 "  Packages    PC · Xbox",
-                $"  Playtest ID  {Playtest}"),
+                $"  ID          {Playtest}",
+                "  Share       msxbox://playtest/?productId=9N0000000001"),
             result.Stdout);
+    }
+
+    // A title from saved context is named, with where it came from, in the row that names the game.
+    [Fact]
+    public async Task Publish_WithASavedTitle_NamesTheGameAndTheTitlesSourceInOneRow()
+    {
+        var games = """{"games":[{"xboxTitleId":"1234ABCD","storeId":"9N0000000000","name":"Nod Arena"}]}""";
+        string Alpha(string status, string etag) => JsonSerializer.Serialize(new
+        {
+            details = new
+            {
+                playtestId = Playtest,
+                name = "Nod Arena alpha",
+                status,
+                startDate = "2026-12-04T00:00:00Z",
+                endDate = "2026-12-18T00:00:00Z",
+            },
+            audiences = new { audienceIds = new[] { "1152921504606846976", "1152921504606846977" } },
+            packages = new { packages = new[] { new { platform = "PC" }, new { platform = "XBOX" } } },
+            etag,
+        });
+        var handler = Handler(games, Alpha("Draft", "\"v1\""), ReadyWithChecks, Queued, Alpha("Publishing", "\"v2\""), Alpha("Live", "\"v3\""));
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+        var result = await InvokeWithSavedTitleAsync(handler, "1234ABCD", new StringReader("y\n"), "playtest", "publish", Playtest);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            Lines(
+                "✓ Game        Nod Arena                   title 1234ABCD (saved)",
+                "✓ Playtest    Nod Arena alpha             Draft · 2 audiences · Dec 4 → Dec 18, 2026 UTC",
+                "✓ Readiness   Passed                      XBOX services OK · Embargo date OK",
+                string.Empty,
+                "? Confirm     Publish \"Nod Arena alpha\"?  [y/N] ✓ Publish     Queued                      job job1",
+                string.Empty),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+        Assert.Equal(
+            Lines(
+                "● Live        Nod Arena alpha             Open to audiences",
+                "  Window      Dec 4 → Dec 18, 2026        14 days · UTC",
+                "  Audiences   2 audiences",
+                "  Packages    PC · XBOX",
+                $"  ID          {Playtest}"),
+            result.Stdout);
+    }
+
+    [Fact]
+    public async Task Publish_UnnamedGame_FallsBackToStoreIdAndAnnouncesDeferredContextOnLookupFailure()
+    {
+        var unnamedGame = JsonSerializer.Serialize(new
+        {
+            games = new[] { new { xboxTitleId = "1234ABCD", storeId = Store } },
+        });
+        string Payload(string status, string etag) => JsonSerializer.Serialize(new
+        {
+            details = new
+            {
+                playtestId = Playtest,
+                name = "Nod Arena alpha",
+                status,
+            },
+            etag,
+        });
+        var original = Environment.GetEnvironmentVariable("XBOX_TITLE_ID");
+        var originalProfile = Environment.GetEnvironmentVariable(ContextProfiles.EnvironmentVariable);
+        Environment.SetEnvironmentVariable("XBOX_TITLE_ID", "1234ABCD");
+        Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, null);
+        try
+        {
+            var handler = Handler(unnamedGame, Payload("Draft", "\"v1\""), Ready, Queued, Payload("Live", "\"v2\""));
+            using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+            var result = await InvokeAsync(handler, "playtest", "publish", Playtest, "--confirm");
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains(
+                $"✓ Game        {Store}                title 1234ABCD (XBOX_TITLE_ID)",
+                result.Stderr,
+                StringComparison.Ordinal);
+
+            // When game lookup fails on a mutation, the deferred context row is still announced.
+            var failedLookup = await InvokeAsync(Handler("""{"games":[]}"""), "playtest", "publish", Playtest, "--confirm");
+            Assert.Equal(1, failedLookup.ExitCode);
+            Assert.Contains("· Context     --title-id 1234ABCD         XBOX_TITLE_ID", failedLookup.Stderr, StringComparison.Ordinal);
+
+            // So it is when the command fails before the lookup, here for want of a seller.
+            var noSeller = await InvokeWithoutSellerAsync(Handler(), "playtest", "publish", Playtest, "--confirm");
+            Assert.Equal(1, noSeller.ExitCode);
+            Assert.Contains("· Context     --title-id 1234ABCD         XBOX_TITLE_ID", noSeller.Stderr, StringComparison.Ordinal);
+            Assert.Contains("No seller-id is set", noSeller.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XBOX_TITLE_ID", original);
+            Environment.SetEnvironmentVariable(ContextProfiles.EnvironmentVariable, originalProfile);
+        }
     }
 
     private const string ThirdPlaytest = "33333333-4444-5555-6666-777777777777";
@@ -1894,7 +2112,7 @@ public class PlaytestCommandTests
     [Theory]
     [InlineData("Second Look")]
     [InlineData("  second look ")]
-    public async Task Publish_ByName_FindsThePlaytestAndShowsItsIdBeforeConfirming(string name)
+    public async Task Publish_ByName_FindsThePlaytestAndShowsItsIdInTheResult(string name)
     {
         var second = JsonSerializer.Serialize(new { details = new { playtestId = ThirdPlaytest, name = "Second Look", status = "Draft" }, etag = "\"v1\"" });
         var live = second.Replace("Draft", "Live", StringComparison.Ordinal).Replace("v1", "v2", StringComparison.Ordinal);
@@ -1907,14 +2125,48 @@ public class PlaytestCommandTests
         Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{ThirdPlaytest}", handler.Requests[1].RequestUri!.AbsolutePath);
         Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{ThirdPlaytest}/publish", handler.Requests[3].RequestUri!.AbsolutePath);
-        Assert.StartsWith(
+        Assert.Equal(
             Lines(
-                "· Game        9N0000000000                seller 1234567",
+                "✓ Game        9N0000000000",
                 "✓ Playtest    Second Look                 Draft",
-                $"  ID          {ThirdPlaytest}",
                 "✓ Readiness   Passed",
-                "✓ Confirm     Publish \"Second Look\"?      --confirm"),
+                "✓ Confirm     Publish \"Second Look\"?      --confirm",
+                "✓ Publish     Queued                      job job1",
+                string.Empty),
             TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+        Assert.Contains($"  ID          {ThirdPlaytest}", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("2026-12-04T14:00:00Z", "2026-12-04T18:00:00Z", "Dec 4 14:00 → Dec 4, 2026 18:00 UTC")]
+    [InlineData("2026-12-04T14:00:00Z", null, "2026-12-04T14:00:00Z → -")]
+    public async Task Publish_WindowSummary_ShowsTimesAndUtcOnlyWhenBothDatesParse(string? startDate, string? endDate, string expectedWindow)
+    {
+        var draft = JsonSerializer.Serialize(new
+        {
+            details = new
+            {
+                playtestId = Playtest,
+                name = "Nod Arena alpha",
+                status = "Draft",
+                startDate,
+                endDate,
+            },
+            audiences = new { audienceIds = new[] { "1152921504606846976" } },
+            etag = "\"v1\"",
+        });
+        var handler = Handler(draft, Ready);
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 120));
+
+        var result = await InvokeAsync(
+            handler, interactive: true, new StringReader("n\n"), CancellationToken.None,
+            "playtest", "publish", Playtest, "--store-id", Store);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            $"✓ Playtest    Nod Arena alpha             Draft · 1 audience · {expectedWindow}",
+            result.Stderr,
+            StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1983,7 +2235,8 @@ public class PlaytestCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Contains(
-            $"Updating playtest \"Second Look\" ({ThirdPlaytest}) of game 9N0000000000", result.Stderr, StringComparison.Ordinal);
+            $"✓ Playtest | Second Look | {ThirdPlaytest}", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
+        Assert.Contains("Update \"Second Look\"?", result.Stderr, StringComparison.Ordinal);
     }
 
     private static string Lines(params string[] lines) =>
@@ -2134,6 +2387,7 @@ public class PlaytestCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Contains("without a usable etag", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"  ID          {Playtest}", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -2308,6 +2562,7 @@ public class PlaytestCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Check its status with 'xbox playtest get'.", result.Stderr, StringComparison.Ordinal);
         Assert.Matches("Status +HTTP 409", result.Stderr);
+        Assert.Contains($"  ID          {Playtest}", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -2417,13 +2672,40 @@ public class PlaytestCommandTests
         TextReader? input,
         CancellationToken cancellationToken,
         params string[] arguments) =>
-        await InvokeAsync(handler, dependencies, input, capturedStderr: null, cancellationToken, arguments);
+        await InvokeAsync(handler, dependencies, input, capturedStderr: null, savedTitleId: null, passSeller: true, cancellationToken, arguments);
+
+    // Runs without --seller-id, so the seller comes from the environment or saved context, or is missing.
+    private static Task<CapturedInvocation> InvokeWithoutSellerAsync(HttpMessageHandler handler, params string[] arguments) =>
+        InvokeAsync(
+            handler,
+            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => false }),
+            input: null,
+            capturedStderr: null,
+            savedTitleId: null,
+            passSeller: false,
+            CancellationToken.None,
+            arguments);
+
+    // Runs at a terminal, answering with input, with savedTitleId saved as the title in context.
+    private static Task<CapturedInvocation> InvokeWithSavedTitleAsync(
+        HttpMessageHandler handler, string savedTitleId, TextReader input, params string[] arguments) =>
+        InvokeAsync(
+            handler,
+            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => true }),
+            input,
+            capturedStderr: null,
+            savedTitleId,
+            passSeller: true,
+            CancellationToken.None,
+            arguments);
 
     private static async Task<CapturedInvocation> InvokeAsync(
         HttpMessageHandler handler,
         XboxPartnerJobDependencies dependencies,
         TextReader? input,
         StringWriter? capturedStderr,
+        string? savedTitleId,
+        bool passSeller,
         CancellationToken cancellationToken,
         params string[] arguments)
     {
@@ -2432,7 +2714,12 @@ public class PlaytestCommandTests
         var root = Program.BuildRootCommand(playtestCommandFactory: () => PlaytestCommandFactory.Create(
             configuration => new XboxPartnerClient(configuration, httpClient, auth.Object),
             dependencies));
-        var args = new List<string>(arguments) { "--base-url", "https://gateway.example", "--seller-id", "1234567" };
+        var args = new List<string>(arguments) { "--base-url", "https://gateway.example" };
+        if (passSeller)
+        {
+            args.AddRange(["--seller-id", "1234567"]);
+        }
+
 
         var oldOut = Console.Out;
         var oldError = Console.Error;
@@ -2449,7 +2736,14 @@ public class PlaytestCommandTests
             }
 
             ContextResolver.ReadIdentityAsync = _ => SignedInIdentity.FromCacheAsync(auth.Object, CancellationToken.None);
-            ContextStore.DefaultDirectory = () => Path.Combine(Path.GetTempPath(), $"playtest-tests-{Guid.NewGuid():N}");
+            var contextDirectory = Path.Combine(Path.GetTempPath(), $"playtest-tests-{Guid.NewGuid():N}");
+            ContextStore.DefaultDirectory = () => contextDirectory;
+            if (savedTitleId is not null)
+            {
+                var identity = await SignedInIdentity.FromCacheAsync(auth.Object, CancellationToken.None);
+                await new ContextStore().UpdateAsync(identity!, [new ContextChange("title-id", "https://gateway.example", savedTitleId)]);
+            }
+
             var parseResult = await Program.ResolveContextAsync(
                 root.Parse(args.ToArray(), Program.NoResponseFileConfig), args);
             var exitCode = parseResult is null ? 1 : await parseResult.InvokeAsync(cancellationToken: cancellationToken);

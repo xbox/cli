@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -263,6 +264,52 @@ public class GetDocumentsCommandTests
             Assert.Contains("draft", stdout.ToString(), StringComparison.Ordinal);
             Assert.Contains("2", stdout.ToString(), StringComparison.Ordinal);
             Assert.Empty(stderr.ToString());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_Verbose_SetsTheResultApartFromTheTarget()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"XboxDevCLI-{Guid.NewGuid():N}");
+        try
+        {
+            byte[] content = CreateZipArchive(("nsal.xml", "<ServiceNsal />"));
+            using var response = CreateResponse(content, "\"etag-value\"", 42, "working");
+            response.Headers.Add("X-XboxPartner-Seller-Id", "12345");
+            using var client = CreateClient(new MockHttpMessageHandler(response));
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+
+            int exitCode = await GetDocumentsCommandFactory.RunAsync(
+                client,
+                12345,
+                new XboxLiveGetDocumentsRequest(
+                    "sandbox",
+                    Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                    "XDKS.1",
+                    "working",
+                    null,
+                    []),
+                directory,
+                OutputOptions.TerminalOutput(TerminalView.Json),
+                stdout,
+                stderr,
+                CancellationToken.None,
+                verbose: true);
+
+            Assert.Equal(0, exitCode);
+            Assert.Equal(
+                "· Target      SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  seller 12345" + Environment.NewLine + Environment.NewLine,
+                stderr.ToString());
+            Assert.StartsWith("↓ Downloaded  Draft version 42", stdout.ToString(), StringComparison.Ordinal);
         }
         finally
         {

@@ -8,6 +8,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -36,7 +37,7 @@ public class DestructiveOperationGuardTests
 
             Assert.Equal(1, result);
             var stderr = errorWriter.ToString();
-            Assert.Contains("destructive", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Can't be undone", stderr, StringComparison.Ordinal);
         }
         finally
         {
@@ -66,7 +67,7 @@ public class DestructiveOperationGuardTests
 
             Assert.Equal(1, result);
             var stderr = errorWriter.ToString();
-            Assert.Contains("destructive", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Can't be undone", stderr, StringComparison.Ordinal);
         }
         finally
         {
@@ -106,8 +107,8 @@ public class DestructiveOperationGuardTests
             // than the destructive guard — proving the confirm flag passed through correctly.
             Assert.Equal(1, result);
             var stderr = errorWriter.ToString();
-            Assert.DoesNotContain("destructive", stderr, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("--confirm", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("✓ Confirm     DeleteTitle on ABC123?      --confirm", stderr, StringComparison.Ordinal);
+            Assert.DoesNotContain("Not confirmed", stderr, StringComparison.Ordinal);
             Assert.Contains("Request failed", stderr, StringComparison.Ordinal);
         }
         finally
@@ -140,7 +141,7 @@ public class DestructiveOperationGuardTests
 
             Assert.Equal(1, result);
             var stderr = errorWriter.ToString();
-            Assert.Contains("destructive", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Can't be undone", stderr, StringComparison.Ordinal);
         }
         finally
         {
@@ -171,7 +172,7 @@ public class DestructiveOperationGuardTests
 
             Assert.Equal(1, result);
             var stderr = errorWriter.ToString();
-            Assert.Contains("destructive", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Can't be undone", stderr, StringComparison.Ordinal);
         }
         finally
         {
@@ -223,12 +224,12 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox context set playfab-title-id <value>'.", result.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("Destructive", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Can't be undone", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(apiPath, result.Stderr, StringComparison.Ordinal);
         Assert.Null(handler.LastRequest);
     }
 
-    /// <summary>With <c>--confirm</c>, a destructive command sends its request.</summary>
+    /// <summary>With <c>--confirm</c>, a destructive command shows what it changes, without a blank line or a question, and sends its request.</summary>
     [Theory]
     [MemberData(nameof(DestructiveCommands))]
     public async Task Confirmed_SendsTheRequest(string[] command, string apiPath)
@@ -239,7 +240,9 @@ public class DestructiveOperationGuardTests
             handler, [.. command, "--confirm", "--playfab-title-id", "ABC12"]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.DoesNotContain("Destructive", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(
+            $@"! Destructive  {apiPath} +Can't be undone\r?\n✓ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +--confirm",
+            result.Stderr);
         Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
     }
 
@@ -257,8 +260,28 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("✗ Confirm     Not confirmed", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches($@"(\r?\n){{2}}✗ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +Not confirmed", result.Stderr);
         Assert.Empty(result.Stdout);
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>
+    /// The confirmation names the title a request goes to, but not for a studio operation, which
+    /// isn't scoped to one even when the command line names a title.
+    /// </summary>
+    [Theory]
+    [InlineData("/MultiplayerServer/DeleteBuild", true)]
+    [InlineData("/Studio/DeleteServicePrincipalAccess", false)]
+    public async Task Unconfirmed_NamesTheTitleUnlessTheOperationIsTheStudios(string apiPath, bool namesTitle)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler, ["playfab", "api", apiPath, "--body", "{}", "--playfab-title-id", "ABC12"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(namesTitle, result.Stderr.Contains("Title       ABC12", StringComparison.Ordinal));
         Assert.Null(handler.LastRequest);
     }
 
@@ -287,7 +310,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("✗ Confirm     Not confirmed", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches($@"✗ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +Not confirmed", result.Stderr);
         Assert.Contains("--confirm", result.Stderr, StringComparison.Ordinal);
         Assert.Equal(0, reads);
         Assert.Null(handler.LastRequest);
@@ -368,6 +391,32 @@ public class DestructiveOperationGuardTests
             ],
             result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.Empty(result.Stdout);
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>
+    /// Rolling over registry credentials names nothing but the title, so a title from saved context
+    /// is refused the same way, even with <c>--confirm</c>.
+    /// </summary>
+    [Fact]
+    public async Task CredentialsRollover_RefusesASavedTitleAndSaysWhatToRun()
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "mps", "container-registry", "credentials", "rollover", "--confirm"],
+            savedTitle: "ABC12");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                "· Context     --playfab-title-id ABC12    saved context",
+                "✗ Error       '/MultiplayerServer/RolloverContainerRegistryCredentials' acts on playfab-title-id ABC12, which comes from saved context.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                "                xbox playfab mps container-registry credentials rollover --confirm --playfab-title-id ABC12",
+            ],
+            result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.Null(handler.LastRequest);
     }
 
@@ -459,7 +508,15 @@ public class DestructiveOperationGuardTests
             environmentTitle: "ENV12");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Empty(result.Stderr);
+        Assert.Equal(
+            string.Join(
+                Environment.NewLine,
+                "✓ Title       ABC12",
+                "! Destructive  /Admin/DeleteTitle          Can't be undone",
+                "✓ Confirm     DeleteTitle on ABC12?       --confirm",
+                "",
+                ""),
+            result.Stderr);
         Assert.Equal("/Admin/DeleteTitle", handler.LastRequest!.RequestUri!.AbsolutePath);
     }
 
@@ -482,9 +539,16 @@ public class DestructiveOperationGuardTests
             environmentTitle: fromVariable ? "ABC12" : null);
 
         Assert.Equal(0, result.ExitCode);
+        var operation = DestructiveOperations.GetOperationName(apiPath);
         Assert.Equal(
-            $"· Context     --playfab-title-id ABC12    {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}"
-            + Environment.NewLine,
+            string.Join(
+                Environment.NewLine,
+                $"· Context     --playfab-title-id ABC12    {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}",
+                "✓ Title       ABC12",
+                $"! Destructive  {apiPath,-26}  Can't be undone",
+                $"✓ Confirm     {operation + " on ABC12?",-26}  --confirm",
+                "",
+                ""),
             result.Stderr);
         Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
     }
@@ -528,6 +592,48 @@ public class DestructiveOperationGuardTests
             Program.NoResponseFileConfig);
         Assert.Empty(retry.Errors);
         Assert.Equal("ABC12", retry.GetSharedValue(Program.PlayFabTitleIdOption));
+    }
+
+    /// <summary>
+    /// <c>playfab api</c> treats a policy overwrite set in the body as <c>api-policy set --overwrite</c>
+    /// does: it needs the title on the command line and <c>--confirm</c>, and asks to replace the
+    /// policy. Appending needs neither.
+    /// </summary>
+    [Theory]
+    [InlineData(
+        true,
+        false,
+        "ABC12",
+        1,
+        "'/Admin/UpdatePolicy' with OverwritePolicy in the body acts on playfab-title-id ABC12, which comes from saved context. "
+            + "The target of a destructive operation must be named on the command line. To proceed, run: "
+            + "xbox playfab api /Admin/UpdatePolicy --body <body> --playfab-title-id ABC12")]
+    [InlineData(true, false, null, 1, "Confirm Replace the API policy on ABC12? Not confirmed Run again with --confirm")]
+    [InlineData(true, true, null, 0, null)]
+    [InlineData(false, false, "ABC12", 0, null)]
+    public async Task PlayFabApiPolicyOverwriteInTheBody_NeedsTheTitleAndConfirm(
+        bool overwrite, bool confirm, string? savedTitle, int expectedExit, string? expectedError)
+    {
+        var handler = SuccessHandler();
+        string body = $$"""{"PolicyName":"ApiPolicy","PolicyVersion":3,"OverwritePolicy":{{(overwrite ? "true" : "false")}},"Statements":[]}""";
+        string[] args = ["playfab", "api", "/Admin/UpdatePolicy", "--body", body];
+        args = savedTitle is null ? [.. args, "--playfab-title-id", "ABC12"] : args;
+
+        var result = await InvokeWithClientSeamAsync(handler, confirm ? [.. args, "--confirm"] : args, savedTitle: savedTitle);
+
+        Assert.Equal(expectedExit, result.ExitCode);
+        if (expectedError is null)
+        {
+            Assert.NotNull(handler.LastRequest);
+        }
+        else
+        {
+            Assert.Contains(
+                expectedError,
+                string.Join(' ', result.Stderr.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)),
+                StringComparison.Ordinal);
+            Assert.Null(handler.LastRequest);
+        }
     }
 
     /// <summary>
@@ -621,7 +727,7 @@ public class DestructiveOperationGuardTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
             $"· Context     --playfab-title-id ABC12    {(fromVariable ? "XBOX_PLAYFAB_TITLE_ID" : "saved context")}"
-            + Environment.NewLine,
+            + Environment.NewLine + Environment.NewLine,
             result.Stderr);
         Assert.Equal("/Admin/UpdatePolicy", handler.LastRequest!.RequestUri!.AbsolutePath);
         using var body = JsonDocument.Parse(handler.LastRequestBody!);
@@ -645,7 +751,7 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Matches(@"^✓ Deleted +save\.json +1 file\r?\n$", result.Stderr);
+        Assert.Matches(@"--confirm\r?\n\r?\n● Deleted +save\.json +1 file\r?\n$", result.Stderr);
     }
 
     /// <summary>
@@ -670,6 +776,44 @@ public class DestructiveOperationGuardTests
             stderr.ToString());
         Assert.Null(handler.LastRequest);
     }
+
+    /// <summary>
+    /// The prompt shows the title and what the command line named, then the operation and that it
+    /// can't be undone, then asks by the operation and title.
+    /// </summary>
+    [Fact]
+    public async Task Prompt_ShowsWhatItChangesThenTheOperationThenAsks()
+    {
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        var terminal = new TerminalPrompt(
+            () => true, () => "yes", (_, _) => throw new InvalidOperationException("Must not read a secret."));
+
+        var result = await InvokeWithClientSeamAsync(
+            SuccessHandler(),
+            ["playfab", "mps", "container-image", "untag", "--image", "nod-arena-server", "--tag", "1.0.2", "--playfab-title-id", "ABC123"],
+            prompt: terminal);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            string.Join(
+                Environment.NewLine,
+                "✓ Title       ABC123",
+                "✓ Image name  nod-arena-server",
+                "✓ Tag         1.0.2",
+                "! Destructive  /MultiplayerServer/UntagContainerImage  Can't be undone",
+                "",
+                "? Confirm     UntagContainerImage on ABC123?  [yes/N] ",
+                ""),
+            result.Stderr);
+    }
+
+    [Theory]
+    [InlineData("ImageName", "Image name")]
+    [InlineData("BuildId", "Build ID")]
+    [InlineData("VmId", "VM ID")]
+    [InlineData("Tag", "Tag")]
+    public void FieldLabel_ReadsAsWords(string field, string label) =>
+        Assert.Equal(label, Program.FieldLabel(field));
 
     private static MockHttpMessageHandler SuccessHandler() =>
         new(new HttpResponseMessage(HttpStatusCode.OK)

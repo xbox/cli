@@ -100,7 +100,7 @@ whatever `--output` is. `--verbose` adds the response body. A failure exits `1`.
 | --- | --- |
 | HTTP 401 | Sign in again with `xbox auth login`. |
 | HTTP 403, `package_permission_denied` | You don't have Packages Read permission on the game for this seller. Ask a manager of the Partner Center account for the Developer role, or pass `--seller-id` if the game belongs to another seller. |
-| HTTP 403, `identity_override_not_authorized` | You don't belong to that seller. Check the seller, and find yours with `xbox seller list`. |
+| HTTP 403, `identity_override_not_authorized` | Your account can't use that seller. Check the seller, and find yours with `xbox seller list`. |
 | HTTP 400, `seller_selection_required` | You belong to several sellers. Pass `--seller-id`. |
 | HTTP 404, `game_not_found` | The seller has no game with that Store ID. Check `--store-id` and `--seller-id`. |
 
@@ -108,6 +108,6 @@ whatever `--output` is. `--verbose` adds the response body. A failure exits `1`.
 
 ```bash
 xbox package list --store-id 9N0000000000
-xbox package list --title-id 1234ABCD --seller-id 1234567 --output table
+xbox package list --title-id 1234ABCD --output table
 xbox package get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
 ```

@@ -27,7 +27,7 @@ internal static class CompletionCommandFactory
     {
         var shellArgument = new Argument<string>("shell")
         {
-            Description = "The shell to print a script for: bash, zsh, fish, or powershell.",
+            Description = "Shell to print a script for: bash, zsh, fish, or powershell.",
         };
         shellArgument.AcceptOnlyFromAmong([.. Scripts.Keys]);
 
@@ -36,25 +36,17 @@ internal static class CompletionCommandFactory
         command.WithMetadata(new CommandMetadata(
             Category: HelpCategory.Support,
             Safety: CommandSafety.ReadOnly,
-            Scope: "Your shell. Makes no network request and needs no sign-in.",
+            WritesText: true,
+            Details:
+                "Printing the script doesn't turn completion on: load it from your shell's startup file, as the " +
+                "docs page shows.",
             Output:
-                "The script on stdout. It completes commands, options, and values from a fixed "
-                + "list, such as --output formats and context keys. --output json doesn't change "
-                + "it, and --output table is refused.",
+                "The script, which completes commands, options, and fixed values such as --output formats " +
+                "and context keys.",
             Examples:
             [
-                "xbox completion bash",
-                "xbox completion zsh",
-                "xbox completion fish",
-                "xbox completion powershell",
-            ],
-            LearnMore:
-            [
-                "To enable it, add the line for your shell to its startup file:",
-                "  Bash, in ~/.bashrc: eval \"$(xbox completion bash)\"",
-                "  Zsh, in ~/.zshrc after compinit: source <(xbox completion zsh)",
-                "  fish, in config.fish: xbox completion fish | source",
-                "  PowerShell, in $PROFILE: xbox completion powershell | Out-String | Invoke-Expression",
+                new("Print the script for Bash", "xbox completion bash"),
+                new("Print the script for PowerShell", "xbox completion powershell"),
             ],
             Terminal: TerminalView.Rendered));
         command.SetAction(parseResult =>

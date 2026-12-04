@@ -134,6 +134,8 @@ writes the binding as soon as the bind or unbind starts; check it later with `bi
 | `4` | The bind or unbind started, but the wait ended before it finished. Check it with the `binding get` command that stderr shows. |
 | `130` | You pressed Ctrl+C at the confirmation prompt. Nothing changed. |
 
+On exit 1, 3, or 4, stdout is empty.
+
 ## Errors
 
 A refused request exits `1` and writes its error to stderr, as [Errors](../xbl.md#errors)

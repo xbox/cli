@@ -30,13 +30,14 @@ internal static partial class XboxPartnerGameResolver
     {
         var storeId = new Option<string?>("--store-id")
         {
-            Description = $"The game's Store ID. {StoreIdFormat} Use this or --title-id.",
+            Description = "The game's Store ID, such as 9N0000000000, instead of --title-id.",
+            HelpName = "id",
         };
         storeId.Validators.Add(ValidateStoreId);
         var titleId = XboxPartnerCommandSupport.CreateTitleIdOption(
-            "The game's XBOX title ID, not its PlayFab title ID. Resolved to its Store ID "
-                + "with the same lookup as 'xbox game get'. Use this or --store-id.",
-            result => result.GetResult(storeId) is not { Implicit: false });
+            "The game's XBOX title ID, such as 1234ABCD, instead of --store-id.",
+            result => result.GetResult(storeId) is not { Implicit: false },
+            announcedByCommand: true);
         return new GameOptions(storeId, titleId);
     }
 
@@ -78,21 +79,29 @@ internal static partial class XboxPartnerGameResolver
             + (name is null ? "." : $" (\"{XboxPartnerCommandSupport.ForTerminal(name)}\").");
         if (CommandMetadataRegistry.IsMutation(result.CommandResult.Command))
         {
-            StepLog.Start().Write(StatusRow.Info(
-                "Game",
-                found,
-                Line.Join([
-                    name is null ? null : Line.Plain(name),
-                    Line.Plain($"title {titleId}"),
-                    Line.Plain($"seller {sellerId}"),
-                ])));
-        }
-        else
-        {
-            Program.WriteVerbose(result.GetValue(Program.VerboseOption), () => line);
+            var source = ContextResolver.GetContextSource(result, game.TitleId);
+            var titleDetail = source is null ? $"title {titleId}" : $"title {titleId} ({source})";
+            StepLog.Start().Write(StatusRow.Done("Game", name ?? found, titleDetail));
         }
 
+        Program.WriteVerbose(result.GetValue(Program.VerboseOption), () => line);
+
         return found;
+    }
+
+    /// <summary>
+    /// Writes the <c>Context</c> row for a title filled in from context that the <c>Game</c> row would have
+    /// named, for a change that fails before <see cref="ResolveStoreIdAsync"/> writes that row, so the
+    /// title's source is still shown.
+    /// </summary>
+    internal static void WriteUnannouncedTitle(ParseResult result, GameOptions game)
+    {
+        if (ContextResolver.GetDeferredOrigin(result, game.TitleId) is { } origin
+            && result.GetValue(game.TitleId) is { } value
+            && XboxTitleId.TryNormalize(value, out var titleId))
+        {
+            StepLog.Start().Write(StatusRow.Info("Context", $"--title-id {titleId}", origin));
+        }
     }
 
     /// <summary>

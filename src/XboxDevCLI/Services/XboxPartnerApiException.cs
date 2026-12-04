@@ -14,7 +14,8 @@ internal sealed class XboxPartnerApiException : Exception
         Uri requestUri,
         string? correlationId = null,
         TimeSpan? retryAfter = null,
-        Exception? innerException = null)
+        Exception? innerException = null,
+        string? sellerId = null)
         : base(
             $"The request failed with HTTP {(int)statusCode}"
             + (string.IsNullOrWhiteSpace(reasonPhrase) ? "." : $" ({reasonPhrase}).")
@@ -28,6 +29,7 @@ internal sealed class XboxPartnerApiException : Exception
         RequestUri = requestUri;
         CorrelationId = correlationId;
         RetryAfter = retryAfter;
+        SellerId = sellerId;
     }
 
     public HttpStatusCode StatusCode { get; }
@@ -42,4 +44,7 @@ internal sealed class XboxPartnerApiException : Exception
 
     /// <summary>How long the error response's <c>Retry-After</c> header asks the caller to wait, if it sent one.</summary>
     public TimeSpan? RetryAfter { get; }
+
+    /// <summary>The seller the request named in its seller header, if it named one.</summary>
+    public string? SellerId { get; }
 }

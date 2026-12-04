@@ -125,7 +125,7 @@ internal static class CommandErrorBoundary
     /// Runs a command's own action after the invocation is prepared, which <c>Program.Main</c> has
     /// usually done already, reporting expected failures from either.
     /// </summary>
-    private sealed class PreparingAction(CommandLineAction inner) : AsynchronousCommandLineAction
+    internal sealed class PreparingAction(CommandLineAction inner) : AsynchronousCommandLineAction
     {
         public override async Task<int> InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken = default)
         {

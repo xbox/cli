@@ -160,7 +160,7 @@ XBOX services configuration, and the seller's test accounts:
 
 - One downloads the sandbox's documents and saves them unchanged. XBOX services store nothing for a
   save that changes nothing, and the test checks that.
-- One creates a private draft playtest of the game, changes its description, and deletes it. The
+- One creates a draft playtest of the game, changes its description, and deletes it. The
   playtest is named `XboxDevCLI e2e lifecycle` and the UTC time it was made, has no audiences, and
   is never published. Before it creates one, the test deletes the game's drafts with that name that
   are more than an hour old, which a run that stopped early can leave, and fails if it can't delete

@@ -140,7 +140,8 @@ maintained.
   `src/XboxDevCLI/PlayFab/Generated/PlayFabApiMetadata.cs`. Verify the exact path, request
   type, and response type; never invent an endpoint or infer a capability.
 - Ship the read path (`Get`, `List`, `Search`) before anything that changes production.
-- `Delete*` and `Shutdown*` operations require `--confirm` (`--yes`, `-y`) and fail closed
+- `Delete*` and `Shutdown*` operations, and the few others `DestructiveOperations` names, such as
+  `UntagContainerImage`, require `--confirm` (`--yes`, `-y`) and fail closed
   in `PlayFabApiClient.CallApiAsync`, which throws `DestructiveOperationNotConfirmedException`
   unless `confirmedDestructive: true` reaches it. Every destructive call path must thread
   confirmation through. `ContextResolver` also refuses an operation whose direct target is
@@ -155,7 +156,7 @@ maintained.
   as that JSON document.
 - Show progress for a long operation with `ProgressLine` in `src/XboxDevCLI/Output/`, which
   draws on stderr only when it's a terminal, and erases itself when disposed. A command that
-  reads every page of a list uses `ListProgress`, and adds `ListProgress.HelpOutput` to its Help.
+  reads every page of a list uses `ListProgress`.
   A command that waits on a request with no partial results uses `RequestProgress`.
 - Ask questions only through `TerminalPrompt` in `src/XboxDevCLI/Presentation/`, from the
   command's dependencies. It asks only when stdin and stderr are a terminal and `--no-input`
@@ -169,9 +170,11 @@ maintained.
   cancellation reach `CommandErrorBoundary`, which exits 130 and writes nothing, and tell it
   apart from a timeout with `when (!cancellationToken.IsCancellationRequested)`. Say nothing
   changed only when the request wasn't sent; after it might have been, never resubmit, and
-  print a read-only check and the correlation ID. Keep each command's documented exit codes,
+  print a read-only check and the correlation ID. Don't change a command's documented exit codes,
   listed in [Exit codes](docs/commands.md#exit-codes) and
-  [Safety](docs/safety.md#an-interrupted-write-reports-that-its-outcome-is-unknown).
+  [Safety](docs/safety.md#an-interrupted-write-reports-that-its-outcome-is-unknown), as a
+  side effect of other work. Before 1.0, a needed change can be made on purpose, with its Help,
+  docs, and tests.
   `CtrlCConsistencyTests` and `TerminalPromptTests` show the tests to add.
 - Static offline data belongs in `src/XboxDevCLI/Resources/` as an `EmbeddedResource`.
 
@@ -333,7 +336,7 @@ placeholder identifiers, never values copied from a real title, account, or resp
   | PlayFab title player account ID | `TITLEPLAYER123` |
   | PlayFab GUID ID, such as a build, session, experiment, or catalog item ID | `11111111-2222-3333-4444-555555555555`, counting up (`22222222-3333-4444-5555-666666666666`) when an example needs more than one |
   | Economy operation token | `OPERATIONTOKEN123` |
-  | Seller ID | `1234567` |
+  | Seller ID | `1234567`, or `<SELLER_ID>` where the reader saves their own seller |
   | Audience ID | `1152921504606846976` |
   | XBOX title ID | `1234ABCD` |
   | SCID | `aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee` |
@@ -341,6 +344,10 @@ placeholder identifiers, never values copied from a real title, account, or resp
   | Product ID | `00000000000000000042` |
   | Microsoft account (MSA) app ID | `0000000040ABCDEF` |
   | Sandbox | `XDKS.1`, `ABCDEF.1`, `TESTSB.42`, or `RETAIL` |
+
+Readers copy examples, so an example that only reads leaves out `--seller-id` and uses the
+seller the reader saved. An example that changes something passes `--seller-id 1234567`, so it
+names its target.
 
 Keep a placeholder's format, length, and casing when it matters to the test, such as a
 display width or a case-sensitive sandbox name.

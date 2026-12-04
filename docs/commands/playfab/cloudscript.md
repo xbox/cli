@@ -9,8 +9,8 @@ The `playfab cloudscript` command family is Experimental. Its CLI interface migh
 or be removed based on feedback.
 
 Manage Classic CloudScript, the JavaScript that PlayFab hosts, with `classic`, and the Azure
-Functions that CloudScript calls, with `function`. None of these commands ask before they
-run.
+Functions that CloudScript calls, with `function`. Only `function unregister` asks before it
+runs. See [Safety and destructive operations](../../safety.md).
 
 ## `playfab cloudscript classic`
 

@@ -94,7 +94,7 @@ internal sealed partial class XboxPartnerClient
             null,
             cancellationToken);
 
-    /// <summary>Creates a private draft playtest and returns the gateway's response.</summary>
+    /// <summary>Creates a draft playtest and returns the gateway's response.</summary>
     /// <remarks>
     /// <paramref name="idempotencyKey"/> is sent as <c>Idempotency-Key</c>, so a repeat with the same key
     /// returns the playtest the first request created. The request is sent once and never retried.

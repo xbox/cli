@@ -949,19 +949,19 @@ public sealed class ConfigStatusCommandTests
     }
 
     [Theory]
-    [InlineData("XDKS.1", null, "Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --scid " + ScidText + " --sandbox-id XDKS.1 --profile staging' to publish it.")]
-    [InlineData("all", null, "Saved to the title draft. Not published yet. Run 'xbox xbl config status --scope title --scid " + ScidText + " --profile staging' to see where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.")]
-    [InlineData("HIDDEN", null, "Saved to the HIDDEN draft. Not published yet. Run 'xbox xbl config download --scid " + ScidText + " --sandbox-id HIDDEN --view draft --dest <directory> --profile staging' to check it.")]
-    [InlineData(null, 1234567L, "Saved to the account draft. Not published yet. Run 'xbox xbl config publish --scope account --seller-id 1234567 --profile staging' to publish it.")]
-    public void Save_EndsBySayingWhereTheDocumentsWent(string? sandbox, long? sellerId, string expected) =>
+    [InlineData("XDKS.1", null, "xbox xbl config publish --scid " + ScidText + " --sandbox-id XDKS.1 --profile staging", null)]
+    [InlineData("all", null, "xbox xbl config status --scope title --scid " + ScidText + " --profile staging", "It shows where each document goes live. dataplatformconfig, titlepriv, and nsal go live with each sandbox's own publish, so check them with --sandbox-id <sandbox>.")]
+    [InlineData("HIDDEN", null, "xbox xbl config download --scid " + ScidText + " --sandbox-id HIDDEN --view draft --dest <directory> --profile staging", "A publish to HIDDEN takes the title-wide draft in ALL, not HIDDEN's own.")]
+    [InlineData(null, 1234567L, "xbox xbl config publish --scope account --seller-id 1234567 --profile staging", null)]
+    public void Save_EndsWithWhatToRunNext(string? sandbox, long? sellerId, string command, string? note) =>
         Assert.Equal(
-            expected,
+            new ChangeSteps.NextStep(command, note),
             CommitDocumentsCommandFactory.DescribeSaved(" --profile staging", sellerId, sandbox is null ? null : Scid, sandbox));
 
     [Fact]
     public void Save_ByTitleSuggestsPublishingByTitle() =>
         Assert.Equal(
-            "Saved to the XDKS.1 draft. Not published yet. Run 'xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1' to publish it.",
+            new ChangeSteps.NextStep("xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1"),
             CommitDocumentsCommandFactory.DescribeSaved("", null, null, "XDKS.1", "1234ABCD"));
 
     /// <summary>

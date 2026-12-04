@@ -11,6 +11,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -121,7 +122,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Empty(run.Stdout);
-        AssertRow(run.Stderr, "✓ Uploaded", "news/today.json", $"json · {content.Length} bytes");
+        AssertRow(run.Stderr, "↑ Uploaded", "news/today.json", $"json · {content.Length} bytes");
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Put, request.Method);
         Assert.Equal(
@@ -165,7 +166,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         AssertRow(run.Stderr, "· Upload", "stdin", "to maps/nod_arena.bin");
-        AssertRow(run.Stderr, "✓ Uploaded", "maps/nod_arena.bin", $"binary · {content.Length:N0} bytes");
+        AssertRow(run.Stderr, "↑ Uploaded", "maps/nod_arena.bin", $"binary · {content.Length:N0} bytes");
         Assert.Equal(content, Assert.Single(handler.Requests).Body);
     }
 
@@ -235,14 +236,14 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains(
-            $"· Target | SCID {Scid} | seller 1234567 (only authorized seller) · title 1234ABCD · primary title 5678ABCD",
+            $"✓ Target | SCID {Scid} | seller 1234567 (only authorized seller) · title 1234ABCD · primary title 5678ABCD",
             StepRowText.Flat(run.Stderr),
             StringComparison.Ordinal);
         Assert.Contains(
             $"XBOX title 1234ABCD is bound to 5678ABCD, so its global storage files are 5678ABCD's. To change them, pass --scid {Scid} instead of --title-id.",
             run.Stderr,
             StringComparison.Ordinal);
-        Assert.DoesNotContain("This deletes", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Confirm", run.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("· Upload", run.Stderr, StringComparison.Ordinal);
         Assert.EndsWith("/configurations/get", Assert.Single(handler.Requests).Path, StringComparison.Ordinal);
     }
@@ -281,7 +282,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         string saved = Path.Combine(directory, "today.json");
         Assert.Equal(content, File.ReadAllBytes(saved));
         Assert.Equal([saved], Directory.GetFiles(directory));
-        AssertRow(run.Stderr, "✓ Downloaded", "news/today.json", $"to {saved} · 5 bytes");
+        AssertRow(run.Stderr, "↓ Downloaded", "news/today.json", $"to {saved} · 5 bytes");
         var request = Assert.Single(handler.Requests);
         Assert.Equal($"{Storage}/files/content?sellerId=1234567&path=news%2Ftoday.json&type=json", request.Uri.PathAndQuery);
         Assert.Equal("application/octet-stream", request.Header("Accept"));
@@ -332,23 +333,38 @@ public sealed class GlobalStorageCommandTests : IDisposable
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(content, stdout.ToArray());
         Assert.Empty(run.Stdout);
-        AssertRow(run.Stderr, "✓ Downloaded", "news/today.json", $"{content.Length} bytes");
+        AssertRow(run.Stderr, "↓ Downloaded", "news/today.json", $"{content.Length} bytes");
     }
 
-    [Fact]
-    public async Task Delete_WithoutConfirmOutsideATerminal_SendsNothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_WithoutConfirmOutsideATerminal_SaysWhatItDeletesAndSendsNothing(bool byTitle)
     {
-        var handler = new RoutingHttpHandler(_ => throw new InvalidOperationException("No request is expected."));
+        var handler = new RoutingHttpHandler(_ => byTitle
+            ? Resolved(primaryTitleId: "1234ABCD")
+            : throw new InvalidOperationException("No request is expected."));
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
 
-        var run = await InvokeAsync(handler, ["delete", .. Target, .. NewsFile]);
+        var run = await InvokeAsync(
+            handler,
+            ["delete", .. byTitle ? ["--title-id", "1234ABCD", "--sandbox-id", "XDKS.1", "--seller-id", "1234567"] : Target, .. NewsFile]);
 
         Assert.Equal(1, run.ExitCode);
-        Assert.Contains(
-            $"This deletes 'news/today.json' (json) from the global storage of XDKS.1, for SCID {Scid} and seller 1234567.",
-            run.Stderr,
-            StringComparison.Ordinal);
-        Assert.Contains("Run again with --confirm (--yes, -y)", run.Stderr, StringComparison.Ordinal);
-        Assert.Empty(handler.Requests);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                byTitle
+                    ? $"✓ Target      SCID {Scid}  seller 1234567 · title 1234ABCD"
+                    : $"✓ Target      SCID {Scid}  seller 1234567",
+                "✓ File        news/today.json             json · global storage of XDKS.1",
+                "! Delete      Can't be undone             Players in XDKS.1 stop getting it at once",
+                string.Empty,
+                "✗ Confirm     Delete \"news/today.json\"?   Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
+            }.Select(line => line + Environment.NewLine)),
+            run.Stderr);
+        Assert.DoesNotContain(handler.Requests, request => request.Path.Contains("global-storage", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -374,7 +390,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         Assert.Equal(1, reader.Reads);
         Assert.Empty(handler.Requests);
         Assert.Empty(run.Stdout);
-        Assert.EndsWith("? Confirm     Delete the file?            [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Delete \"news/today.json\"?   [y/N] " + Environment.NewLine, run.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -387,7 +403,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Empty(run.Stdout);
-        AssertRow(run.Stderr, "✓ Deleted", "news/today.json", "json");
+        AssertRow(run.Stderr, "● Deleted", "news/today.json", "json");
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Delete, request.Method);
         Assert.Equal($"{Storage}/files?sellerId=1234567&path=news%2Ftoday.json&type=json", request.Uri.PathAndQuery);

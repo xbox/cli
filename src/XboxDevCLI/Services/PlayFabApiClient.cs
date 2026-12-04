@@ -278,7 +278,7 @@ public class PlayFabApiClient : IDisposable
         // mps, the typed overload, and any future curated command — funnels through here, so
         // a destructive op cannot leave the process unconfirmed even if a caller forgets to
         // route through the CLI's confirmation flow.
-        if (DestructiveOperations.IsDestructive(apiPath) && !confirmedDestructive)
+        if (DestructiveOperations.IsDestructive(apiPath, jsonBody) && !confirmedDestructive)
         {
             throw new DestructiveOperationNotConfirmedException(apiPath);
         }

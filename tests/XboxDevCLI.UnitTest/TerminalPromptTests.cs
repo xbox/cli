@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using XboxDevCLI.CommandLine;
@@ -45,7 +46,7 @@ public class TerminalPromptTests
         bool confirmed = await Answering(true, answer).ConfirmAsync(Log(stderr), "Create this game?", CancellationToken.None);
 
         Assert.Equal(expected, confirmed);
-        Assert.Equal("? Confirm     Create this game?           [y/N] ", stderr.ToString());
+        Assert.Equal(Environment.NewLine + "? Confirm     Create this game?           [y/N] ", stderr.ToString());
     }
 
     [Theory]
@@ -60,7 +61,7 @@ public class TerminalPromptTests
             Log(stderr), "Type yes to continue", "yes", CancellationToken.None);
 
         Assert.Equal(expected, confirmed);
-        Assert.Equal("? Confirm     Type yes to continue        [yes/N] ", stderr.ToString());
+        Assert.Equal(Environment.NewLine + "? Confirm     Type yes to continue        [yes/N] ", stderr.ToString());
     }
 
     [Theory]
@@ -191,6 +192,29 @@ public class TerminalPromptTests
         Assert.Contains("  --no-input ", leafHelp.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Every question goes through this prompt, which honors <c>--no-input</c> and Ctrl+C, so no
+    /// other code reads the console. Piped data, such as a <c>-</c> file read with
+    /// <c>Console.OpenStandardInput</c>, isn't an answer, and comment lines don't count.
+    /// </summary>
+    [Fact]
+    public void OnlyTerminalPrompt_ReadsAnswersFromTheConsole()
+    {
+        var source = Path.Combine(RepositoryRoot(), "src", "XboxDevCLI");
+        var reads = Directory.GetFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Where(file => Path.GetFileName(file) != "TerminalPrompt.cs")
+            .SelectMany(file => File.ReadLines(file)
+                .Select((line, index) => (Line: line, Number: index + 1))
+                .Where(entry => !entry.Line.TrimStart().StartsWith("//", StringComparison.Ordinal)
+                    && Regex.IsMatch(entry.Line, @"\bConsole\.(In|Read|ReadLine|ReadKey|KeyAvailable)\b"))
+                .Select(entry => $"{Path.GetRelativePath(source, file)}:{entry.Number}: {entry.Line.Trim()}"))
+            .ToList();
+
+        Assert.True(
+            reads.Count == 0,
+            "Ask through TerminalPrompt instead of reading the console:" + Environment.NewLine + string.Join(Environment.NewLine, reads));
+    }
+
     private static StepLog Log(TextWriter stderr) => new(TerminalStream.For(stderr));
 
     private static TerminalPrompt Answering(bool terminal, params string?[] answers)
@@ -200,6 +224,18 @@ public class TerminalPromptTests
             () => terminal,
             () => queue.Dequeue(),
             (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "XboxDevCLI.sln")))
+        {
+            directory = directory.Parent;
+        }
+
+        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
+        return directory!.FullName;
     }
 }
 
@@ -246,7 +282,20 @@ public class PromptingCommandTests
             () => true, () => answer, (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")));
 
         Assert.Equal(expected, confirmed);
-        Assert.Contains("? Confirm     Type yes to continue        [yes/N] ", stderr, StringComparison.Ordinal);
+        Assert.Contains("? Confirm     DeleteRole on ABC123?       [yes/N] ", stderr, StringComparison.Ordinal);
+        Assert.Equal(!expected, stderr.Contains("✗ Confirm     Canceled                    Nothing was changed.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DestructiveGate_NamesTheTitleAndTheTarget()
+    {
+        var (_, stderr) = await ConfirmAsync(new TerminalPrompt(
+            () => false, () => null, (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")));
+
+        Assert.Matches(@"! Destructive +/Group/DeleteRole", stderr);
+        Assert.Matches(@"✓ Title +ABC123", stderr);
+        Assert.Matches(@"✓ Group +GROUP123", stderr);
+        Assert.DoesNotMatch(@"(?m)^\s*Role\s", stderr);
     }
 
     [Fact]
@@ -269,7 +318,7 @@ public class PromptingCommandTests
         Console.SetError(stderr);
         try
         {
-            var pending = Program.ConfirmDestructiveOperationAsync(prompt, "/Admin/DeleteTitle", cancellation.Token);
+            var pending = Program.ConfirmDestructiveOperationAsync(prompt, false, "/Admin/DeleteTitle", "ABC123", [], cancellation.Token);
             Assert.True(readerStarted.Wait(TimeSpan.FromSeconds(10)));
             cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
@@ -280,7 +329,7 @@ public class PromptingCommandTests
             Console.SetError(originalError);
         }
 
-        Assert.EndsWith("? Confirm     Type yes to continue        [yes/N] " + Environment.NewLine, stderr.ToString(), StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     DeleteTitle on ABC123?      [yes/N] " + Environment.NewLine, stderr.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("cancel", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
@@ -291,7 +340,8 @@ public class PromptingCommandTests
         Console.SetError(stderr);
         try
         {
-            bool confirmed = await Program.ConfirmDestructiveOperationAsync(prompt, "/Admin/DeleteTitle", CancellationToken.None);
+            bool confirmed = await Program.ConfirmDestructiveOperationAsync(
+                prompt, false, "/Group/DeleteRole", "ABC123", [("Group", "GROUP123"), ("Role", null)], CancellationToken.None);
             return (confirmed, stderr.ToString());
         }
         finally

@@ -38,6 +38,7 @@ The seller, PlayFab title, XBOX title, and sandbox aren't settings; see
 | `XblPCSandbox:Path` | `XBOX_XBLPCSANDBOX__PATH` | None | Not set |
 | `AuditLog:Enabled` | `XBOX_AUDITLOG__ENABLED` | None | `false` |
 | `Telemetry:Enabled` | `XBOX_TELEMETRY__ENABLED` | `--disable-telemetry` sets `false` | `true` |
+| `UpdateCheck:Enabled` | `XBOX_UPDATECHECK__ENABLED` | None | `true` |
 | `Output` | `XBOX_OUTPUT` | `--output` | `terminal` |
 
 - `AzureAd:*` configure user sign-in; see [Authentication](authentication.md#overriding-entra-id-settings).
@@ -49,6 +50,8 @@ The seller, PlayFab title, XBOX title, and sandbox aren't settings; see
   commands run. When it isn't set, the CLI looks in its own directory and then on `PATH`.
 - `AuditLog:Enabled` turns on the [audit log](audit-log.md).
 - `Telemetry:*` are described in [Telemetry](telemetry.md).
+- `UpdateCheck:Enabled` turns the once-a-day [update notice](commands/upgrade.md#update-notice) on
+  or off.
 - `Output` is the format commands write when you don't pass `--output`: `terminal`, `table`,
   `json`, or `json-compact`. See [Output formats](commands.md#output-formats).
 

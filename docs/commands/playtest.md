@@ -19,7 +19,7 @@ or be removed. See [Experimental commands](../cli-command-lifecycle.md).
 | `playtest list` | List the playtests of a game. |
 | `playtest get <playtest>` | Get one playtest: its details, packages, images, audiences, and `etag`. |
 | `playtest diff <playtest>` | Compare a playtest with its last published version, or with another playtest. |
-| `playtest create` | Create a private draft playtest (Experimental). |
+| `playtest create` | Create a draft playtest (Experimental). |
 | `playtest update <playtest>` | Change a playtest. A published playtest returns to draft (Experimental). |
 | `playtest publish <playtest>` | Publish a playtest, which offers it to its audiences from its start date, and wait until it's scheduled or live (Experimental). |
 | `playtest delete <playtest>` | Delete a playtest, and wait until it's deleted (Experimental). |
@@ -94,8 +94,9 @@ Deleted playtests aren't matched.
 xbox playtest get "Nod Arena alpha" --store-id 9N0000000000
 ```
 
-The command shows the ID of the playtest it found. `update`, `publish`, and `delete` show it
-before they ask you to confirm.
+The command shows the ID of the playtest it found. `update` and `delete` show it before they ask
+you to confirm; `publish` shows it in the result, or on stderr with `--no-wait` or if the publish
+fails after you confirm.
 
 When more than one of the game's playtests has the name, the command lists each one with its ID,
 status, and dates, changes nothing, and exits `1`. Pass the ID of the playtest you want. When no
@@ -105,18 +106,21 @@ playtest has the name, the command exits `1` and shows the `playtest list` comma
 
 By default, `playtest list` shows each playtest's name, status, window, and ID, a row each.
 `playtest get` shows the playtest's name, status, window, audiences, packages, ID, and etag, and
-`playtest diff` shows each field that differs, with its current and compared values.
+once it's published, the link to share with testers. `playtest diff` shows each field that differs,
+with its current and compared values.
 
-With `--output json`, `playtest list` writes a `playtests` array. Its table has `PLAYTEST ID`, `NAME`, `STATUS`, `TYPE`,
+With `--output json`, `playtest list` writes a `playtests` array. Its table has `PLAYTEST ID`, `NAME`, `STATUS`,
 `START`, and `END` columns. An excerpt:
 
 ```json
-{ "playtests": [ { "playtestId": "11111111-2222-3333-4444-555555555555", "name": "Alpha", "status": "Live", "type": "Private" } ] }
+{ "playtests": [ { "playtestId": "11111111-2222-3333-4444-555555555555", "name": "Alpha", "status": "Live" } ] }
 ```
 
 `playtest get` writes the playtest as the service returns it. `etag` is the version to pass to
-`update --if-match`, and `audiences.audienceIds` lists the audiences that can join. Its table has
-`FIELD` and `VALUE` rows.
+`update --if-match`, or `null` when the service doesn't return one, and `audiences.audienceIds`
+lists the audiences that can join. For a published playtest, `details.shareUrl` is the link that
+opens it in the XBOX app, or `null` when no share link is available. Its table has `FIELD` and
+`VALUE` rows and skips null values.
 
 `playtest diff` writes `hasDiffData`, `current`, and `compared`. When `hasDiffData` is `false`,
 there's nothing to compare, and `compared` is left out. Its table shows only the fields that
@@ -128,12 +132,12 @@ differ, in `FIELD`, `CURRENT`, and `COMPARED` columns. Images aren't compared.
 xbox playtest create --store-id 9N0000000000 --name "Nod Arena alpha" --start 2026-11-01 --end 2026-11-15
 ```
 
-`playtest create` makes a private draft playtest and shows its name and status, then its window,
+`playtest create` makes a draft playtest and shows its name and status, then its window,
 audiences, packages, and ID; `--output json` writes it as `playtest get` does. On stderr, it then
 shows the command that publishes it, and with `--output json`, it names the playtest first:
 
 ```console
-✓ Created     Nod Arena alpha
+● Created     Nod Arena alpha
 · Next        xbox playtest publish 22222222-3333-4444-5555-666666666666 --store-id 9N0000000000 --seller-id 1234567
 ```
 
@@ -164,6 +168,9 @@ for its platform:
 ```bash
 xbox playtest create --store-id 9N0000000000 --name "Nod Arena alpha" --start 2026-11-01 --end 2026-11-15 --pc-package-id 11111111-2222-3333-4444-555555555555
 ```
+
+When the package ID is in more than one package set, the playtest uses the one on the game's Main
+branch, and the default market group of that set.
 
 On `update`, a package option you leave out keeps its package, a new ID replaces it, and `""`
 removes it:
@@ -239,7 +246,8 @@ command lists each check on stderr and exits `1`. Fix the errors and publish aga
 blocked for missing age ratings needs the age-rating questionnaire completed in Partner Center.
 
 Once the publish is queued, the command waits until the playtest is `Scheduled`, `Live`, or
-`PublishFailed`, and shows the state it ended in, with its window, audiences, and packages;
+`PublishFailed`, and shows the state it ended in, with its window, audiences, packages, ID, and,
+once it's published, the link to share with testers;
 `--output json` writes the playtest as `playtest get` does. When stderr isn't a terminal, such as
 in CI, or with `--verbose`, stderr also names the publish job before the wait. Ctrl+C stops waiting,
 but the publish continues. With `--no-wait`, the command returns as soon as the publish is queued, and
@@ -262,7 +270,7 @@ xbox playtest delete 11111111-2222-3333-4444-555555555555 --store-id 9N000000000
 `playtest delete` deletes the version of the playtest it reads first. It waits until the playtest
 is `Deleted` or gone, then says so; `--output json` writes the service's response, with `status`.
 Ctrl+C stops waiting, but the delete continues. With `--no-wait`, it returns as soon as the delete
-is queued.
+is queued, and `--output json` writes a `status` such as `Deleting` until the delete finishes.
 After a `412`, the delete might already be queued, so wait a minute and check with `playtest get`
 before you delete again.
 
@@ -306,6 +314,7 @@ status, and `--verbose` adds the service's response, whose `code` field is shown
 | 400 | `playtest_package_platform_mismatch` | A package doesn't match its option's platform, such as a console package in `--pc-package-id`. Check its platform with `xbox package list`. |
 | 400 | `playtest_request_rejected` | Partner Center rejected the request, such as a `create` or `update` with an end date in the past or a package that isn't available for playtests yet, or a `publish` of a deleted playtest. |
 | 403 | `audience_permission_denied` | You passed `--audience-id` without Partner Center's customer groups Read permission for the seller. Nothing changed. Ask a manager of the Partner Center account for access. |
+| 403 | `identity_override_not_authorized` | Your account can't use that seller. Check the seller, and find yours with `xbox seller list`. |
 | 403 | `package_permission_denied` | On `list`, `get`, and `diff`, you don't have Packages Read permission on the game, which the Developer role includes. On the other commands, you don't have permission to change the game's playtests. Ask a manager of the Partner Center account for access. |
 | 403 | `playtest_not_enabled` | Playtests aren't enabled for the game and seller, or the service couldn't check right now. If they should be enabled, try again later. |
 | 404 | `playtest_not_found` | The game has no playtest with that ID or `--compare-to` ID. The message shows the `playtest list` command to check. |

@@ -49,17 +49,17 @@ download it and its thumbnail into `achievement-images/<assetId>/`:
 ```bash
 xbox context set title-id 1234ABCD
 
-xbox xbl achievement-image get --seller-id 1234567 --asset-id 11111111-2222-3333-4444-555555555555 --output json-compact
+xbox xbl achievement-image get --asset-id 11111111-2222-3333-4444-555555555555 --output json-compact
 
-xbox xbl achievement-image download --seller-id 1234567 --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images
+xbox xbl achievement-image download --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images
 ```
 
 List every image registered for the title, and download them all:
 
 ```bash
-xbox xbl achievement-image list --title-id 1234ABCD --seller-id 1234567 --output table
+xbox xbl achievement-image list --title-id 1234ABCD --output table
 
-xbox xbl achievement-image download --title-id 1234ABCD --seller-id 1234567 --all --dest achievement-images --output table
+xbox xbl achievement-image download --title-id 1234ABCD --all --dest achievement-images --output table
 ```
 
 ## Output
@@ -93,7 +93,8 @@ and other files in the asset folder are kept. If a download fails, that asset's 
 are left as they were; with `--all`, folders already downloaded stay.
 
 A failed command exits 1 and writes the error to stderr. When the service rejects the image,
-the error lists each validation message.
+the error lists each validation message. When `upload`'s outcome is unknown, it exits 3; see
+[Production safety and upload recovery](#production-safety-and-upload-recovery).
 
 ## Production safety and upload recovery
 
@@ -105,7 +106,7 @@ you find your image. Ctrl+C before the registration is sent registers nothing.
 To inspect the full image and thumbnail, download them:
 
 ```bash
-xbox xbl achievement-image download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images
+xbox xbl achievement-image download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images
 ```
 
 `upload` doesn't ask before it registers an image, and `--confirm` doesn't apply to it. See

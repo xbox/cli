@@ -30,7 +30,7 @@ A playtest runs in the RETAIL sandbox. If the build uses XBOX sign-in or other X
 follow [Use XBOX services in a playtest](xbox-services-in-a-playtest.md) first.
 
 The examples use the XBOX title ID `1234ABCD` and the Store ID `9N0000000000`. To find your game's
-IDs, run `xbox game list`. Save the title ID, so the `package` commands below find
+IDs, run `xbox game list`. Save the title ID, so the commands below that only read find
 the game without it:
 
 ```bash
@@ -81,11 +81,11 @@ Experimental [`audience create`](commands/audience.md#creating-an-audience) comm
 xbox audience create --name "Nod Arena testers" --members-file testers.txt
 ```
 
-Note the audience's `Audience ID` for when you add it to the playtest.
+Note the audience's `ID` for when you add it to the playtest.
 
 ## 3. Create the playtest
 
-If you created the audience with `audience create`, use the `Audience ID` it printed. If you
+If you created the audience with `audience create`, use the `ID` it printed. If you
 created the group in Partner Center, find its `AUDIENCE ID`:
 
 ```bash
@@ -148,10 +148,16 @@ Once the playtest is live, testers in its audience can find it in their library:
 
 Newly added testers need to sign out and back in first.
 
-You can also send testers a link. On the game's Playtest page in Partner Center, select
-**Share** on the playtest, and copy the link, which starts with `msxbox://playtest/`. The CLI can't
-show this link yet. It works only for people in the playtest's audience, and on a PC it opens the
-playtest in the XBOX app. See
+You can also send testers a link. Once the playtest is published, the publish in step 4 shows it
+after `Share`, and so does `playtest get`:
+
+```bash
+xbox playtest get "Nod Arena playtest"
+```
+
+The link starts with `msxbox://playtest/`, and it's the same one Partner Center gives you when you
+select **Share** on the playtest. It works only for people in the playtest's audience, and on a PC
+it opens the playtest in the XBOX app. See
 [Share a playtest with testers](https://learn.microsoft.com/gaming/game-publishing/concepts/playtest-preview#share-a-playtest-with-testers).
 
 ## Scripts and continuous integration

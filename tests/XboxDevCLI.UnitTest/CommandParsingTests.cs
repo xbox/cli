@@ -61,7 +61,7 @@ public class CommandParsingTests
                 .. options.Except(valued).Select(flag => (string[])[.. path, flag.Name]),
                 .. valued.SelectMany(option => new string[][] { [.. path, option.Name, "-"], [.. path, option.Name, "1"] }),
                 .. (CommandMetadataRegistry.GetMetadata(command).Examples ?? [])
-                    .Select(example => CommandSurfaceTests.SplitHelpExample(example)[1..]),
+                    .Select(example => CommandSurfaceTests.SplitHelpExample(example.Command)[1..]),
             ];
             foreach (var option in valued)
             {

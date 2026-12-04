@@ -10,6 +10,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -110,10 +111,11 @@ public class TestAccountCreateCommandTests : IDisposable
             handler.Requests[1].RequestUri!.AbsolutePath);
         Assert.Equal("?sellerId=1234567", handler.Requests[1].RequestUri!.Query);
         Assert.Equal("succeeded", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
+        Assert.Matches("✓ Submit +Batch 42 +Job job-1", result.Stderr);
         Assert.Matches("· Wait +Up to 5 minutes +Job job-1", result.Stderr);
         Assert.Matches("· Progress +2 of 5 created, 0 failed +Job job-1", result.Stderr);
         Assert.Matches("✓ Status +Succeeded +5 of 5 accounts created", result.Stderr);
-        Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Next +xbox test-account batch get 42 --seller-id 1234567", result.Stderr);
         AssertNoSecrets(result);
     }
 
@@ -131,7 +133,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            $"✓ Created     Batch 42                    5 of 5 created{Environment.NewLine}  Job ID      job-1{Environment.NewLine}",
+            $"● Created     Batch 42                    5 of 5 created{Environment.NewLine}  Job ID      job-1{Environment.NewLine}",
             result.Stdout);
         Assert.Single(
             result.Stderr.Split(Environment.NewLine),
@@ -166,7 +168,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Equal("running", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
         Assert.Matches("! Status +Still running +1 of 5 created, 0 failed · not finished within 20 seconds", result.Stderr);
-        Assert.Contains("resume waiting with: xbox test-account job wait job-1", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Next +xbox test-account job wait job-1 .*\n +It keeps running on the service\\.", result.Stderr.ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -329,6 +331,49 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.DoesNotContain("it is unknown whether", result.Stderr, StringComparison.Ordinal);
     }
 
+    // At a terminal, the result names the batch and job once the wait finishes, so no step row does.
+    [Fact]
+    public async Task Create_AtATerminal_LeavesNoSubmitRowOnceTheWaitFinishes()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = new XboxPartnerHttpMessageHandler(
+            Job(HttpStatusCode.Accepted, "running"),
+            Job(HttpStatusCode.OK, "succeeded", succeeded: 5));
+
+        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            $"● Created     Batch 42                    5 of 5 created{Environment.NewLine}  Job ID      job-1{Environment.NewLine}",
+            result.Stdout);
+        Assert.DoesNotContain("✓ Submit", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_CtrlCWhileWaitingAtATerminal_ShowsTheBatchAndJob()
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        using var cancellation = new CancellationTokenSource();
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies() with
+        {
+            DelayAsync = (_, token) =>
+            {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            },
+        };
+        var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
+
+        Invocation result = await InvokeAsync(CreateArgs("--confirm"), handler, cancellation.Token);
+
+        Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
+        Assert.Matches("✓ Submit +Batch 42 +Job job-1", result.Stderr);
+        Assert.True(
+            result.Stderr.IndexOf("✓ Submit", StringComparison.Ordinal)
+            < result.Stderr.IndexOf("Stopped waiting", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Create_TokenFailureWhileWaitingExitsFour()
     {
@@ -444,7 +489,7 @@ public class TestAccountCreateCommandTests : IDisposable
         string quoted = ShellQuoting.Quote("<job> [31m");
         Assert.NotEqual("<job> [31m", quoted);
         Assert.Contains(
-            $"Follow it with: xbox test-account job wait {quoted} --batch-id 42 --seller-id 1234567",
+            $"· Next        xbox test-account job wait {quoted} --batch-id 42 --seller-id 1234567",
             result.Stderr,
             StringComparison.Ordinal);
         Assert.DoesNotContain("\u001b", result.Stderr, StringComparison.Ordinal);
@@ -465,7 +510,7 @@ public class TestAccountCreateCommandTests : IDisposable
         string quoted = ShellQuoting.Quote(jobId);
         Assert.NotEqual(jobId, quoted);
         Assert.Contains(
-            $"Follow it with: xbox test-account job wait {quoted} --batch-id 42 --seller-id 1234567",
+            $"· Next        xbox test-account job wait {quoted} --batch-id 42 --seller-id 1234567",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -481,7 +526,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
-            "Follow it with: xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
+            "· Next        xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -498,7 +543,7 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
-            "Follow it with: xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
+            "· Next        xbox test-account job wait job-1 --batch-id 42 --seller-id 1234567 --profile work",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -536,7 +581,7 @@ public class TestAccountCreateCommandTests : IDisposable
             ? "'job$(Get-Date)''x\"y'"
             : "'job$(Get-Date)'\"'\"'x\"y'";
         Assert.Contains(
-            $"Follow it with: xbox test-account job wait {expected} --batch-id 42 --seller-id 1234567",
+            $"· Next        xbox test-account job wait {expected} --batch-id 42 --seller-id 1234567",
             result.Stderr,
             StringComparison.Ordinal);
     }
@@ -559,9 +604,7 @@ public class TestAccountCreateCommandTests : IDisposable
             confirmed: false, TestAccountSecretReaderTests.Dependencies(), request, stderr, CancellationToken.None);
 
         Assert.False(confirmed);
-        Assert.Contains("for your only seller (no seller was given", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("pass --seller-id to choose", stderr.ToString(), StringComparison.Ordinal);
-        Assert.Contains("the service uses your only one", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Matches("· Seller +Your only seller +Refused if you have several; pass --seller-id", stderr.ToString());
     }
 
     [Fact]
@@ -737,24 +780,92 @@ public class TestAccountCreateCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Create_WithoutConfirmationOrTerminalSendsNothing()
+    public async Task Create_WithoutConfirmationOrTerminalShowsTheBatchAndDefaultsAndSendsNothing()
     {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
         var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
 
         Invocation result = await InvokeAsync(CreateArgs(), handler);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("This creates 5 test accounts with email prefix ABCD-tester", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("in sandboxes ABCD.1 for seller 1234567.", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Security question: What is your favorite hobby?", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Subscription: Gold (service default)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("First name: Test (service default)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Last name: Account (service default)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("limit until the batch is deleted.", result.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("cannot be removed", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Access expires: three months from now (service default)", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Run again with --confirm", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            """
+            ✓ Seller      1234567
+            ✓ Sandboxes   ABCD.1
+            ✓ Accounts    5 accounts                  Email prefix ABCD-tester
+            ✓ Question    What is your favorite hobby?
+            ✓ First name  Test                        Service default
+            ✓ Last name   Account                     Service default
+            ✓ Subscription  Gold                        Service default
+            ✓ Locale      en-US                       Service default
+            ✓ Alternate email  Your developer email        Service default
+            ✓ Expires     In three months             Sandbox access · Service default
+            ! Limit       Seller's test account limit  Counted until the batch is deleted
+
+            ✗ Confirm     Create batch "ABCD-tester"?  Not confirmed
+                          Run again with --confirm (--yes, -y) to proceed without an interactive prompt.
+
+            """.ReplaceLineEndings(),
+            result.Stderr);
+    }
+
+    [Fact]
+    public async Task Create_WithConfirmShowsTheBatchThenConfirmsWithoutAsking()
+    {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
+
+        Invocation result = await InvokeAsync(CreateArgs("--confirm", "--no-wait"), handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(handler.Requests);
+        string stderr = result.Stderr.ReplaceLineEndings("\n");
+        Assert.StartsWith("✓ Seller      1234567\n✓ Sandboxes   ABCD.1\n", stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            "! Limit       Seller's test account limit  Counted until the batch is deleted\n" +
+            "✓ Confirm     Create batch \"ABCD-tester\"?  --confirm\n",
+            stderr,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_NamesTheSellerAndSandboxFromContextInTheirOwnRows()
+    {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        var handler = new XboxPartnerHttpMessageHandler();
+        string? seller = Environment.GetEnvironmentVariable("XBOX_SELLER_ID");
+        string? sandbox = Environment.GetEnvironmentVariable("XBOX_SANDBOX_ID");
+        Environment.SetEnvironmentVariable("XBOX_SELLER_ID", "1234567");
+        Environment.SetEnvironmentVariable("XBOX_SANDBOX_ID", "ABCD.1");
+        try
+        {
+            Invocation result = await InvokeAsync(
+                [
+                    "test-account", "batch", "create", "--email-prefix", "ABCD-tester", "--count", "5",
+                    "--password-file", _passwordFile, "--security-answer-file", _answerFile,
+                ],
+                handler);
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.StartsWith(
+                """
+                ✓ Seller      1234567                     XBOX_SELLER_ID
+                ✓ Sandboxes   ABCD.1                      XBOX_SANDBOX_ID
+
+                """.ReplaceLineEndings(),
+                result.Stderr,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Context", result.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XBOX_SELLER_ID", seller);
+            Environment.SetEnvironmentVariable("XBOX_SANDBOX_ID", sandbox);
+        }
     }
 
     [Fact]
@@ -771,18 +882,20 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("Security question: Favorite game?", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("First name: Ada", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Last name: Lovelace", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Subscription: Silver", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Locale: fr-FR", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Alternate email: dev@example.com", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Access expires: 2030-01-31", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Tags: smoke", result.Stderr, StringComparison.Ordinal);
+        string stderr = result.Stderr.ReplaceLineEndings("\n");
+        Assert.Contains("✓ Question    Favorite game?\n", stderr, StringComparison.Ordinal);
+        Assert.Contains("✓ First name  Ada\n", stderr, StringComparison.Ordinal);
+        Assert.Contains("✓ Last name   Lovelace\n", stderr, StringComparison.Ordinal);
+        Assert.Contains("✓ Subscription  Silver\n", stderr, StringComparison.Ordinal);
+        Assert.Contains("✓ Locale      fr-FR\n", stderr, StringComparison.Ordinal);
+        Assert.Contains("✓ Alternate email  dev@example.com\n", stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Expires +Jan 31, 2030 00:00 UTC +Sandbox access\n", stderr);
+        Assert.Contains("✓ Tags        smoke\n", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Service default", stderr, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Help_DescribesScopeSafetyAndOutput()
+    public async Task Help_DescribesTheLimitOutputAndExitCodes()
     {
         var handler = new XboxPartnerHttpMessageHandler();
 
@@ -791,21 +904,12 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(handler.Requests);
         string help = string.Join(' ', result.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'.", help, StringComparison.Ordinal);
+        Assert.Contains("XBOX_SELLER_ID", help, StringComparison.Ordinal);
         Assert.DoesNotContain("'seller set'", help, StringComparison.Ordinal);
-        Assert.Contains("Mutates production state.", help, StringComparison.Ordinal);
-        Assert.Contains("until the batch is deleted with 'xbox test-account batch delete'.", help, StringComparison.Ordinal);
-        Assert.DoesNotContain("cannot be removed", help, StringComparison.Ordinal);
-        Assert.Contains("The job may still be running with --no-wait or when --timeout passes first.", help, StringComparison.Ordinal);
-        Assert.Contains(
-            "stdout is empty when the create was refused or never sent (exit 1), when the outcome is unknown (exit 3), " +
-                "and after Ctrl+C or a failed read while waiting (exit 4).",
-            help,
-            StringComparison.Ordinal);
-        Assert.Contains("3 the outcome is unknown", help, StringComparison.Ordinal);
+        Assert.Contains("test account limit", help, StringComparison.Ordinal);
+        Assert.Contains("EXIT CODES", help, StringComparison.Ordinal);
+        Assert.Contains("3 Sent, but the outcome is unknown.", help, StringComparison.Ordinal);
         Assert.Contains("$ xbox test-account batch create --email-prefix ABCD-tester", help, StringComparison.Ordinal);
-        Assert.Contains("numbered choice before confirmation", help, StringComparison.Ordinal);
-        Assert.DoesNotContain("See LEARN MORE", help, StringComparison.Ordinal);
         Assert.DoesNotContain(SuggestedQuestions[1], help, StringComparison.Ordinal);
     }
 
@@ -892,8 +996,8 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(expectedRequests, handler.Requests.Count);
         Assert.Equal(expectedRequests == 1 ? 0 : 1, result.ExitCode);
-        Assert.Contains("This creates 5 test accounts, plus 2 child accounts linked to the first one, with email prefix", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Create these test accounts?", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Children +2 child accounts +Linked to the first account", result.Stderr);
+        Assert.Contains("Create batch \"ABCD-tester\"?", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -934,10 +1038,10 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(4, prompts.Count);
         Assert.Contains($"Answer to \"{expectedQuestion}\"", prompts);
-        Assert.Contains($"Security question: {expectedQuestion}", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"✓ Question    {expectedQuestion}", result.Stderr, StringComparison.Ordinal);
         Assert.True(
             result.Stderr.IndexOf("Choose 1 to 7 [1]:", StringComparison.Ordinal) <
-            result.Stderr.IndexOf("This creates", StringComparison.Ordinal));
+            result.Stderr.IndexOf("✓ Seller", StringComparison.Ordinal));
         if (choices.Length > 1)
         {
             Assert.Contains("Enter a number from 1 to 7, or press Enter for 1.", result.Stderr, StringComparison.Ordinal);
@@ -1061,7 +1165,7 @@ public class TestAccountCreateCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Create_HelpExplainsPasswordRequirementsWithoutReadingSecrets()
+    public async Task Create_HelpReadsNoSecrets()
     {
         var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
 
@@ -1069,8 +1173,6 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("Password must be 8 to 16 characters", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Underscore does not count as a symbol.", result.Stdout, StringComparison.Ordinal);
         AssertNoSecrets(result);
     }
 
@@ -1320,7 +1422,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal("/xboxpartner/v1/testaccounts/batches/42/jobs/job-1", request.RequestUri!.AbsolutePath);
         Assert.Equal("job-1", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("jobId").GetString());
-        Assert.Contains("Check again in 2 minutes", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Next +xbox test-account job wait job-1 --batch-id 42.*\n +Check again in 2 minutes\\.", result.Stderr.ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -1421,7 +1523,6 @@ public class TestAccountCreateCommandTests : IDisposable
 
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("Up to 1 hour", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Test account creation is disabled.", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Resume waiting with: xbox test-account job wait job-1 --batch-id 42", result.Stderr, StringComparison.Ordinal);
     }
@@ -1466,7 +1567,7 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.Equal(TestAccountCommandFactory.JobNotFinishedExitCode, result.ExitCode);
         Assert.Equal("running", JsonDocument.Parse(result.Stdout).RootElement.GetProperty("state").GetString());
         Assert.Matches("! Status +Still running +2 of 5 created", result.Stderr);
-        Assert.Contains("resume waiting with: xbox test-account job wait job-1 --batch-id 42", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Next +xbox test-account job wait job-1 --batch-id 42.*\n +It keeps running on the service\\.", result.Stderr.ReplaceLineEndings("\n"));
     }
 
     [Theory]

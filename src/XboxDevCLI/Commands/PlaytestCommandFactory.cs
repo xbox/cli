@@ -136,21 +136,13 @@ internal static partial class PlaytestCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "Playtests of one game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "Each playtest's name, status, window, and ID, a row each. --output json writes a JSON object "
-                + "with a playtests array. Each playtest has playtestId, name, status, type, "
-                + "startDate, endDate, and errorCode. --output table has PLAYTEST ID, NAME, "
-                + "STATUS, TYPE, START, and END columns. " + ListProgress.HelpOutput,
+            Output:
+                "A row for each playtest: its name, status, window, and ID. --output json writes a playtests array " +
+                "with each playtest's playtestId, name, status, startDate, endDate, and errorCode.",
             Examples:
             [
-                "xbox playtest list --store-id 9N0000000000",
-                "xbox playtest list --title-id 1234ABCD --output table",
-            ],
-            LearnMore:
-            [
-                "Follows every page, so the list is complete.",
-                "Pass any playtestId to 'xbox playtest get' or 'xbox playtest diff'.",
-                "Fails (HTTP 403) when playtests aren't enabled for the seller and game, or the service couldn't check right now; try again later if they should be enabled.",
+                new("List a game's playtests", "xbox playtest list --store-id 9N0000000000"),
+                new("List them as a table, finding the game by its XBOX title ID", "xbox playtest list --title-id 1234ABCD --output table"),
             ],
             Table: PlaytestTableViews.List,
             Terminal: PlaytestTerminalViews.List));
@@ -187,18 +179,16 @@ internal static partial class PlaytestCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One playtest of a game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The playtest's name, status, window, audiences, packages, ID, and etag. --output json writes a "
-                + "JSON object with details, packages, images, audiences, and etag. The etag is the value "
-                + "to send back when updating the playtest, or null when the service did not return one. "
-                + "--output table has FIELD and VALUE columns. " + ListProgress.HelpOutput,
+            Output:
+                "The playtest's name, status, window, audiences, packages, ID, share link once it's published, and " +
+                "etag. --output json writes its details, packages, images, audiences, and etag, which update " +
+                "--if-match takes.",
             Examples:
             [
-                "xbox playtest get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000",
-                "xbox playtest get \"My sample playtest\" --store-id 9N0000000000",
-                "xbox playtest get 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --output table",
+                new("Get a playtest", "xbox playtest get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000"),
+                new("Get a playtest by its name", "xbox playtest get \"Nod Arena alpha\" --store-id 9N0000000000"),
+                new("Get it as a table", "xbox playtest get 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --output table"),
             ],
-            LearnMore: [PlaytestNameHelp, "Fails (HTTP 404) when the game has no playtest with that ID."],
             Table: PlaytestTableViews.Fields,
             Terminal: PlaytestTerminalViews.Get));
     }
@@ -208,8 +198,7 @@ internal static partial class PlaytestCommandFactory
         var playtest = CreatePlaytestArgument();
         var compareTo = new Option<string?>("--compare-to")
         {
-            Description = "Another playtest's ID or name to compare with. Without it, the playtest is compared "
-                + "with its last published version.",
+            Description = "Playtest ID or name to compare with. Default: the playtest's last published version.",
         };
         compareTo.Validators.Add(result =>
         {
@@ -267,21 +256,14 @@ internal static partial class PlaytestCommandFactory
                 comparing: result.GetValue(compareTo) is not null));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One playtest of a game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "Each field that differs from the published version, with its current and published values, a row "
-                + "each. --output json writes a JSON object with hasDiffData, current, and compared (omitted when "
-                + "hasDiffData is false). --output table has FIELD, CURRENT, and COMPARED columns for the fields that differ. "
-                + "Art URIs are left out because they change on every request. " + ListProgress.HelpOutput,
+            Output:
+                "Each field that differs, with its current and compared values, a row each. --output json writes " +
+                "hasDiffData, current, and compared, which is left out when there's nothing to compare. Images " +
+                "aren't compared.",
             Examples:
             [
-                "xbox playtest diff 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000",
-                "xbox playtest diff 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --compare-to 22222222-3333-4444-5555-666666666666 --output table",
-            ],
-            LearnMore:
-            [
-                PlaytestNameHelp,
-                "When hasDiffData is false there is nothing to compare, and the table is empty.",
-                "Images are not compared.",
+                new("Compare a playtest with its last published version", "xbox playtest diff 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000"),
+                new("Compare two playtests, as a table", "xbox playtest diff 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --compare-to 22222222-3333-4444-5555-666666666666 --output table"),
             ],
             Table: PlaytestTableViews.Diff,
             Terminal: PlaytestTerminalViews.Diff));
@@ -328,10 +310,9 @@ internal static partial class PlaytestCommandFactory
 
     private static DetailOptions CreateDetailOptions(bool required, string confirmDescription)
     {
-        var requirement = required ? " Required." : string.Empty;
         var name = new Option<string?>("--name")
         {
-            Description = "The playtest's name, shown to players." + requirement,
+            Description = required ? "The playtest's name, shown to players." : "New name, shown to players.",
             Required = required,
         };
         name.Validators.Add(result =>
@@ -343,25 +324,26 @@ internal static partial class PlaytestCommandFactory
         });
         var description = new Option<string?>("--description")
         {
-            Description = required
-                ? "A short description of the playtest."
-                : "A new short description. Pass \"\" to clear it.",
+            Description = required ? "Short description." : "New short description. \"\" clears it.",
+            HelpName = "text",
         };
         var longDescription = new Option<string?>("--long-description")
         {
-            Description = required
-                ? "A long description of the playtest."
-                : "A new long description. Pass \"\" to clear it.",
+            Description = required ? "Long description." : "New long description. \"\" clears it.",
+            HelpName = "text",
         };
-        var start = CreateDateOption("--start", "When the playtest starts." + requirement, required);
+        var start = CreateDateOption(
+            "--start",
+            "When the playtest starts, such as 2026-11-01 or 2026-11-01T17:00:00-07:00. Without an offset, UTC.",
+            required);
         var end = CreateDateOption(
             "--end",
-            "When the playtest ends; must be after the start."
-                + (required ? " Required unless --duration is passed." : string.Empty),
+            "When the playtest ends, in the same format as --start."
+                + (required ? " Required unless you pass --duration." : string.Empty),
             required: false);
         var duration = new Option<string?>("--duration")
         {
-            Description = "How long the playtest lasts, as an alternative to --end, such as 14d or 2w. " + DurationFormat,
+            Description = "How long the playtest lasts from --start, instead of --end, such as 36h, 14d, or 2w.",
             HelpName = "duration",
         };
         duration.Validators.Add(result =>
@@ -374,15 +356,15 @@ internal static partial class PlaytestCommandFactory
         var audienceIds = CreateAudienceIdOption(clearable: !required);
         var pcPackage = new Option<string?>("--pc-package-id")
         {
-            Description = required
-                ? "The ID of the PC package players get, from 'xbox package list'."
-                : "The ID of a new PC package, from 'xbox package list'. Pass \"\" to remove the PC package.",
+            Description = required ? "PC package players get, from package list." : "New PC package, from package list. \"\" removes it.",
+            HelpName = "id",
         };
         var consolePackage = new Option<string?>("--console-package-id")
         {
             Description = required
-                ? "The ID of the console package players get, from 'xbox package list'."
-                : "The ID of a new console package, from 'xbox package list'. Pass \"\" to remove the console package.",
+                ? "Console package players get, from package list."
+                : "New console package, from package list. \"\" removes it.",
+            HelpName = "id",
         };
         foreach (var package in new[] { pcPackage, consolePackage })
         {
@@ -416,9 +398,9 @@ internal static partial class PlaytestCommandFactory
         var option = new Option<string[]>("--audience-id")
         {
             Description = clearable
-                ? "An audience that can join the playtest, from 'xbox audience list'. Repeat for more audiences; "
-                    + "the IDs replace the playtest's audiences. Pass \"\" alone to clear them."
-                : "An audience that can join the playtest, from 'xbox audience list'. Repeat for more audiences.",
+                ? "Audience that can join, from audience list. Repeat for more. Replaces every audience; \"\" alone "
+                    + "removes them."
+                : "Audience that can join, from audience list. Repeat for more.",
             HelpName = "id",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
@@ -469,7 +451,8 @@ internal static partial class PlaytestCommandFactory
     {
         var option = new Option<string?>(name)
         {
-            Description = $"{description} {DateFormat}",
+            Description = description,
+            HelpName = "date",
             Required = required,
         };
         option.Validators.Add(result =>
@@ -581,11 +564,11 @@ internal static partial class PlaytestCommandFactory
         Func<IConfiguration, XboxPartnerClient>? clientFactory,
         XboxPartnerJobDependencies dependencies)
     {
-        var details = CreateDetailOptions(required: true, "Confirm creating the playtest without prompting.");
+        var details = CreateDetailOptions(required: true, "Create without asking first.");
         var idempotencyKeyOption = new Option<string?>("--idempotency-key")
         {
-            Description = "The idempotency key to send, 1 to 50 printable ASCII characters, instead of a new GUID. "
-                + "Repeating the key of an earlier create returns the playtest it created instead of creating another.",
+            Description = "Key that makes a repeated create return the playtest the first one made. Default: a new GUID.",
+            HelpName = "key",
         };
         idempotencyKeyOption.Validators.Add(result =>
         {
@@ -601,7 +584,7 @@ internal static partial class PlaytestCommandFactory
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("create", "Create a private draft playtest for a game");
+        var command = new Command("create", "Create a draft playtest for a game");
         foreach (var option in details.All.Concat([idempotencyKeyOption, game.StoreId, game.TitleId, seller, baseUrl]))
         {
             command.Options.Add(option);
@@ -618,17 +601,12 @@ internal static partial class PlaytestCommandFactory
                 async (client, url, sellerId, storeId) =>
                 {
                     var request = details.Read(result);
-                    var audiences = request.AudienceIds is { Count: > 0 } ids
-                        ? $", for audiences {FormatAudienceIds(ids)}"
-                        : string.Empty;
-                    if (!await ConfirmAsync(
+                    if (!await ChangeSteps.ConfirmAsync(
                         details.IsConfirmed(result),
                         dependencies.Prompt,
-                        $"Creating the playtest '{XboxPartnerCommandSupport.ForTerminal(request.Name)}' for game {storeId} "
-                            + $"under seller {sellerId}, from {FormatUtc(request.StartDate)} to {FormatUtc(request.EndDate)}"
-                            + $"{audiences}{DescribePackages(request)}. Remove it later with 'xbox playtest delete'.",
-                        "Create this playtest?",
-                        "Playtest creation canceled.",
+                        DescribeCreate(result, game, storeId, request),
+                        ChangeSteps.Question("Create", request.Name),
+                        "No playtest was created.",
                         cancellationToken))
                     {
                         return 1;
@@ -689,40 +667,20 @@ internal static partial class PlaytestCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "Creates a playtest for one game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The created playtest's name and status, then its window, audiences, packages, and ID. --output json "
-                + "writes the created playtest as 'xbox playtest get' does: a JSON object with details, packages, "
-                + "images, audiences, and etag. --output table is refused. Nothing is written to stdout "
-                + "when the create fails or its outcome is unknown. After a create, stderr names the "
-                + "playtest and shows the 'xbox playtest publish' command for it.",
-            SafetyDetails: "Creates a playtest in Partner Center, which 'xbox playtest delete' removes. Requires "
-                + "--confirm (--yes, -y) or terminal confirmation. The request is sent once and never retried.",
+            Output:
+                "The new playtest's name and status, then its window, audiences, packages, and ID. --output json " +
+                "writes the playtest as playtest get does. stderr gives the command that publishes it.",
             Examples:
             [
-                "xbox playtest create --store-id 9N0000000000 --name \"My sample playtest\" --start 2026-11-01 --end 2026-11-15 --confirm",
-                "xbox playtest create --title-id 1234ABCD --name \"My sample playtest\" --description \"Try the new arena.\" --start 2026-11-01T17:00:00-07:00 --end 2026-11-15T17:00:00-07:00 --audience-id 1152921504606846976 --confirm",
-                "xbox playtest create --store-id 9N0000000000 --name \"My sample playtest\" --start 2026-11-01 --end 2026-11-15 --pc-package-id 11111111-2222-3333-4444-555555555555 --confirm",
-                "xbox playtest create --store-id 9N0000000000 --name \"My sample playtest\" --start 2026-11-01 --duration 2w --confirm",
+                new("Create a playtest for an audience", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --end 2026-11-15 --audience-id 1152921504606846976"),
+                new("Create a two-week playtest", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --duration 2w"),
+                new("Create a playtest with a PC package", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --end 2026-11-15 --pc-package-id 11111111-2222-3333-4444-555555555555"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                "The playtest starts as a private draft.",
-                "Pass --audience-id once for each audience that can join the playtest, using IDs from "
-                    + "'xbox audience list'. Without it, the playtest has no audiences, and can't be published until it has one. "
-                    + "Fails (HTTP 400) when an ID isn't one of the seller's audiences.",
-                PackageHelp,
-                DateFormat,
-                "Instead of --end, pass --duration, such as 14d; the playtest ends that long after --start. "
-                    + DurationFormat,
-                "To remove the playtest later, run 'xbox playtest delete'. "
-                    + "Exit codes: 0 created; 1 not created (rejected, or failed before the request was sent); "
-                    + "3 the request was sent but its outcome is unknown, and stderr shows its correlation ID.",
-                "Each run sends a new idempotency key unless you pass --idempotency-key. A create that repeats a key "
-                    + "returns the playtest that key created, without applying any options that differ; change it with "
-                    + "'xbox playtest update'.",
-                "After exit 3, stderr shows the command that retries with the same options and key, or only the key "
-                    + "when an option has a line break or another control character. If the retry is refused, run "
-                    + "'xbox playtest list' to check whether the playtest exists before creating it with a new key.",
+                new(0, "Created."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command that retries it safely."),
             ],
             Terminal: PlaytestTerminalViews.Created));
     }
@@ -745,7 +703,7 @@ internal static partial class PlaytestCommandFactory
         var log = StepLog.Start();
         if (OutputOptions.IsJsonRequested(result) && name.Length > 0)
         {
-            log.Write(StatusRow.Done("Created", Line.Plain(name).In(StyleNames.GridValueSubject)));
+            log.Write(StatusRow.Outcome("Created", Line.Plain(name)));
         }
 
         log.Write(StatusRow.Info("Next", next));
@@ -813,11 +771,11 @@ internal static partial class PlaytestCommandFactory
         XboxPartnerJobDependencies dependencies)
     {
         var playtest = CreatePlaytestArgument();
-        var details = CreateDetailOptions(required: false, "Confirm updating the playtest without prompting.");
+        var details = CreateDetailOptions(required: false, "Update without asking first.");
         var ifMatch = new Option<string?>("--if-match")
         {
-            Description = "Update only if the playtest still has this etag, as shown by 'xbox playtest get'. "
-                + "Without it, the update applies to the current version.",
+            Description = "Update only if the playtest still has this etag, from playtest get.",
+            HelpName = "etag",
         };
         ifMatch.Validators.Add(result =>
         {
@@ -868,12 +826,12 @@ internal static partial class PlaytestCommandFactory
                         .FindAsync(result.GetRequiredValue(playtest), cancellationToken);
                     var id = target.Id;
                     var request = details.Read(result);
-                    if (!await ConfirmAsync(
+                    if (!await ChangeSteps.ConfirmAsync(
                         details.IsConfirmed(result),
                         dependencies.Prompt,
-                        DescribeUpdate(target, storeId, sellerId, request),
-                        "Update this playtest?",
-                        "Playtest update canceled.",
+                        DescribeUpdate(result, game, storeId, target, request),
+                        target.Name is { } targetName ? ChangeSteps.Question("Update", targetName) : $"Update playtest {id}?",
+                        "The playtest wasn't changed.",
                         cancellationToken))
                     {
                         return 1;
@@ -932,82 +890,24 @@ internal static partial class PlaytestCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "One playtest of a game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The updated playtest's name and status, then its window, audiences, packages, and ID. --output json "
-                + "writes the updated playtest as 'xbox playtest get' does: a JSON object with details, packages, "
-                + "images, audiences, and its new etag. --output table is refused. Nothing is written to "
-                + "stdout when the update fails or its outcome is unknown. " + ListProgress.HelpOutput,
-            SafetyDetails: "Changes a playtest in Partner Center, and a published playtest returns to draft "
-                        + "until it's published again, for example with 'xbox playtest publish'. "
-                + "Requires --confirm (--yes, -y) or terminal confirmation. The request is sent once and never "
-                + "retried.",
+            Details:
+                "Keeps whatever you don't pass. A published playtest returns to draft until you publish it again.",
+            Output:
+                "The updated playtest's name and status, then its window, audiences, packages, and ID. --output json " +
+                "writes the playtest as playtest get does, with its new etag.",
             Examples:
             [
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --end 2026-11-30 --confirm",
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --start 2026-12-01 --duration 14d --confirm",
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --name \"My sample playtest 2\" --description \"\" --if-match 0x8DD1234ABCD5678 --confirm",
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --audience-id 1152921504606846976 --audience-id 1152921504606846977 --confirm",
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --audience-id \"\" --confirm",
-                "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --pc-package-id 22222222-3333-4444-5555-666666666666 --console-package-id \"\" --confirm",
+                new("Change the end date, only if nobody changed the playtest since you read it", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --end 2026-11-30 --if-match 0x8DD1234ABCD5678"),
+                new("Replace the audiences", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --audience-id 1152921504606846976 --audience-id 1152921504606846977"),
+                new("Replace the PC package, and remove the console package", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --pc-package-id 22222222-3333-4444-5555-666666666666 --console-package-id \"\""),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                PlaytestNameHelp,
-                "Only the options you pass change; the playtest's other details, packages, and audiences are kept.",
-                "--audience-id replaces all of the playtest's audiences with the IDs you pass, from 'xbox audience list'; "
-                    + "repeat it for more audiences. Pass --audience-id \"\" alone to remove them all. A playtest without "
-                    + "audiences can't be published. Fails (HTTP 400) when an ID isn't one of the seller's audiences.",
-                PackageHelp + " Pass \"\" to --pc-package-id or --console-package-id to remove that package.",
-                "A published playtest returns to draft; publish it again with 'xbox playtest publish'.",
-                DateFormat,
-                "--duration sets the end that long after the --start you pass, so it needs --start; "
-                    + "the playtest's current start isn't used. " + DurationFormat,
-                "Pass --if-match the etag 'xbox playtest get' shows, with or without its double quotes, "
-                    + "such as 0x8DD1234ABCD5678. '*', weak (W/) etags, and lists of etags are refused.",
-                "Fails (HTTP 412) when the playtest changed since the etag in --if-match "
-                    + "was read, or while this update ran; read it again with 'xbox playtest get' and retry.",
-                "Fails (HTTP 409) when the playtest's status doesn't allow changes right now; run 'xbox playtest get' to check it.",
-                "Fails (HTTP 409) when the playtest's end date is more than 5 minutes in the past and --end isn't passed; pass a future --end with the change.",
-                "Exit codes: 0 updated; 1 not updated; 3 the request was sent but its outcome is unknown, "
-                    + "and stderr shows its correlation ID.",
+                new(0, "Updated."),
+                new(1, "Not updated: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Terminal: PlaytestTerminalViews.Updated));
-    }
-
-    /// <summary>
-    /// Asks whether to make a change, as a step: the summary's first line as the change, any
-    /// further lines under it, and then the question. When <c>--confirm</c> was passed, nothing is
-    /// written or asked. The answer's row says when the change was canceled, so the text the caller
-    /// passes for that isn't written.
-    /// </summary>
-    internal static async Task<bool> ConfirmAsync(
-        bool confirmed,
-        TerminalPrompt prompt,
-        string summary,
-        string question,
-        string canceled,
-        CancellationToken cancellationToken)
-    {
-        if (confirmed)
-        {
-            return true;
-        }
-
-        var log = StepLog.Start();
-        var lines = summary.ReplaceLineEndings("\n").Split('\n');
-        log.Write(StatusRow.Info("Change", lines[0]));
-        foreach (var line in lines.Skip(1))
-        {
-            // The summary indents its further lines under its first; the rows already do.
-            log.Write(StatusRow.Field(string.Empty, line.StartsWith("  ", StringComparison.Ordinal) ? line[2..] : line));
-        }
-
-        return await log.ConfirmAsync(
-            confirmed: false,
-            prompt,
-            question,
-            cancellationToken,
-            canceled).ConfigureAwait(false);
     }
 
     [GeneratedRegex("^(\"[\\x21\\x23-\\x7E]+\"|[\\x21\\x23-\\x2B\\x2D-\\x7E]+)$")]
@@ -1030,91 +930,111 @@ internal static partial class PlaytestCommandFactory
         return etag.StartsWith('"') ? etag : $"\"{etag}\"";
     }
 
-    private static string FormatUtc(DateTimeOffset? date) =>
-        date?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) ?? "(unchanged)";
-
-    private static string FormatAudienceIds(IEnumerable<string> ids) =>
-        string.Join(", ", ids.Select(XboxPartnerCommandSupport.ForTerminal));
-
-    private static string DescribeUpdate(PlaytestTarget target, string storeId, string sellerId, PlaytestWrite request)
+    /// <summary>
+    /// What <c>playtest create</c> creates: the game, unless finding it by its title already named it, then
+    /// the playtest, its window, and any audiences and packages.
+    /// </summary>
+    private static IEnumerable<StatusRow> DescribeCreate(
+        ParseResult result, XboxPartnerGameResolver.GameOptions game, string storeId, PlaytestWrite request)
     {
-        var changes = new List<string>();
+        if (XboxPartnerGameResolver.IsNamedByStoreId(result, game))
+        {
+            yield return StatusRow.Done("Game", storeId);
+        }
+
+        yield return StatusRow.Done("Playtest", Line.Plain(request.Name).In(StyleNames.GridValueSubject), "New draft");
+        var (window, length) = TerminalValues.DateRange(Iso(request.StartDate), Iso(request.EndDate));
+        yield return StatusRow.Field("Window", window, length);
+        if (request.AudienceIds is { Count: > 0 } audiences)
+        {
+            yield return StatusRow.Field("Audiences", Line.Join(audiences.Select(audience => (Line?)audience)));
+        }
+
+        if (Packages(request) is { IsEmpty: false } packages)
+        {
+            yield return StatusRow.Field("Packages", packages);
+        }
+    }
+
+    /// <summary>
+    /// What <c>playtest update</c> changes: the game, unless finding it by its title already named it, the
+    /// playtest, a row for each field it sets, and that a published playtest returns to draft.
+    /// </summary>
+    private static IEnumerable<StatusRow> DescribeUpdate(
+        ParseResult result,
+        XboxPartnerGameResolver.GameOptions game,
+        string storeId,
+        PlaytestTarget target,
+        PlaytestWrite request)
+    {
+        if (XboxPartnerGameResolver.IsNamedByStoreId(result, game))
+        {
+            yield return StatusRow.Done("Game", storeId);
+        }
+
+        yield return target.Name is { } name
+            ? StatusRow.Done("Playtest", Line.Plain(name).In(StyleNames.GridValueSubject), target.Id)
+            : StatusRow.Done("Playtest", Line.Plain(target.Id).In(StyleNames.GridValueSubject));
         if (request.Name is not null)
         {
-            changes.Add($"name to '{XboxPartnerCommandSupport.ForTerminal(request.Name)}'");
+            yield return StatusRow.Field("Name", request.Name);
         }
 
-        if (request.Description is not null)
+        if (request.Description is { } description)
         {
-            changes.Add(request.Description.Length == 0 ? "clear the description" : "description");
+            yield return StatusRow.Field("Description", Text(description));
         }
 
-        if (request.LongDescription is not null)
+        if (request.LongDescription is { } longDescription)
         {
-            changes.Add(request.LongDescription.Length == 0 ? "clear the long description" : "long description");
+            yield return StatusRow.Field("Long description", Text(longDescription));
         }
 
-        if (request.StartDate is not null)
+        if (request is { StartDate: { } start, EndDate: { } end })
         {
-            changes.Add($"start to {FormatUtc(request.StartDate)}");
+            var (window, length) = TerminalValues.DateRange(Iso(start), Iso(end));
+            yield return StatusRow.Field("Window", window, length);
         }
-
-        if (request.EndDate is not null)
+        else if (request.StartDate is { } startOnly)
         {
-            changes.Add($"end to {FormatUtc(request.EndDate)}");
+            yield return StatusRow.Field("Start", TerminalValues.Time(startOnly));
         }
-
-        if (request.AudienceIds is not null)
+        else if (request.EndDate is { } endOnly)
         {
-            changes.Add(request.AudienceIds.Count == 0
-                ? "clear the audiences, so it can't be published until it has one"
-                : $"audiences to {FormatAudienceIds(request.AudienceIds)}");
+            yield return StatusRow.Field("End", TerminalValues.Time(endOnly));
         }
 
-        AddPackageChange(changes, "PC", request.PcPackageId);
-        AddPackageChange(changes, "console", request.ConsolePackageId);
+        if (request.AudienceIds is { } audiences)
+        {
+            yield return audiences.Count == 0
+                ? StatusRow.Field("Audiences", "None", "It can't be published until it has one")
+                : StatusRow.Field("Audiences", Line.Join(audiences.Select(audience => (Line?)audience)));
+        }
 
-        var playtest = target.Name is { } name
-            ? $"\"{XboxPartnerCommandSupport.ForTerminal(name)}\" ({target.Id})"
-            : target.Id;
-        return $"Updating playtest {playtest} of game {storeId} under seller {sellerId}: {string.Join(", ", changes)}. "
-            + "A published playtest returns to draft, and must be published again with 'xbox playtest publish'.";
+        if (Packages(request) is { IsEmpty: false } packages)
+        {
+            yield return StatusRow.Field("Packages", packages);
+        }
+
+        yield return StatusRow.Warning(
+            "Status", "If published", "Returns to draft; publish it again with 'xbox playtest publish'");
+
+        static Line Text(string value) => value.Length == 0 ? "Cleared" : value;
     }
 
-    private const string PackageHelp =
-        "A playtest has at most one PC package and one console package. Pass a package's id from 'xbox package list' "
-        + "(PACKAGE ID with --output table) that's ready for a playtest: processingState (STATE) is Processed, validationItems contains no item with "
-        + "severity Error (ERRORS is 0), and isAvailableForPlaytest (PLAYTEST) is true. 'xbox playtest get' shows a playtest's current packages. "
-        + "When the package is in more than one package set, the one on the game's Main branch is used, and in more than one market group of that set, the default one. "
-        + "The request is refused, and nothing is written, when the game has no package with that ID, the ID matches more than one package set "
-        + "with none of them on the Main branch or more than one market group with none of them the default one, the package doesn't target that option's platform, or it isn't "
-        + "available for playtests yet.";
+    private static string? Iso(DateTimeOffset? date) =>
+        date?.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
 
-    private static void AddPackageChange(List<string> changes, string platform, string? packageId)
+    // The packages a write sets, as in "PC 11111111-… · Console removed".
+    private static Line Packages(PlaytestWrite request) =>
+        Line.Join([Package("PC", request.PcPackageId), Package("Console", request.ConsolePackageId)]);
+
+    private static Line? Package(string platform, string? packageId) => packageId switch
     {
-        if (packageId is not null)
-        {
-            changes.Add(packageId.Length == 0
-                ? $"remove the {platform} package"
-                : $"{platform} package to {XboxPartnerCommandSupport.ForTerminal(packageId)}");
-        }
-    }
-
-    private static string DescribePackages(PlaytestWrite request)
-    {
-        var packages = new List<string>();
-        if (!string.IsNullOrEmpty(request.PcPackageId))
-        {
-            packages.Add($"PC package {XboxPartnerCommandSupport.ForTerminal(request.PcPackageId)}");
-        }
-
-        if (!string.IsNullOrEmpty(request.ConsolePackageId))
-        {
-            packages.Add($"console package {XboxPartnerCommandSupport.ForTerminal(request.ConsolePackageId)}");
-        }
-
-        return packages.Count == 0 ? string.Empty : $", with {string.Join(" and ", packages)}";
-    }
+        null => null,
+        "" => $"{platform} removed",
+        _ => $"{platform} {packageId}",
+    };
 
     // The table and terminal views of get and diff read the fields flattened for them, from
     // viewJson; every other format and view reads the playtest as the service returned it.
@@ -1155,11 +1075,22 @@ internal static partial class PlaytestCommandFactory
                     configuration,
                     authenticationService: Program.GetAuthentication(result))
                 : clientFactory(configuration);
-            var sellerId = await XboxPartnerCommandSupport.GetSellerIdAsync(result, sellerOption)
-                .WaitAsync(cancellationToken);
-            audienceListCommand = XboxPartnerCommandSupport.BuildRecoveryCommand(result, "audience list", sellerId);
-            string storeId = await XboxPartnerGameResolver.ResolveStoreIdAsync(
-                result, game, client, baseUrl, sellerId, cancellationToken);
+            string sellerId;
+            string storeId;
+            try
+            {
+                sellerId = await XboxPartnerCommandSupport.GetSellerIdAsync(result, sellerOption)
+                    .WaitAsync(cancellationToken);
+                audienceListCommand = XboxPartnerCommandSupport.BuildRecoveryCommand(result, "audience list", sellerId);
+                storeId = await XboxPartnerGameResolver.ResolveStoreIdAsync(
+                    result, game, client, baseUrl, sellerId, cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                XboxPartnerGameResolver.WriteUnannouncedTitle(result, game);
+                throw;
+            }
+
 
             listCommand = XboxPartnerCommandSupport.BuildRecoveryCommand(
                 result, $"playtest list {XboxPartnerGameResolver.FollowUpOption(result, game, storeId)}", sellerId);

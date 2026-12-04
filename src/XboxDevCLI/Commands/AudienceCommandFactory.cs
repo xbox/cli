@@ -19,10 +19,6 @@ namespace XboxDevCLI.Commands;
 /// </summary>
 internal static partial class AudienceCommandFactory
 {
-    private const string StoredMembersNote =
-        "The members field is the stored member list. It isn't proof that every member has been resolved to an " +
-        "account or can see targeted content.";
-
     public static Command Create() => Create(clientFactory: null);
 
     internal static Command Create(
@@ -43,7 +39,7 @@ internal static partial class AudienceCommandFactory
         var name = new Option<string?>("--name")
         {
             HelpName = "text",
-            Description = "Only list audiences whose name contains this text, ignoring case.",
+            Description = "Only audiences whose name contains this text, ignoring case.",
         };
         name.Validators.Add(option =>
         {
@@ -83,23 +79,13 @@ internal static partial class AudienceCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "Audiences of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "Each audience's name, type, and ID, a row each. --output json writes a JSON object with an " +
-                "audiences array of audience objects, each as the service returns " +
-                "it, such as name, id, dnaTags, sellerId, groupType, and groupUsage, but without members. A " +
-                "list doesn't read members; use 'xbox audience get' for them. With --name, only audiences " +
-                "whose name contains the text, ignoring case; none matching is an empty array. --output table " +
-                "has ID, NAME, and TYPE columns.",
+            Output:
+                "A row for each audience: its name, type, and ID. --output json writes an audiences array with each " +
+                "audience's name, id, dnaTags, sellerId, groupType, and groupUsage, without its members.",
             Examples:
             [
-                "xbox audience list",
-                "xbox audience list --name testers",
-                "xbox audience list --output table",
-                "xbox audience list --seller-id 1234567 --output json-compact",
-            ],
-            LearnMore:
-            [
-                "Pass a listed id to 'xbox audience get', unchanged, to read the audience's members.",
+                new("List the seller's audiences", "xbox audience list"),
+                new("Find audiences by name, as a table", "xbox audience list --name testers --output table"),
             ],
             Table: XboxPartnerCommandSupport.AudienceTableView,
             Terminal: ListView));
@@ -157,25 +143,13 @@ internal static partial class AudienceCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One audience of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The audience's name, type, and ID, how many members it has, and each member. --output json " +
-                "writes the audience as a JSON object as the service returns it, such as name, id, members, " +
-                "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and " +
-                "MEMBER columns, with a row per member, where MEMBERS is the number of members returned. An " +
-                "audience with no members has one row, with 0 under MEMBERS and '-' under MEMBER. With --members-only, " +
-                "text with one member per line, and nothing for an audience with no members.",
+            Output:
+                "The audience's name, type, and ID, how many members it has, and each member. --output json writes its " +
+                "name, id, members, dnaTags, sellerId, groupType, and groupUsage. With --output table, a row per member.",
             Examples:
             [
-                "xbox audience get 1152921504606846976",
-                "xbox audience get 1152921504606846976 --seller-id 1234567 --output table",
-                "xbox audience get 1152921504606846976 --members-only",
-            ],
-            LearnMore:
-            [
-                StoredMembersNote,
-                "An audience ID is opaque: pass it exactly as 'xbox audience list' returns it.",
-                "To add or remove a member, save the output of --members-only to a file, edit it, and pass it to " +
-                    "'xbox audience update --members-file'.",
+                new("Get an audience", "xbox audience get 1152921504606846976"),
+                new("Write only its members, as a members file lists them", "xbox audience get 1152921504606846976 --members-only"),
             ],
             Table: XboxPartnerCommandSupport.AudienceDetailTableView,
             Terminal: GetView));
@@ -194,20 +168,20 @@ internal static partial class AudienceCommandFactory
         [
             StatusRow.Field("Name", Text(context.Payload, "name").In(StyleNames.GridValueSubject)),
             StatusRow.Field("Type", Text(context.Payload, "groupType")),
-            StatusRow.Field("Audience ID", Text(context.Payload, "id")),
+            StatusRow.Field("ID", Text(context.Payload, "id")),
             .. MemberRows(context.Payload),
         ]);
 
     /// <summary>An audience a write changed: <paramref name="change"/>, its name, and how many members it has, then its type and ID.</summary>
     private static TerminalView Changed(string change) => TerminalView.Outcome(
-        context => StatusRow.Done(
+        context => StatusRow.Outcome(
             change,
-            Text(context.Payload, "name").In(StyleNames.GridValueSubject),
+            Text(context.Payload, "name"),
             MemberCount(context.Payload)),
         context =>
         [
             StatusRow.Field("Type", Text(context.Payload, "groupType")),
-            StatusRow.Field("Audience ID", Text(context.Payload, "id")),
+            StatusRow.Field("ID", Text(context.Payload, "id")),
         ]);
 
     private static Line Text(JsonElement audience, string property) =>

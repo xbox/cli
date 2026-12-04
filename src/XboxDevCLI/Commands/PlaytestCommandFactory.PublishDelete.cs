@@ -45,16 +45,16 @@ internal static partial class PlaytestCommandFactory
         XboxPartnerJobDependencies dependencies)
     {
         var playtest = CreatePlaytestArgument();
-        var confirm = CreateConfirmOption("Confirm publishing the playtest without prompting.");
+        var confirm = CreateConfirmOption("Publish without asking first.");
         var noWait = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the publish is queued, without waiting for it to finish.",
+            Description = "Return once the publish is queued.",
         };
         var timeout = TestAccountCommandFactory.CreateTimeoutOption("the publish to finish");
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("publish", "Publish a playtest and wait until it's scheduled or live")
+        var command = new Command("publish", "Publish a playtest, and wait until it's scheduled or live")
         {
             playtest, confirm, noWait, timeout, game.StoreId, game.TitleId, seller, baseUrl,
         };
@@ -74,25 +74,19 @@ internal static partial class PlaytestCommandFactory
                     var log = StepLog.Start();
                     if (XboxPartnerGameResolver.IsNamedByStoreId(result, game))
                     {
-                        log.Write(StatusRow.Info("Game", storeId, $"seller {sellerId}"));
+                        log.Write(StatusRow.Done("Game", storeId));
                     }
 
                     var (id, summary) = await ReadPlaytestAsync(
-                        log, client, url, sellerId, storeId, result.GetRequiredValue(playtest), cancellationToken);
+                        log, client, url, sellerId, storeId, result.GetRequiredValue(playtest), cancellationToken,
+                        includeWindow: true);
                     var recovery = XboxPartnerCommandSupport.BuildRecoveryCommand(
                         result,
                         $"playtest get {ShellQuoting.Quote(id)} {XboxPartnerGameResolver.FollowUpOption(result, game, storeId)}",
                         sellerId);
-                    if (UsableEtag(log, summary.Etag) is not { } etag)
+                    if (UsableEtag(log, summary.Etag, id) is not { } etag)
                     {
                         return 1;
-                    }
-
-                    // The window says whether the playtest goes live now or later, which matters before confirming.
-                    if (summary.StartDate is not null || summary.EndDate is not null)
-                    {
-                        var (range, length) = TerminalValues.DateRange(summary.StartDate, summary.EndDate);
-                        log.Write(StatusRow.Field("Window", range, length));
                     }
 
                     var initialStatus = summary.Status;
@@ -139,7 +133,9 @@ internal static partial class PlaytestCommandFactory
                                 onSending: () => sent = true),
                             response => PlaytestFields.ReadMessages(response, "warnings").Count > 0
                                 ? StatusRow.Warning("Publish", "Queued with warnings", JobDetail(response))
-                                : ShowsJob(result, noWait) ? StatusRow.Done("Publish", "Queued", JobDetail(response)) : null,
+                                : XboxPartnerCommandSupport.ShowsJob(result, result.GetValue(noWait))
+                                    ? StatusRow.Done("Publish", "Queued", JobDetail(response))
+                                    : null,
                             outcomeUnknown: exception => sent && XboxPartnerCommandSupport.IsUncertainSubmission(exception));
                     }
                     catch (OperationCanceledException) when (!sent && cancellationToken.IsCancellationRequested)
@@ -152,6 +148,7 @@ internal static partial class PlaytestCommandFactory
                             && TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") == "playtest_publish_blocked"
                             && PlaytestFields.ReadMessages(exception.ResponseBody, "validation") is { Count: > 0 } checks)
                     {
+                        log.Write(StatusRow.Field("ID", id));
                         XboxPartnerCommandSupport.WriteCorrelationRow(exception.CorrelationId);
                         log.Note("The playtest wasn't published, because these checks failed:");
                         WriteChecks(log, checks);
@@ -172,6 +169,11 @@ internal static partial class PlaytestCommandFactory
                         log.Note($"Check the playtest's status before publishing again with: {recovery}");
                         XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken, correlationId);
                         return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
+                    }
+                    catch (XboxPartnerApiException)
+                    {
+                        log.Write(StatusRow.Field("ID", id));
+                        throw;
                     }
 
                     WriteChecks(log, PlaytestFields.ReadMessages(json, "warnings"));
@@ -199,40 +201,27 @@ internal static partial class PlaytestCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "One playtest of a game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
             Terminal: TerminalView.Rendered,
-            Output: "Once the playtest is Scheduled, Live, or PublishFailed, the state it ended in, then its window, "
-                + "audiences, and packages; with --no-wait, that the publish is queued. --output json writes the "
-                + "playtest as 'xbox playtest get' does, or with --no-wait, the publish response: a JSON object with "
-                + "publishJobId and warnings. Nothing is written to stdout when the publish is refused, its outcome "
-                + "is unknown, or the wait ends first. --output table is refused. Each step, warnings, failed checks, "
-                + "and recovery commands go to stderr.",
-            SafetyDetails: "Publishes a playtest in Partner Center, which offers it to its audiences from its start date. "
-                + "Requires --confirm (--yes, -y) or terminal confirmation. The request is sent once and never "
-                + "retried.",
+            Details:
+                "Offers the playtest to its audiences from its start date. Ctrl+C stops waiting, not the publish.",
+            Output:
+                "Once the playtest is Scheduled, Live, or PublishFailed, the state it ended in, then its window, " +
+                "audiences, packages, and share link; with --no-wait, that the publish is queued. --output json " +
+                "writes the playtest as playtest get does, or with --no-wait, publishJobId and warnings. Nothing " +
+                "is written to stdout on exit 1, 3, or 4.",
             Examples:
             [
-                "xbox playtest publish 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --confirm",
-                "xbox playtest publish \"My sample playtest\" --store-id 9N0000000000 --confirm",
-                "xbox playtest publish 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --no-wait --confirm",
+                new("Publish a playtest", "xbox playtest publish 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000"),
+                new("Publish a playtest by its name", "xbox playtest publish \"Nod Arena alpha\" --store-id 9N0000000000"),
+                new("Start publishing without waiting for it", "xbox playtest publish 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --no-wait"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                PlaytestNameHelp,
-                "The playtest is read first, and the publish applies only to the version read. If the playtest "
-                    + "changes in between, the publish fails (HTTP 412); read it again and retry.",
-                "Before asking, the command checks the game's XBOX services setup, such as whether its embargo date is after "
-                    + "the playtest end date, and lists anything to review on stderr. These checks only advise and never stop the publish; "
-                    + "--confirm publishes without asking. If they can't run, the command says so and publishes as usual.",
-                "When the service's own checks block the publish, nothing is queued, and stderr lists each failed check as an error "
-                    + "or a warning. Fix the errors and publish again.",
-                "Fails (HTTP 409) when the playtest's status doesn't allow publishing; "
-                    + "check it with 'xbox playtest get'.",
-                "Waits by checking the playtest's status every 10 seconds, until it's Scheduled, Live, or PublishFailed, "
-                    + "or --timeout passes. Ctrl+C stops waiting; the publish continues on the service.",
-                "Exit codes: 0 published, or queued with --no-wait; 1 not published; 2 the publish failed "
-                    + "(status PublishFailed); 3 the request was sent but its outcome is unknown, and stderr shows "
-                    + "its correlation ID; 4 the publish was queued, but waiting ended before it finished.",
+                new(0, "Scheduled or live, or queued with --no-wait."),
+                new(1, "Not published: the request or a check refused it, or nothing was sent."),
+                new(2, "The publish failed: the playtest is PublishFailed."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Queued, but the wait ended before it finished. stderr gives a command to check it."),
             ]));
     }
 
@@ -241,16 +230,16 @@ internal static partial class PlaytestCommandFactory
         XboxPartnerJobDependencies dependencies)
     {
         var playtest = CreatePlaytestArgument();
-        var confirm = CreateConfirmOption("Confirm deleting the playtest without prompting.");
+        var confirm = CreateConfirmOption("Delete without asking first.");
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
         var noWait = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the delete is queued, without waiting for it to finish.",
+            Description = "Return once the delete is queued.",
         };
         var timeout = TestAccountCommandFactory.CreateTimeoutOption("the delete to finish");
-        var command = new Command("delete", "Delete a playtest and wait for the delete to finish")
+        var command = new Command("delete", "Delete a playtest, and wait until it's deleted")
         {
             playtest, confirm, noWait, timeout, game.StoreId, game.TitleId, seller, baseUrl,
         };
@@ -270,11 +259,12 @@ internal static partial class PlaytestCommandFactory
                     var log = StepLog.Start();
                     if (XboxPartnerGameResolver.IsNamedByStoreId(result, game))
                     {
-                        log.Write(StatusRow.Info("Game", storeId, $"seller {sellerId}"));
+                        log.Write(StatusRow.Done("Game", storeId));
                     }
 
                     var (id, summary) = await ReadPlaytestAsync(
                         log, client, url, sellerId, storeId, result.GetRequiredValue(playtest), cancellationToken);
+                    log.Write(StatusRow.Field("ID", id));
                     var recovery = XboxPartnerCommandSupport.BuildRecoveryCommand(
                         result,
                         $"playtest get {ShellQuoting.Quote(id)} {XboxPartnerGameResolver.FollowUpOption(result, game, storeId)}",
@@ -366,48 +356,30 @@ internal static partial class PlaytestCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "One playtest of a game owned by the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
             Terminal: TerminalView.Rendered,
-            Output: "Once the playtest is deleted, that it's deleted; with --no-wait, that the delete is queued. "
-                + "--output json writes the delete response: a JSON object with status, and deleteJobId "
-                + "and error when the service returns them. With --no-wait, it's written as soon as the "
-                + "delete is queued; a status other than Deleted, such as Deleting, means it's still running. "
-                + "Nothing is written to stdout when the delete is refused, its outcome is unknown, or the wait "
-                + "ends first. --output table is refused. Each step and recovery commands go to stderr.",
-            SafetyDetails: "Deletes a playtest in Partner Center, which can't be undone. Requires --confirm "
-                + "(--yes, -y) or terminal confirmation. The request is sent once and never retried.",
+            Details: "You can't undo the delete. Ctrl+C stops waiting, not the delete.",
+            Output:
+                "Once the playtest is deleted, that it's deleted; with --no-wait, that the delete is queued. " +
+                "--output json writes the delete response, with its status. Nothing is written to stdout on exit " +
+                "1, 3, or 4.",
             Examples:
             [
-                "xbox playtest delete 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --confirm",
-                "xbox playtest delete 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --no-wait --confirm",
+                new("Delete a playtest", "xbox playtest delete 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000"),
+                new("Start deleting without waiting for it", "xbox playtest delete 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --no-wait"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                PlaytestNameHelp,
-                "The playtest is read first, and the delete applies only to the version read. A delete that fails "
-                    + "with HTTP 412 may already be queued: wait, then read the playtest "
-                    + "again with 'xbox playtest get' before deleting again.",
-                "Fails (HTTP 409) when the playtest's status doesn't allow deleting; "
-                    + "check it with 'xbox playtest get'.",
-                "Waits by checking the playtest's status every 10 seconds, until it's Deleted or no longer found, "
-                    + "or --timeout passes. Ctrl+C stops waiting; the delete continues on the service.",
-                "Exit codes: 0 deleted, or queued with --no-wait; 1 not deleted; 3 the request was sent but its "
-                    + "outcome is unknown, and stderr shows its correlation ID; 4 the delete was queued, but waiting "
-                    + "ended before it finished.",
+                new(0, "Deleted, or queued with --no-wait."),
+                new(1, "Not deleted: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Queued, but the wait ended before it finished. stderr gives a command to check it."),
             ]));
     }
 
-    // The checks only advise, so failing to read them, for example from a service that doesn't
-    // offer them yet, never stops the publish. Null when they couldn't run.
-    // At a terminal, the wait shows progress and the result says how it ended, so the job is shown
-    // only when asked for. Anywhere else, such as in CI, a run stopped while waiting still leaves it.
-    private static bool ShowsJob(ParseResult result, Option<bool> noWait) =>
-        result.GetValue(noWait)
-        || result.GetValue(Program.VerboseOption)
-        || !TerminalStream.For(Console.Error).Capabilities.IsTerminal;
-
     private sealed record Readiness(IReadOnlyList<string> Warnings, IReadOnlyList<string> Passed);
 
+    // The checks only advise, so failing to read them, for example from a service that doesn't
+    // offer them yet, never stops the publish. Null when they couldn't run.
     private static async Task<Readiness?> ReadReadinessAsync(
         ParseResult result,
         XboxPartnerClient client,
@@ -432,8 +404,8 @@ internal static partial class PlaytestCommandFactory
         }
     }
 
-    // Finds the playtest by its ID or name and reads it, as a step that names it and says what it is, with its ID
-    // under it: "✓ Playtest   First Look   Draft · 2 audiences", then "  ID   11111111-…".
+    // Finds the playtest by its ID or name and reads it, as a step that names it and says what it is:
+    // "✓ Playtest   Nod Arena alpha   Draft · 2 audiences · Dec 4 → Dec 18, 2026 UTC".
     private static async Task<(string Id, PlaytestFields.PlaytestSummary Summary)> ReadPlaytestAsync(
         StepLog log,
         XboxPartnerClient client,
@@ -441,7 +413,8 @@ internal static partial class PlaytestCommandFactory
         string sellerId,
         string storeId,
         string value,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeWindow = false)
     {
         var finding = IsPlaytestName(value);
         var id = string.Empty;
@@ -464,19 +437,24 @@ internal static partial class PlaytestCommandFactory
                 return StatusRow.Done(
                     "Playtest",
                     PlaytestTerminalViews.Name(playtest).In(StyleNames.GridValueSubject),
-                    PlaytestTerminalViews.Summary(playtest));
+                    PlaytestTerminalViews.Summary(playtest, includeWindow));
             });
-        log.Write(StatusRow.Field("ID", id));
         return (id, PlaytestFields.ReadSummary(json));
     }
 
     // The etag goes into If-Match, so it must be one exact etag. Without one, the gateway would act
     // on whatever version it reads, which is not the version the user confirmed.
-    private static string? UsableEtag(StepLog log, string? etag)
+    // Publish shows the playtest's ID only in its result, so it passes the ID to show it here instead.
+    private static string? UsableEtag(StepLog log, string? etag, string? id = null)
     {
         if (QuoteEtag(etag) is { } quoted)
         {
             return quoted;
+        }
+
+        if (id is not null)
+        {
+            log.Write(StatusRow.Field("ID", id));
         }
 
         log.Write(StatusRow.Failed("ETag", "Missing"));

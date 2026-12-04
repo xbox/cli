@@ -14,7 +14,6 @@ internal static class PlaytestTableViews
             new TableColumn("PLAYTEST ID", "playtestId", 40),
             new TableColumn("NAME", "name", 40),
             new TableColumn("STATUS", "status", 16),
-            new TableColumn("TYPE", "type", 12),
             new TableColumn("START", "startDate", 25),
             new TableColumn("END", "endDate", 25),
         ]);

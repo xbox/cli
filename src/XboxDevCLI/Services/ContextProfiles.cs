@@ -87,8 +87,7 @@ internal static class ContextProfiles
         var option = new Option<string?>("--profile")
         {
             Description =
-                $"Use the context values saved in this profile. Defaults to {EnvironmentVariable}, "
-                + $"then '{Default}'.",
+                $"Saved-context profile. Default: {EnvironmentVariable}, then {Default}.",
             HelpName = "name",
         }.WithAudience(OptionAudience.SavedContext);
         option.Validators.Add(result =>

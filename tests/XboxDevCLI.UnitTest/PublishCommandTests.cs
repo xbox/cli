@@ -97,6 +97,7 @@ public class PublishCommandTests
                 "Run with --validate-only first to see which achievements this publish adds to RETAIL.",
             ],
             StepRowText.FlatLines(stderr.ToString()));
+        Assert.Matches("\\r?\\n\\r?\\n✗ Confirm ", stderr.ToString());
     }
 
     [Theory]
@@ -375,6 +376,22 @@ public class PublishCommandTests
             StepRowText.FlatLines(run.Stderr));
     }
 
+    // At a terminal that can redraw, the job shows only once the wait ends without the new version.
+    [Fact]
+    public async Task Command_AccountPublishWhoseVersionCantBeRead_NamesTheJobAtATerminal()
+    {
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
+        var handler = new CapturingHandler(
+            (HttpStatusCode.OK, AccountStarted), (HttpStatusCode.Forbidden, """{"status":403,"title":"Forbidden"}"""));
+
+        var run = await RunAsync(new Prompt(interactive: false), handler, "--scope", "account", "--confirm");
+
+        Assert.Equal(PublishCommandFactory.PublishNotFinishedExitCode, run.ExitCode);
+        var started = run.Stderr.IndexOf($"✓ Publish     Started                     job {JobId}", StringComparison.Ordinal);
+        Assert.True(started >= 0, run.Stderr);
+        Assert.True(started < run.Stderr.IndexOf("Unreadable", StringComparison.Ordinal), run.Stderr);
+    }
+
     [Fact]
     public async Task Command_AccountPublishCanceledWhileWaiting_SaysHowToTellWhetherTheDraftIsLive()
     {
@@ -447,7 +464,7 @@ public class PublishCommandTests
             CancellationToken.None,
             ["--scope", "account", "--confirm"]);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.Empty(stdout);
         Assert.Equal("Request timed out.", TestAccountCommandTests.Row(stderr, "Error"));
         Assert.EndsWith(
@@ -1070,7 +1087,7 @@ public class PublishCommandTests
             string.Concat(
                 new[]
                 {
-                    "✓ Published   XDKS.1                      from TESTSB.42 · version 52",
+                    "● Published   XDKS.1                      from TESTSB.42 · version 52",
                     $"  Job ID      {JobId}",
                 }.Select(line => line + Environment.NewLine)),
             run.Stdout);
@@ -1083,7 +1100,6 @@ public class PublishCommandTests
                     "  XDKS.1 holds are deleted. Deleted files can't be recovered.",
                     $"✓ Publish     Started                     job {JobId}",
                     "· Wait        Up to 5 minutes             for the publish to finish",
-                    "✓ Publish     Published                   to XDKS.1",
                     string.Empty,
                 }.Select(line => line + Environment.NewLine)),
             run.Stderr);
@@ -1147,6 +1163,21 @@ public class PublishCommandTests
         Assert.Contains(
             $"✗ Publish | Failed | job {JobId} · Achievement 3 is missing a name.",
             StepRowText.FlatLines(run.Stderr));
+    }
+
+    // The terminal format's result names the job, so a failed publish at a terminal that can redraw leaves no Started row.
+    [Fact]
+    public async Task Command_WhenTheJobFailsAtATerminal_NamesTheJobOnlyInTheResult()
+    {
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
+        var handler = new CapturingHandler((HttpStatusCode.OK, Started), LastPublish("Failed"));
+
+        var run = await RunAsync(
+            new Prompt(interactive: false), handler, "--sandbox-id", "XDKS.1", "--output", "terminal");
+
+        Assert.Equal(PublishCommandFactory.PublishFailedExitCode, run.ExitCode);
+        Assert.Contains(JobId, run.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Started", run.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1262,7 +1293,7 @@ public class PublishCommandTests
 
         (int exitCode, string stdout, string stderr) = await RunDirectAsync(handler, cancellationToken: cancellation.Token);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.Empty(stdout);
         Assert.Collection(
             StepRowText.FlatLines(stderr),
@@ -1279,7 +1310,7 @@ public class PublishCommandTests
 
         (int exitCode, _, string stderr) = await RunDirectAsync(handler);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.DoesNotContain("x-ms-correlation-id", stderr, StringComparison.Ordinal);
     }
 
@@ -1290,7 +1321,7 @@ public class PublishCommandTests
 
         (int exitCode, _, string stderr) = await RunDirectAsync(handler);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.Contains("Request timed out." + Environment.NewLine, stderr, StringComparison.Ordinal);
         Assert.Contains(
             "! Publish | Outcome unknown | It is unknown whether the publish to XDKS.1 started", StepRowText.Flat(stderr), StringComparison.Ordinal);
@@ -1306,7 +1337,7 @@ public class PublishCommandTests
         int exitCode = await PublishCommandFactory.RunAsync(
             client, 12345, Request("HIDDEN"), OutputOptions.Json, stdout, stderr, CancellationToken.None);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.EndsWith(
             "! Publish | Outcome unknown | It is unknown whether the title-wide publish started\n" +
                 $"Don't resubmit it. Check with: xbox xbl config status --scid {Scid} --seller-id 12345 --scope title",
@@ -1358,7 +1389,7 @@ public class PublishCommandTests
                     Program.NoResponseFileConfig)
                 .InvokeAsync(cancellationToken: cancellation.Token);
 
-            Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+            Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
             Assert.Contains(
                 "It is unknown whether the publish to XDKS.1 started", StepRowText.Flat(stderr.ToString()), StringComparison.Ordinal);
         }
@@ -1388,7 +1419,6 @@ public class PublishCommandTests
             string.Concat(
                 new[]
                 {
-                    $"· Target      SCID {Scid}  seller 1234567",
                     "! Validation  Warning: achievements2017.xml: Achievement 3 has no image, so players see a",
                     "              placeholder until you upload one and publish again. (AchievementImageMissing)",
                     "! This publish would add 2 achievements to RETAIL: 1, 2. Once they're live in RETAIL, achievements",
@@ -1400,8 +1430,9 @@ public class PublishCommandTests
             string.Concat(
                 new[]
                 {
-                    "✓ Validated   RETAIL                      Not published",
+                    "● Validated   RETAIL                      Not published",
                     "  Version     52",
+                    $"  Target      SCID {Scid}  seller 1234567",
                 }.Select(line => line + Environment.NewLine)),
             run.Stdout);
     }
@@ -1416,7 +1447,7 @@ public class PublishCommandTests
             ResolvedScid = Scid,
         };
 
-        var run = await RunAsync(new Prompt(interactive: true, "y"), handler, "--sandbox-id", "RETAIL");
+        var run = await RunAsync(new Prompt(interactive: true, "y"), handler, "--sandbox-id", "RETAIL", "--output", "terminal");
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(2, handler.Bodies.Count);
@@ -1425,6 +1456,86 @@ public class PublishCommandTests
             run.Stderr.IndexOf("· Target", StringComparison.Ordinal),
             0,
             run.Stderr.IndexOf("Publish to RETAIL?", StringComparison.Ordinal));
+        Assert.Contains($"Target | SCID {Scid}", StepRowText.Flat(run.Stdout), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Command_AnsweredYes_NamesTheConfigurationItUsedInTheResult()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        var handler = new CapturingHandler(HttpStatusCode.OK, """{"Status":"Success","SourceVersion":"52"}""")
+        {
+            ResolvedScid = Scid,
+        };
+
+        var run = await RunAsync(
+            new Prompt(interactive: true, "y"), handler,
+            "--sandbox-id", "CERT", "--source-sandbox-id", "XDKS.1", "--output", "terminal");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.DoesNotContain("· Target", run.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            string.Concat(
+                new[]
+                {
+                    "● Published   CERT                        from XDKS.1 · version 52",
+                    $"  Target      SCID {Scid}  seller 1234567",
+                }.Select(line => line + Environment.NewLine)),
+            run.Stdout);
+    }
+
+    [Fact]
+    public async Task Command_AnsweredYes_WithJson_WritesTheTargetOnStderr()
+    {
+        var handler = new CapturingHandler(HttpStatusCode.OK, """{"Status":"Success","SourceVersion":"52"}""")
+        {
+            ResolvedScid = Scid,
+        };
+
+        var run = await RunAsync(new Prompt(interactive: true, "y"), handler, "--sandbox-id", "CERT", "--output", "json");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains($"· Target | SCID {Scid} | seller 1234567", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
+        Assert.DoesNotContain("Target", run.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Command_AnsweredYes_WhenTheWaitTimesOut_WritesTheTargetThenTheJobThenWhyItEnded()
+    {
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
+        var handler = new CapturingHandler((HttpStatusCode.OK, Started), LastPublish("Running")) { ResolvedScid = Scid };
+
+        var run = await RunAsync(
+            new Prompt(interactive: true, "y"), handler, "--sandbox-id", "CERT", "--timeout", "30s", "--output", "terminal");
+
+        Assert.Equal(PublishCommandFactory.PublishNotFinishedExitCode, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        int target = run.Stderr.IndexOf($"· Target      SCID {Scid}  seller 1234567", StringComparison.Ordinal);
+        int job = run.Stderr.IndexOf($"✓ Publish     Started                     job {JobId}", StringComparison.Ordinal);
+        int ended = run.Stderr.IndexOf("Publish     Still running", StringComparison.Ordinal);
+        Assert.True(target >= 0 && target < job && job < ended, run.Stderr);
+    }
+
+    [Fact]
+    public async Task Command_AnsweredYes_WhenCanceledWhileWaiting_WritesTheTargetOnStderr()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var jobs = new XboxPartnerJobDependencies(
+            (_, cancellationToken) =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled(cancellationToken);
+            },
+            () => DateTimeOffset.UnixEpoch,
+            TerminalPrompt.Default with { IsTerminal = () => false });
+
+        var run = await RunAsync(
+            new Prompt(interactive: true, "y"), new CapturingHandler(HttpStatusCode.OK, Started) { ResolvedScid = Scid },
+            jobs, [], cancellation.Token, ["--sandbox-id", "CERT", "--output", "terminal"]);
+
+        Assert.Equal(PublishCommandFactory.PublishNotFinishedExitCode, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Contains($"· Target | SCID {Scid} | seller 1234567", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
     }
 
     private static XboxLivePublishRequest Request(

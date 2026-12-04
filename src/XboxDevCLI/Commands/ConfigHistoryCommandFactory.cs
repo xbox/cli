@@ -54,25 +54,24 @@ internal static class ConfigHistoryCommandFactory
     {
         var sellerOption = new XdtsSellerOption();
         var scope = new XboxLiveConfigurationScope(
-            "The case-sensitive sandbox ID. ALL, HIDDEN, and HISTORY hold the title's configuration, which has no history.",
+            "Case-sensitive sandbox ID.",
             account: false);
         var actionOption = new Option<string?>("--action")
         {
-            Description = "Show only saves, publishes, or copies. Default: all of them.",
+            Description = "Show only saves, publishes, or copies.",
         };
         actionOption.AcceptOnlyFromAmong(Actions);
         var featureOption = new Option<string[]>("--feature")
         {
             HelpName = "name",
             Description =
-                "Show only changes to this feature: its name as the output shows it, a document name such as " +
-                "achievements2017.xml, or a document type such as achievements2017. Repeat for more.",
+                "Show only changes to this feature, such as achievements2017.xml or achievements2017. Repeat for more.",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };
         var limitOption = new Option<int?>("--limit")
         {
-            Description = "Return at most this many of the newest matching entries. Default: every entry.",
+            Description = "Show at most this many of the newest entries. Default: every entry.",
         };
         limitOption.Validators.Add(result =>
         {
@@ -89,25 +88,16 @@ internal static class ConfigHistoryCommandFactory
             "Show a sandbox configuration's saves, publishes, and copies, newest first, and what each changed");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title's sandbox configuration. The title configuration has no history.",
             Output:
-                "By default, a row per entry, newest first, with its version, action, time, author, and what it " +
-                "changed. With --output json, one JSON object: the SCID, sandbox, and entries, newest first. Each " +
-                "entry has its " +
-                "action (save, publish, or copy), version, sandbox, time, author, the save's message, and documents: " +
-                "what it changed in each feature XBOX services describe. Table output shows one row per feature in " +
-                "each entry. " + ListProgress.HelpOutput,
+                "A row per entry, newest first: its version, action, time, author, and what it changed. " +
+                "--output json writes the entries, each with its action, version, sandbox, time, author, " +
+                "message, and documents: what it changed in each feature, such as achievements.",
             Examples:
             [
-                "xbox xbl config history --sandbox-id XDKS.1",
-                "xbox xbl config history --sandbox-id XDKS.1 --limit 10 --output table",
-                "xbox xbl config history --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017",
-                "xbox xbl config history --sandbox-id XDKS.1 --action publish",
-            ],
-            LearnMore:
-            [
-                "XBOX services keep no history of the title configuration. Run config status --scope title for its state.",
-                "XBOX services describe only some features, such as achievements, leaderboards, stats, localization, presence, and multiplayer sessions, and add a save to the history shortly after it. A save that changed only other features has no documents.",
+                new("Show a sandbox's history", "xbox xbl config history --title-id 1234ABCD --sandbox-id XDKS.1"),
+                new("Show the last 10 entries as a table", "xbox xbl config history --title-id 1234ABCD --sandbox-id XDKS.1 --limit 10 --output table"),
+                new("Show who changed achievements, and when", "xbox xbl config history --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017"),
+                new("Show only publishes", "xbox xbl config history --title-id 1234ABCD --sandbox-id XDKS.1 --action publish"),
             ],
             Terminal: XboxLiveTerminalViews.History,
             Table: HistoryTableView));

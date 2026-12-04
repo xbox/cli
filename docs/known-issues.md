@@ -112,54 +112,25 @@ draft with what's published, is still right.
 
 ### `xbox playfab api /Admin/UpdatePolicy` can overwrite the policy without confirmation
 
+**Fixed**
+
+With `"OverwritePolicy": true` in the request body, this call now asks first, and refuses a
+title from saved context or `XBOX_PLAYFAB_TITLE_ID`: pass `--playfab-title-id`.
+
 With `"OverwritePolicy": true` in the request body, this call replaces the title's whole API
 access policy without the safeguards of `xbox playfab api-policy set --overwrite`: it doesn't
 require `--confirm`, and it can use the title from saved context or `XBOX_PLAYFAB_TITLE_ID`.
 A wrong policy can lock every player out of the title.
 
-**Workaround:** use [`xbox playfab api-policy set --overwrite`](commands/playfab/api-policy.md)
-instead, which requires `--confirm` and the title passed with `--playfab-title-id`.
-
 ### `playfab title-data delete` and `playfab player-data delete` don't ask first
+
+**Fixed**
+
+Both now ask before they delete, and without a terminal they refuse unless you pass
+`--confirm`.
 
 Other commands that delete something ask before they run, or refuse without `--confirm`. These
 two delete the keys you name immediately.
-
-### `--keys` takes a comma-separated list
-
-**Fixed**
-
-Use `--key` instead, once for each key: `--key level --key legacyFlag`. A comma is now part
-of the value, so `--key level,legacyFlag` names one key.
-
-`--keys` on `xbox playfab title-data` and `xbox playfab player-data` takes a comma-separated
-list. It'll change to a repeated option, so scripts that use it will need updating.
-
-Until then, `--keys` can't name a key that contains a comma. To read one, pass it with
-`--key`, which takes the name whole, but `delete` has only `--keys`.
-
-**Workaround:** to delete the key, call the API that `delete` uses with
-[`xbox playfab api`](commands/playfab/api.md). For title data, set the key's value to `null`,
-with `/Admin/SetTitleInternalData` instead for internal title data:
-
-```bash
-echo '{"Key":"Level,Bonus","Value":null}' | xbox playfab api /Admin/SetTitleData --body-file - --playfab-title-id ABC123
-```
-
-For player data, list the key in `KeysToRemove`, using the update API for the data's
-visibility from [Player data](commands/playfab/player-data.md):
-
-```bash
-echo '{"PlayFabId":"PLAYER123","KeysToRemove":["Level,Bonus"]}' | xbox playfab api /Admin/UpdateUserData --body-file - --playfab-title-id ABC123
-```
-
-### `--member-ids` takes a comma-separated list
-
-**Fixed**
-
-[`xbox playfab group member`](commands/playfab/group.md) commands take each member with a
-repeated `--member-id`. `--member-ids` still takes a comma-separated list in this release, with
-a warning on stderr, and it's removed in the next one.
 
 ## Scripts and agents
 

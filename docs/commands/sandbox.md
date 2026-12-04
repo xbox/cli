@@ -53,7 +53,7 @@ characters. The CLI converts it to upper case.
 
 A seller's sandbox IDs are the seller's account moniker followed by a number, such as
 `ABCDEF.1`. `get` and `create` also accept the number alone: when the seller's moniker is
-`ABCDEF`, `xbox sandbox get 1 --seller-id 1234567` reads `ABCDEF.1`.
+`ABCDEF`, `xbox sandbox get 1` reads `ABCDEF.1`.
 
 - A number is `0` to `999` without a leading zero. `create` refuses `58`, which is reserved for
   Isolated sandboxes.
@@ -124,14 +124,14 @@ xbox sandbox create ABCDEF.1 --seller-id 1234567
 
 `sandbox create` asks before it creates the sandbox; without a terminal, it needs `--confirm`.
 
-The command sends the request once and waits up to two minutes for the creation job, retrying
-brief failures reading the job, such as throttling or a dropped connection. When the
-job succeeds, it shows the new sandbox, which `--output json` writes in the same shape as
-`sandbox get`. The job ID,
-correlation ID, and what to check next go to stderr. When the exit code is `3` or `4`, check with
-`sandbox get <sandbox-id>`, and don't run the command again: the sandbox can still be created after
-the command exits. When the exit code is `2` with `--free-number`, run the command again with the
-sandbox ID it chose instead of `--free-number`, so it can't create a second sandbox.
+The command sends the request once and waits up to two minutes for the creation job, retrying brief
+failures reading the job, such as throttling or a dropped connection. When the job succeeds, it
+shows the new sandbox, which `--output json` writes in the same shape as `sandbox get`. Unless the
+sandbox is created, stderr gives the job ID, the request's correlation ID, and what to check next.
+When the exit code is `3` or `4`, check with `sandbox get <sandbox-id>`, and don't run the command
+again: the sandbox can still be created after the command exits. When the exit code is `2` with
+`--free-number`, run the command again with the sandbox ID it chose instead of `--free-number`, so
+it can't create a second sandbox.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -157,7 +157,7 @@ List sandboxes, and get three of them:
 xbox sandbox list --output table
 xbox sandbox get ABCDEF.1
 xbox sandbox get RETAIL
-xbox sandbox get 1 --seller-id 1234567
+xbox sandbox get 1
 ```
 
 List only your own Shared development sandboxes:

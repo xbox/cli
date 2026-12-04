@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -25,7 +26,7 @@ public class TestAccountDeleteCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Help_DescribesTheSellerScope()
+    public async Task Help_NamesTheSellerDefault()
     {
         var handler = new XboxPartnerHttpMessageHandler();
 
@@ -34,7 +35,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(handler.Requests);
         string help = string.Join(' ', result.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'.", help, StringComparison.Ordinal);
+        Assert.Contains("XBOX_SELLER_ID", help, StringComparison.Ordinal);
         Assert.DoesNotContain("'seller set'", help, StringComparison.Ordinal);
     }
 
@@ -55,7 +56,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal("deleting", output.RootElement.GetProperty("state").GetString());
         Assert.Equal("del-1", output.RootElement.GetProperty("jobId").GetString());
         Assert.Matches("✓ Delete +Batch 42 +Job del-1", result.Stderr);
-        Assert.Contains("xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("· Next        xbox test-account batch get 42 --seller-id 1234567", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -87,8 +88,9 @@ public class TestAccountDeleteCommandTests : IDisposable
         using JsonDocument output = JsonDocument.Parse(result.Stdout);
         Assert.Equal(TestAccountCommandFactory.DeletedState, output.RootElement.GetProperty("state").GetString());
         Assert.Equal("ABCD-tester", output.RootElement.GetProperty("emailTemplate").GetString());
+        Assert.Matches("✓ Delete +Batch 42 +Job del-1", result.Stderr);
         Assert.Matches("· Wait +Up to 5 minutes +Batch 42 to be deleted", result.Stderr);
-        Assert.Matches("✓ Deleted +Batch 42", result.Stdout + result.Stderr);
+        Assert.Matches("● Deleted +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -121,6 +123,28 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal(2, handler.Requests.Count(request => request.Method == HttpMethod.Get));
     }
 
+    // At a terminal that can redraw, a delete that doesn't end with the batch gone still names its job,
+    // before the step that failed.
+    [Theory]
+    [InlineData(false, TestAccountCommandFactory.JobFailedExitCode, "Batch still exists")]
+    [InlineData(true, TestAccountCommandFactory.JobNotFinishedExitCode, "Status      Failed")]
+    public async Task Delete_AtATerminal_ShowsTheJobUnlessTheBatchIsGone(bool readFails, int exitCode, string status)
+    {
+        using var _ = TestEnvironment.SimulateLiveTerminal();
+        var handler = readFails
+            ? new XboxPartnerHttpMessageHandler(Deletion(), Problem(HttpStatusCode.Forbidden, "test_account_access_denied"))
+            : new XboxPartnerHttpMessageHandler(Deletion(), Batch(jobId: null), Batch(jobId: null));
+
+        Invocation result = await InvokeAsync(DeleteArgs("--confirm"), handler);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Matches("✓ Delete +Batch 42 +Job del-1", result.Stderr);
+        Assert.True(
+            result.Stderr.IndexOf("✓ Delete", StringComparison.Ordinal)
+            < result.Stderr.IndexOf(status, StringComparison.Ordinal),
+            result.Stderr);
+    }
+
     [Fact]
     public async Task Delete_OneReadWithoutAJobIsNotTakenAsStopped()
     {
@@ -134,7 +158,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         Invocation result = await InvokeAsync(DeleteArgs("--confirm"), handler);
 
         Assert.True(result.ExitCode == 0, result.Stderr);
-        Assert.Matches("✓ Deleted +Batch 42", result.Stdout + result.Stderr);
+        Assert.Matches("● Deleted +Batch 42", result.Stdout + result.Stderr);
     }
 
     [Fact]
@@ -346,7 +370,8 @@ public class TestAccountDeleteCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("This deletes test account batch 42 for seller 1234567", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Batch +42\n", result.Stderr.ReplaceLineEndings("\n"));
+        Assert.Matches("✗ Confirm +Delete batch 42\\? +Not confirmed", result.Stderr);
         Assert.Contains("Run again with --confirm (--yes, -y)", result.Stderr, StringComparison.Ordinal);
     }
 
@@ -361,12 +386,8 @@ public class TestAccountDeleteCommandTests : IDisposable
 
         Assert.True(result.ExitCode == 0, result.Stderr);
         Assert.Equal([HttpMethod.Get, HttpMethod.Delete], handler.Requests.Select(request => request.Method));
-        Assert.Contains(
-            "This deletes test account batch 42 (ABCD-tester, 5 accounts, created by user 777) for seller 1234567",
-            result.Stderr,
-            StringComparison.Ordinal);
-        Assert.Contains("Microsoft accounts and XBOX profiles are not closed", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Delete this batch?", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Batch +ABCD-tester +Batch 42 · 5 accounts · created by user 777", result.Stderr);
+        Assert.Contains("Delete batch 42?", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -387,12 +408,14 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal(130, result.ExitCode);
         Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
         Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Delete this batch?          [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith("? Confirm     Delete batch 42?            [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Delete_PromptWarnsAboutARunningJob()
+    public async Task Delete_PromptShowsTheBatchItsConsequencesAndARunningJob()
     {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
         TestAccountCommandFactory.Dependencies =
             TestAccountSecretReaderTests.Dependencies(interactive: true, confirmation: () => "n");
         var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: "create-1"));
@@ -401,8 +424,57 @@ public class TestAccountDeleteCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
-        Assert.Contains("A job is running on this batch (create-1)", result.Stderr, StringComparison.Ordinal);
-        Assert.Matches("✗ Confirm +Canceled +Nothing was deleted", result.Stderr);
+        Assert.Equal(
+            """
+            ✓ Seller      1234567
+            ✓ Batch       ABCD-tester                 Batch 42 · 5 accounts · created by user 777
+            ! Accounts    Lose sandbox access         The test account service deletes its records of them
+            · Not closed  Microsoft accounts · XBOX profiles
+            ! Delete      Can't be undone
+            ! Job         create-1                    Running; the service refuses the delete until it stops
+
+            ? Confirm     Delete batch 42?            [y/N] ✗ Confirm     Canceled                    Nothing was deleted.
+
+            """.ReplaceLineEndings(),
+            result.Stderr);
+    }
+
+    [Fact]
+    public async Task Delete_PromptSaysWhenTheBatchsCreatorIsUnknown()
+    {
+        TestAccountCommandFactory.Dependencies =
+            TestAccountSecretReaderTests.Dependencies(interactive: true, confirmation: () => "n");
+        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null, createdBy: 0));
+
+        Invocation result = await InvokeAsync(DeleteArgs(), handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Matches("✓ Batch +ABCD-tester +Batch 42 · 5 accounts · created by an unknown user", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Delete_WithConfirmShowsTheChangeWithoutReadingTheBatch()
+    {
+        using var _ = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(interactive: true);
+        var handler = new XboxPartnerHttpMessageHandler(Deletion());
+
+        Invocation result = await InvokeAsync(DeleteArgs("--confirm", "--no-wait"), handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([HttpMethod.Delete], handler.Requests.Select(request => request.Method));
+        Assert.StartsWith(
+            """
+            ✓ Seller      1234567
+            ✓ Batch       42
+            ! Accounts    Lose sandbox access         The test account service deletes its records of them
+            · Not closed  Microsoft accounts · XBOX profiles
+            ! Delete      Can't be undone
+            ✓ Confirm     Delete batch 42?            --confirm
+            ✓ Delete      Batch 42
+            """.ReplaceLineEndings(),
+            result.Stderr);
     }
 
     [Fact]
@@ -487,7 +559,7 @@ public class TestAccountDeleteCommandTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("the service uses your only one", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("· Seller +Your only seller +Refused if you have several; pass --seller-id", result.Stderr);
         Assert.DoesNotContain("XboxPartner", result.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -525,7 +597,7 @@ public class TestAccountDeleteCommandTests : IDisposable
         return response;
     }
 
-    private static HttpResponseMessage Batch(string? jobId, string? progress = null) =>
+    private static HttpResponseMessage Batch(string? jobId, string? progress = null, long createdBy = 777) =>
         Respond(
             HttpStatusCode.OK,
             JsonSerializer.Serialize(new
@@ -535,7 +607,7 @@ public class TestAccountDeleteCommandTests : IDisposable
                     id = 42,
                     emailTemplate = "ABCD-tester",
                     batchSize = 5,
-                    createdBy = 777,
+                    createdBy,
                     isComplete = jobId is null,
                     jobId,
                     progress,

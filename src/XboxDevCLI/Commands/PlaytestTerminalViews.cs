@@ -30,15 +30,14 @@ internal static class PlaytestTerminalViews
     /// <summary>An updated playtest: what it is now, then its fields.</summary>
     internal static TerminalView Updated { get; } = Changed("Updated");
 
-    // In the step layout, so the Next row that follows a created playtest lines up with it.
     private static TerminalView Changed(string change) => TerminalView.Outcome(
-        context => StatusRow.Done(change, Name(context.Payload).In(StyleNames.GridValueSubject), Summary(context.Payload)),
-        context => Fields(context.Payload, name: false, etag: false),
-        GridLayout.Steps);
+        context => StatusRow.Outcome(change, Name(context.Payload), Summary(context.Payload)),
+        context => Fields(context.Payload, name: false, etag: false));
 
     /// <summary>
     /// A playtest's fields: its name and status when <paramref name="name"/> is set, then its
-    /// window, audiences, packages, ID, and, when <paramref name="etag"/> is set, its ETag.
+    /// window, audiences, packages, ID, share link once it's published, and, when <paramref name="etag"/>
+    /// is set, its ETag.
     /// </summary>
     internal static IEnumerable<StatusRow> Fields(JsonElement playtest, bool name, bool etag = true)
     {
@@ -46,26 +45,56 @@ internal static class PlaytestTerminalViews
         if (name)
         {
             yield return StatusRow.Field("Name", TerminalValues.Text(details, "name").In(StyleNames.GridValueSubject));
-            yield return StatusRow.Field("Status", TerminalValues.Text(details, "status"), TerminalValues.Text(details, "type"));
+            yield return StatusRow.Field("Status", TerminalValues.Text(details, "status"));
         }
 
         var (range, length) = Window(details);
         yield return StatusRow.Field("Window", range, length);
         yield return StatusRow.Field("Audiences", Audiences(playtest));
         yield return StatusRow.Field("Packages", Packages(playtest));
-        yield return StatusRow.Field("Playtest ID", TerminalValues.Text(details, "playtestId"));
+        yield return StatusRow.Field("ID", TerminalValues.Text(details, "playtestId"));
+        if (TerminalValues.Read(details, "shareUrl") is { ValueKind: JsonValueKind.String } shareUrl)
+        {
+            yield return StatusRow.Field("Share", TerminalValues.Link(shareUrl));
+        }
+
         if (etag && TerminalValues.Read(playtest, "etag") is { ValueKind: JsonValueKind.String } value)
         {
             yield return StatusRow.Field("ETag", TerminalValues.Text(value));
         }
     }
 
-    /// <summary>What a playtest is, in a few words: its status and how many audiences it has, as in <c>Draft · 2 audiences</c>.</summary>
-    internal static Line Summary(JsonElement playtest) =>
-        Line.Join([TerminalValues.Text(Details(playtest), "status"), HasAudiences(playtest) ? Audiences(playtest) : null]);
+    /// <summary>
+    /// What a playtest is, in a few words: its status, how many audiences it has, and optionally its
+    /// UTC date range, as in <c>Draft · 2 audiences · Dec 4 → Dec 18, 2026 UTC</c>.
+    /// </summary>
+    internal static Line Summary(JsonElement playtest, bool includeWindow = false)
+    {
+        var details = Details(playtest);
+        return Line.Join(
+        [
+            TerminalValues.Text(details, "status"),
+            HasAudiences(playtest) ? Audiences(playtest) : null,
+            includeWindow ? SummaryWindow(details) : null,
+        ]);
+    }
+
+    private static Line? SummaryWindow(JsonElement details)
+    {
+        if (!HasWindow(details))
+        {
+            return null;
+        }
+
+        var (range, detail) = Window(details, times: true);
+        return detail.IsEmpty ? range : range.Then(" UTC");
+    }
 
     private static bool HasAudiences(JsonElement playtest) =>
         TerminalValues.Read(playtest, "audiences.audienceIds") is { ValueKind: JsonValueKind.Array };
+
+    private static bool HasWindow(JsonElement details) =>
+        String(details, "startDate") is not null || String(details, "endDate") is not null;
 
     /// <summary>
     /// One of the playtests a name matched, from <c>playtest list</c>: its ID, then its status and window,
@@ -91,9 +120,9 @@ internal static class PlaytestTerminalViews
 
     // A list shows the dates only, to fit; a playtest's own view shows the times too.
     private static (Line Range, Line Detail) Window(JsonElement details, bool times = true) =>
-        String(details, "startDate") is null && String(details, "endDate") is null
-            ? (TerminalValues.Missing, Line.Empty)
-            : TerminalValues.DateRange(String(details, "startDate"), String(details, "endDate"), times);
+        HasWindow(details)
+            ? TerminalValues.DateRange(String(details, "startDate"), String(details, "endDate"), times)
+            : (TerminalValues.Missing, Line.Empty);
 
     private static Line Audiences(JsonElement playtest) =>
         TerminalValues.Read(playtest, "audiences.audienceIds") is { ValueKind: JsonValueKind.Array } ids

@@ -24,11 +24,13 @@ internal static class ResultWriter
     /// Whether the response is in PlayFab's envelope, whose <c>data</c> the views read. Partner
     /// Center responses aren't.
     /// </param>
+    /// <param name="elapsed">How long a change took, which the first row of its terminal result shows.</param>
     /// <exception cref="InvalidOperationException">
     /// The command declares no view for the format asked for. Every command declares a terminal
     /// view, and <c>--output table</c> is refused before a command without a table view runs.
     /// </exception>
-    internal static void Write(string response, OutputOptions output, TextWriter stdout, TextWriter stderr, bool envelope = true)
+    internal static void Write(
+        string response, OutputOptions output, TextWriter stdout, TextWriter stderr, bool envelope = true, TimeSpan? elapsed = null)
     {
         ArgumentNullException.ThrowIfNull(output);
 
@@ -51,14 +53,15 @@ internal static class ResultWriter
             ?? throw new InvalidOperationException("This command has no terminal view.");
         using var document = JsonDocument.Parse(response);
         var payload = envelope ? Payload(document.RootElement) : document.RootElement;
-        WriteTerminal(terminal.Render(new TerminalContext(payload, output.ParseResult), Unicode(stdout)), stdout);
+        WriteTerminal(terminal.Render(new TerminalContext(payload, output.ParseResult, elapsed), Unicode(stdout)), stdout);
         WriteNextPageNotice(response, output, stderr, "list");
     }
 
     /// <summary>
     /// Writes the result of a command that drew its steps with a <see cref="StepLog"/>: the
-    /// response as JSON when JSON was asked for, and otherwise <paramref name="rows"/>, after a
-    /// blank line on stderr, laid out to line up with the steps.
+    /// response as JSON when JSON was asked for, and otherwise <paramref name="rows"/>, set apart
+    /// from the steps, laid out to line up with them. The first row shows <paramref name="elapsed"/>,
+    /// how long the change took, when it's given.
     /// </summary>
     internal static void WriteAfterSteps(
         string response,
@@ -66,7 +69,8 @@ internal static class ResultWriter
         Func<IEnumerable<StatusRow>> rows,
         TextWriter stdout,
         TextWriter stderr,
-        bool envelope = true)
+        bool envelope = true,
+        TimeSpan? elapsed = null)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (output.IsJson)
@@ -75,13 +79,26 @@ internal static class ResultWriter
             return;
         }
 
-        stderr.WriteLine();
-        WriteTerminal(new StatusGrid(rows(), GridLayout.Steps).ToRenderable(Unicode(stdout)), stdout);
+        SetApart(stderr);
+        var written = rows().Select((row, index) => index == 0 && elapsed is { } took ? StepLog.WithElapsed(row, took) : row);
+        WriteTerminal(new StatusGrid(written, GridLayout.Steps).ToRenderable(Unicode(stdout)), stdout);
     }
 
-    /// <summary>Writes a result's rows, for a command that wrote no steps before them.</summary>
+    /// <summary>
+    /// Writes the blank line that sets a result apart from the steps on <paramref name="stderr"/>
+    /// before it, when there are any.
+    /// </summary>
+    internal static void SetApart(TextWriter stderr)
+    {
+        if (TerminalStream.HasWritten(stderr))
+        {
+            stderr.WriteLine();
+        }
+    }
+
+    /// <summary>Writes a result's rows, laid out as <see cref="GridLayout.Steps"/> are.</summary>
     internal static void WriteRows(IEnumerable<StatusRow> rows, TextWriter stdout) =>
-        WriteTerminal(new StatusGrid(rows).ToRenderable(Unicode(stdout)), stdout);
+        WriteTerminal(new StatusGrid(rows, GridLayout.Steps).ToRenderable(Unicode(stdout)), stdout);
 
     /// <summary>Writes terminal output that a command built itself.</summary>
     internal static void WriteTerminal(IRenderable result, TextWriter stdout) => TerminalStream.For(stdout).Write(result);

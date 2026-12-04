@@ -73,7 +73,8 @@ Set `rating` in the player's internal data:
 xbox playfab player-data set --playfab-id PLAYER123 --visibility internal --key rating --value 1500 --playfab-title-id ABC123
 ```
 
-Remove the player's `level` and `legacyFlag` keys:
+Remove the player's `level` and `legacyFlag` keys. `delete` asks first, as in
+`Delete 2 keys of player PLAYER123 on ABC123?`; see [What asks first](../../safety.md#what-asks-first).
 
 ```bash
 xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123

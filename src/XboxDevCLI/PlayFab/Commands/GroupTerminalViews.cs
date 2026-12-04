@@ -27,7 +27,7 @@ internal static class GroupTerminalViews
 
     /// <summary>A created group: its name, then its fields.</summary>
     internal static TerminalView Created { get; } = TerminalView.Outcome(
-        context => StatusRow.Done("Created", TerminalValues.Text(context.Payload, nameof(CreateGroupResponse.GroupName)).In(StyleNames.GridValueSubject)),
+        context => StatusRow.Outcome("Created", TerminalValues.Text(context.Payload, nameof(CreateGroupResponse.GroupName))),
         context => GroupFields(context.Payload));
 
     /// <summary>The groups an entity belongs to, a row each, with the roles it has in each.</summary>
@@ -57,9 +57,9 @@ internal static class GroupTerminalViews
 
     /// <summary>A sent invitation: who was invited, then the group, role, and when it expires.</summary>
     internal static TerminalView Invited { get; } = TerminalView.Outcome(
-        context => StatusRow.Done(
+        context => StatusRow.Outcome(
             "Invited",
-            TerminalValues.Text(context.Payload, $"{nameof(InviteToGroupResponse.InvitedEntity)}.{EntityId}").In(StyleNames.GridValueSubject),
+            TerminalValues.Text(context.Payload, $"{nameof(InviteToGroupResponse.InvitedEntity)}.{EntityId}"),
             TerminalValues.Text(context.Payload, $"{nameof(InviteToGroupResponse.InvitedEntity)}.{EntityType}")),
         context =>
         [
@@ -70,9 +70,9 @@ internal static class GroupTerminalViews
 
     /// <summary>A sent application: the group, then who applied and when it expires.</summary>
     internal static TerminalView Applied { get; } = TerminalView.Outcome(
-        context => StatusRow.Done(
+        context => StatusRow.Outcome(
             "Applied",
-            TerminalValues.Text(context.Payload, $"{nameof(ApplyToGroupResponse.Group)}.{nameof(EntityKey.Id)}").In(StyleNames.GridValueSubject)),
+            TerminalValues.Text(context.Payload, $"{nameof(ApplyToGroupResponse.Group)}.{nameof(EntityKey.Id)}")),
         context =>
         [
             StatusRow.Field(
@@ -84,7 +84,7 @@ internal static class GroupTerminalViews
 
     /// <summary>A deleted group.</summary>
     internal static TerminalView Deleted(Option<string> groupId) =>
-        TerminalView.Outcome(context => StatusRow.Done("Deleted", Subject(Value(context, groupId))));
+        TerminalView.Outcome(context => StatusRow.Outcome("Deleted", Value(context, groupId)));
 
     /// <summary>
     /// An updated group: its ID, then what the command changed and its new profile version, or
@@ -106,7 +106,7 @@ internal static class GroupTerminalViews
 
     /// <summary>A created role: its name, then its ID, group, and the group's new profile version.</summary>
     internal static TerminalView RoleCreated(Option<string> groupId) => TerminalView.Outcome(
-        context => StatusRow.Done("Created", TerminalValues.Text(context.Payload, nameof(CreateGroupRoleResponse.RoleName)).In(StyleNames.GridValueSubject)),
+        context => StatusRow.Outcome("Created", TerminalValues.Text(context.Payload, nameof(CreateGroupRoleResponse.RoleName))),
         context =>
         [
             StatusRow.Field("Role ID", TerminalValues.Text(context.Payload, nameof(CreateGroupRoleResponse.RoleId))),
@@ -126,7 +126,7 @@ internal static class GroupTerminalViews
 
     /// <summary>A deleted role, and its group.</summary>
     internal static TerminalView RoleDeleted(Option<string> groupId, Option<string> roleId) => TerminalView.Outcome(
-        context => StatusRow.Done("Deleted", Subject(Value(context, roleId))),
+        context => StatusRow.Outcome("Deleted", Value(context, roleId)),
         context => [StatusRow.Field("Group", Value(context, groupId))]);
 
     /// <summary>
@@ -145,7 +145,7 @@ internal static class GroupTerminalViews
         context =>
         {
             var ids = context.ParseResult is { } parseResult ? memberIds.Ids(parseResult) : [];
-            return StatusRow.Done(change, TerminalValues.Count(ids.Count, "member").In(StyleNames.GridValueSubject));
+            return StatusRow.Outcome(change, TerminalValues.Count(ids.Count, "member"));
         },
         context => MemberRows(context, groupId, memberIds, role(context)));
 
@@ -190,7 +190,7 @@ internal static class GroupTerminalViews
         string change,
         Option<string> groupId,
         EntityOptions entity) => TerminalView.Outcome(
-        context => StatusRow.Done(change, Subject(Id(context, entity)), Type(context, entity)),
+        context => StatusRow.Outcome(change, Id(context, entity), Type(context, entity)),
         context => [StatusRow.Field("Group", Value(context, groupId))]);
 
     /// <summary>
@@ -206,7 +206,7 @@ internal static class GroupTerminalViews
         string noun,
         Option<string> groupId,
         Func<TerminalContext, (Line Id, Line Type)> entity) => TerminalView.Outcome(
-        context => StatusRow.Done(change, Subject(noun)),
+        context => StatusRow.Outcome(change, noun),
         context =>
         {
             var (id, type) = entity(context);
@@ -227,8 +227,8 @@ internal static class GroupTerminalViews
         TerminalView.Outcome(
             context => TerminalValues.Read(context.Payload, nameof(UpdateGroupResponse.SetResult)) is { ValueKind: JsonValueKind.String } result
                 && result.GetString() == nameof(OperationTypes.None)
-                    ? StatusRow.Warning("Unchanged", Subject(subject(context)), TerminalValues.Text(context.Payload, nameof(UpdateGroupResponse.OperationReason)))
-                    : StatusRow.Done("Updated", Subject(subject(context))),
+                    ? StatusRow.Warning("Skipped", Subject(subject(context)), TerminalValues.Text(context.Payload, nameof(UpdateGroupResponse.OperationReason)))
+                    : StatusRow.Outcome("Updated", subject(context)),
             context =>
             [
                 .. fields(context),

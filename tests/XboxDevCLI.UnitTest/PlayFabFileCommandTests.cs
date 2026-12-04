@@ -168,7 +168,7 @@ public class PlayFabFileCommandTests
             Assert.Equal(0, exit);
             Assert.True(File.Exists(outputPath));
             Assert.Equal(content, await File.ReadAllTextAsync(outputPath));
-            Assert.Matches($@"✓ Downloaded +save\.bin +{content.Length} bytes", stderr.ToString());
+            Assert.Matches($@"↓ Downloaded +save\.bin +{content.Length} bytes", stderr.ToString());
             Assert.Equal(blobUrl, blobHandler.Requests.Single().Uri.ToString());
         }
         finally
@@ -391,7 +391,7 @@ public class PlayFabFileCommandTests
 
             Assert.Equal(0, exit);
             Assert.Equal(
-                $"✓ Downloaded  data.txt                    7 bytes{Environment.NewLine}" +
+                $"↓ Downloaded  data.txt                    7 bytes{Environment.NewLine}" +
                 $"  Saved to    {absolutePath}{Environment.NewLine}",
                 stderr.ToString());
             Assert.True(File.Exists(absolutePath));
@@ -654,7 +654,7 @@ public class PlayFabFileCommandTests
                 client, blobClient, "E1", "title", relativeSegmentPath, "remote.bin", "xbox", stderr, default);
 
             Assert.Equal(0, exit);
-            Assert.Matches(@"✓ Uploaded +remote\.bin +\d+ bytes", stderr.ToString());
+            Assert.Matches(@"↑ Uploaded +remote\.bin +\d+ bytes", stderr.ToString());
             Assert.Contains($"· Source      {Path.GetFullPath(relativeSegmentPath)}", stderr.ToString());
             Assert.Contains(apiHandler.Requests, r => r.Uri.ToString().Contains("InitiateFileUploads"));
             Assert.Contains(apiHandler.Requests, r => r.Uri.ToString().Contains("FinalizeFileUploads"));
@@ -691,7 +691,7 @@ public class PlayFabFileCommandTests
                 client, blobClient, "E1", "title", tempFile, null, "xbox", stderr, default);
 
             Assert.Equal(0, exit);
-            Assert.Matches(@"✓ Uploaded +local-name\.dat +3 bytes", stderr.ToString());
+            Assert.Matches(@"↑ Uploaded +local-name\.dat +3 bytes", stderr.ToString());
             var initiateBody = apiHandler.Requests.First(r => r.Uri.ToString().Contains("Initiate")).Text;
             Assert.Contains("local-name.dat", initiateBody);
         }
@@ -1028,7 +1028,7 @@ public class PlayFabFileCommandTests
 
         Assert.Equal(0, exit);
         Assert.Contains("/File/DeleteFiles", handler.LastRequestUri);
-        Assert.Matches(@"✓ Deleted +f\.bin +1 file\r?$", stderr.ToString());
+        Assert.Matches(@"● Deleted +f\.bin +1 file\r?$", stderr.ToString());
     }
 
     [Fact]
@@ -1042,7 +1042,7 @@ public class PlayFabFileCommandTests
             client, "E1", "title", new[] { "a.bin", "b.bin" }, confirmedDestructive: true, stderr, cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Matches(@"✓ Deleted +a\.bin · b\.bin +2 files", stderr.ToString());
+        Assert.Matches(@"● Deleted +a\.bin · b\.bin +2 files", stderr.ToString());
         Assert.NotNull(handler.LastRequestBody);
         using var doc = JsonDocument.Parse(handler.LastRequestBody!);
         var fileNames = doc.RootElement.GetProperty("FileNames").EnumerateArray().Select(e => e.GetString()).ToList();

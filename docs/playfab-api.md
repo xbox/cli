@@ -48,13 +48,15 @@ body is the operation's JSON request object.
 ## Examples
 
 These examples call the API with [`playfab api`](commands/playfab/api.md), which has the
-full option reference. `Delete*` and `Shutdown*` operations ask first in a terminal, and need
-`--confirm` elsewhere; see [Safety and destructive operations](safety.md).
+full option reference. `Delete*` and `Shutdown*` operations, and the others listed in
+[What asks first](safety.md#what-asks-first), ask first in a terminal, and need `--confirm`
+elsewhere. For title data, [`playfab title-data`](commands/playfab/title-data.md) sends the
+same requests without a request body.
 
 ### Get title data
 
 ```bash
-xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123 --output json
+xbox playfab api /Admin/GetTitleData --output json
 ```
 
 ```json
@@ -76,7 +78,7 @@ Pipe the request body to `--body-file -`, which works in every shell, including
 [Windows PowerShell 5.1](#windows-powershell-51):
 
 ```bash
-echo '{"Keys":["MyKey"]}' | xbox playfab api /Admin/GetTitleData --body-file - --playfab-title-id ABC123
+echo '{"Keys":["MyKey"]}' | xbox playfab api /Admin/GetTitleData --body-file -
 ```
 
 ### Set title data
@@ -106,7 +108,7 @@ xbox playfab api /Admin/SetTitleData --body-file data.json --playfab-title-id AB
 JSON:
 
 ```bash
-xbox playfab api /Admin/GetTitleData --playfab-title-id ABC123 --data-only --output json-compact
+xbox playfab api /Admin/GetTitleData --data-only --output json-compact
 ```
 
 ```json

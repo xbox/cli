@@ -21,6 +21,24 @@ namespace XboxDevCLI.Commands;
 
 internal static class GameCommandFactory
 {
+    private const string XboxGameProgramsUrl = "https://developer.microsoft.com/games/partner";
+
+    /// <summary>
+    /// What Partner Center's message says when it refuses the XBOX device family, which only an
+    /// account in an XBOX game program, such as ID@XBOX, can choose. The refusal has no error code
+    /// of its own, so its message is what identifies it.
+    /// </summary>
+    private const string XboxDeviceFamilyRefused = "SupportedDeviceFamilies has disallowed selection(s)";
+
+    private static readonly string XboxGameProgramNote =
+        "Your Partner Center account can't create games for XBOX consoles without an XBOX game program, " +
+        $"such as ID@XBOX: {XboxGameProgramsUrl}\n" +
+        $"To create a PC game instead, run '{CliIdentity.CommandName} game create' again with only " +
+        "--supported-device desktop.";
+
+    /// <summary>Exit code for a create whose job was accepted but whose wait ended before it finished.</summary>
+    internal const int WaitEndedExitCode = 4;
+
     public static Command Create() =>
         Create(clientFactory: null);
 
@@ -43,29 +61,21 @@ internal static class GameCommandFactory
         var detailsOption = CreateDetailsOption();
         var sellerIdOption = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("list", "List games for a Partner Center seller");
+        var command = new Command("list", "List a seller's Partner Center games");
         command.Options.Add(detailsOption);
         command.Options.Add(sellerIdOption);
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope:
-                "All games belonging to the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
             Output:
-                "Each game's name, XBOX title ID, and Store ID, a row each; --details shows every field of each game instead. " +
-                "--output json writes a JSON object with a games array; --output table groups games by TITLE ID, " +
-                "and writes the result count and query duration to stderr. " +
-                ListProgress.HelpOutput,
+                "A row for each game: its name, XBOX title ID, and Store ID. --output json writes a games array with " +
+                "each game's productId, storeId, xboxTitleId, SCID, name, and package identity. With --output table, " +
+                "a row per XBOX title ID.",
             Examples:
             [
-                "xbox game list --seller-id 1234567",
-                "xbox game list --seller-id 1234567 --output table",
-                "xbox game list --seller-id 1234567 --details",
-            ],
-            LearnMore:
-            [
-                "Reads the catalog a page at a time and prints the complete list.",
-                "A failed request prints no partial results and is not retried.",
+                new("List the seller's games", "xbox game list"),
+                new("List them as a table", "xbox game list --output table"),
+                new("Show every identifier of each game", "xbox game list --details"),
             ],
             Table: XboxPartnerCommandSupport.GameTableView,
             Terminal: XboxPartnerCommandSupport.GameTerminalView));
@@ -86,19 +96,17 @@ internal static class GameCommandFactory
     {
         var titleIdArgument = new Argument<string?>("title-id")
         {
-            Description =
-                "Optional one-to-eight-digit hexadecimal XBOX title ID, with optional 0x prefix. Pass a Store ID with --store-id.",
+            Description = "XBOX title ID, such as 1234ABCD.",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var storeIdOption = new Option<string?>("--store-id")
         {
-            Description = "Microsoft Store ID of the game to retrieve.",
+            Description = "Microsoft Store ID, such as 9N0000000000. With title-id, narrows the match.",
             HelpName = "id",
         };
         var keywordOption = new Option<string?>("--keyword")
         {
-            Description =
-                "Case-insensitive game-name substring. Cannot be combined with title-id or --store-id.",
+            Description = "Text the game's name contains, ignoring case. Can't be combined with title-id or --store-id.",
             HelpName = "text",
         };
         var detailsOption = CreateDetailsOption();
@@ -115,28 +123,14 @@ internal static class GameCommandFactory
         command.Options.Add(baseUrlOption);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope:
-                "Games belonging to the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
             Output:
-                "Each matching game's name, XBOX title ID, and Store ID, a row each; --details shows every field of each game instead. " +
-                "--output json writes a JSON object with a games array; --output table groups games by TITLE ID, " +
-                "and writes the result count and query duration to stderr. " +
-                ListProgress.HelpOutput,
+                "A row for each matching game: its name, XBOX title ID, and Store ID. --output json writes a games " +
+                "array, as game list does. A title ID can match more than one game.",
             Examples:
             [
-                "xbox game get --store-id 9N0000000000 --seller-id 1234567",
-                "xbox game get 1234ABCD --seller-id 1234567",
-                "xbox game get --keyword headless --seller-id 1234567",
-                "xbox game get 42 --store-id 9N0000000000 --seller-id 1234567",
-                "xbox game get 1234ABCD --details --seller-id 1234567",
-            ],
-            LearnMore:
-            [
-                "At least one of title-id, --store-id, or --keyword is required.",
-                "--keyword cannot be combined with title-id or --store-id.",
-                "When title-id is supplied, --store-id can disambiguate the matching game.",
-                "A title ID can identify multiple games.",
-                "Partner Center can't search, so lookups read the catalog a page at a time; a Store ID lookup stops at its first match.",
+                new("Get a game by its Store ID", "xbox game get --store-id 9N0000000000"),
+                new("Get the games with an XBOX title ID, with every identifier", "xbox game get 1234ABCD --details"),
+                new("Find games by name", "xbox game get --keyword \"nod arena\""),
             ],
             Table: XboxPartnerCommandSupport.GameTableView,
             Terminal: XboxPartnerCommandSupport.GameTerminalView));
@@ -158,8 +152,7 @@ internal static class GameCommandFactory
     private static Option<bool> CreateDetailsOption() =>
         new("--details", "-d")
         {
-            Description =
-                "Show every field of each game. Cannot be combined with --output.",
+            Description = "Show a block of text per game, with every identifier. Can't be combined with --output.",
         };
 
     private static async Task<int> ListAsync(
@@ -426,7 +419,7 @@ internal static class GameCommandFactory
     {
         var name = new Option<string>("--name")
         {
-            Description = "Primary game name.",
+            Description = "The game's name.",
             Required = true,
         };
         var devices = new Option<XboxPartnerDeviceFamily[]>("--supported-device")
@@ -452,16 +445,16 @@ internal static class GameCommandFactory
         });
         var sandbox = new Option<string?>("--sandbox-id")
         {
-            Description = "Primary development sandbox ID.",
+            Description = "The game's development sandbox: an existing Shared sandbox.",
             HelpName = "id",
         };
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
         var confirm = new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm production game creation without prompting.",
+            Description = "Create without asking first.",
         };
-        var command = new Command("create", "Create a Partner Center game and wait for its creation job")
+        var command = new Command("create", "Create a Partner Center game, and wait for its creation job")
         {
             name, devices, sandbox, seller, baseUrl, confirm,
         };
@@ -475,12 +468,21 @@ internal static class GameCommandFactory
                     var confirmed = result.GetResult(confirm) is { Implicit: false }
                         ? result.GetValue(confirm)
                         : result.GetValue(Program.ConfirmOption);
-                    if (!await PlaytestCommandFactory.ConfirmAsync(
+                    if (!await ChangeSteps.ConfirmAsync(
                         confirmed,
                         dependencies.Prompt,
-                        $"The game '{XboxPartnerCommandSupport.ForTerminal(gameName)}' under seller {sellerId} cannot be deleted after it is created.",
-                        "Create this game?",
-                        "Game creation canceled.",
+                        [
+                            StatusRow.Done(
+                                "Game",
+                                Line.Plain(gameName).In(StyleNames.GridValueSubject),
+                                Line.Join([
+                                    .. deviceFamilies.Distinct().Select(family => (Line?)(family == XboxPartnerDeviceFamily.Xbox ? "XBOX" : "PC")),
+                                    $"seller {sellerId}",
+                                ])),
+                            StatusRow.Warning("Create", "Can't be undone", "A game can't be deleted"),
+                        ],
+                        ChangeSteps.Question("Create", gameName),
+                        "No game was created.",
                         cancellationToken))
                     {
                         return 1;
@@ -490,6 +492,9 @@ internal static class GameCommandFactory
                     Program.WriteVerbose(result.GetValue(Program.VerboseOption),
                         () => $"Submitting game creation for seller {sellerId}.");
                     var log = StepLog.Start();
+                    var creating = Stopwatch.StartNew();
+                    var showsJob = XboxPartnerCommandSupport.ShowsJob(result);
+                    StatusRow? submitted = null;
                     XboxPartnerGameCreationJob job;
                     string? sentCorrelationId = null;
                     try
@@ -503,12 +508,16 @@ internal static class GameCommandFactory
                                 new CreateXboxGameRequest(gameName, deviceFamilies, result.GetValue(sandbox)),
                                 cancellationToken,
                                 onSending: correlationId => sentCorrelationId = correlationId),
-                            submitted => StatusRow.Done(
-                                "Submit",
-                                $"Job {XboxPartnerCommandSupport.ForTerminal(submitted.JobId)}",
-                                string.IsNullOrWhiteSpace(submitted.CorrelationId)
-                                    ? null
-                                    : $"Correlation ID {XboxPartnerCommandSupport.ForTerminal(submitted.CorrelationId)}"),
+                            accepted =>
+                            {
+                                submitted = StatusRow.Done(
+                                    "Submit",
+                                    $"Job {XboxPartnerCommandSupport.ForTerminal(accepted.JobId)}",
+                                    string.IsNullOrWhiteSpace(accepted.CorrelationId)
+                                        ? null
+                                        : $"Correlation ID {XboxPartnerCommandSupport.ForTerminal(accepted.CorrelationId)}");
+                                return showsJob ? submitted : null;
+                            },
                             outcomeUnknown: exception => sentCorrelationId is not null && !IsRefused(exception));
                     }
                     catch (OperationCanceledException) when (sentCorrelationId is null && cancellationToken.IsCancellationRequested)
@@ -524,7 +533,7 @@ internal static class GameCommandFactory
                         throw;
                     }
                     // Sent and not refused, so the game might have been created.
-                    catch (Exception exception)
+                    catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
                     {
                         ErrorWriter.WriteWarning(
                             "Game creation was interrupted or its response could not be verified; " +
@@ -532,43 +541,38 @@ internal static class GameCommandFactory
                             Console.Error);
                         var recovery = BuildGameRecoveryCommand(result, sellerId);
                         log.Note($"Check its status with: {recovery}");
-                        // Ctrl+C isn't reported as an error, so the request's ID is written here to trace it.
-                        if (XboxPartnerCommandSupport.IsCallerCancellation(exception, cancellationToken))
-                        {
-                            XboxPartnerCommandSupport.WriteCorrelationRow(sentCorrelationId);
-                        }
-
-                        throw;
+                        XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken, sentCorrelationId);
+                        return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
                     }
 
                     return await WaitForJobAsync(
-                        result, log, client, url, sellerId, gameName, job, dependencies, cancellationToken);
+                        result, log, client, url, sellerId, gameName, job, showsJob ? null : submitted, creating,
+                        dependencies, cancellationToken);
                 },
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: "Creates a game for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'.",
-            Output: "The game creation job's state, headed by the game's name, with its job ID, product ID, and any errors. " +
-                "--output json writes the game creation job object. Submission progress, job ID, correlation ID, " +
-                "and recovery commands go to stderr.",
-            SafetyDetails: "Creates production state that cannot be deleted by the CLI or in Partner Center. Requires " +
-                "--confirm (--yes, -y) or terminal confirmation. " +
-                "Submission is never retried.",
-            LearnMore:
-            [
-                "Use 'xbox game job get <job-id>' to check an existing creation job without submitting again.",
-                "Waits up to 120 seconds, polling every 5 seconds unless the service supplies Retry-After, " +
-                "and retries brief failures reading the job's status. " +
-                "If the wait ends, the command returns the accepted job and exits 0; creation might still be running. " +
-                "Exit 2 means the job ended without creating the game. Exit 1 means submission or status checking failed, " +
-                "not necessarily that creation failed. Follow the recovery instructions on stderr before retrying.",
-            ],
+            Details:
+                "You can't delete a game, in the CLI or in Partner Center. A game for XBOX consoles needs an XBOX game " +
+                "program, such as ID@XBOX.",
+            Output:
+                "The finished job's result, headed by the game's name, with its job ID, product ID, and any errors. " +
+                "--output json writes the creation job, with its status, errors, and the game. Nothing is written to " +
+                "stdout on exit 1, 3, or 4.",
             Examples:
             [
-                "xbox game create --name \"Nod Arena\" --supported-device xbox --supported-device desktop " +
-                    "--sandbox-id TESTSB.42 --seller-id 1234567",
-                "xbox game create --name \"Nod Arena\" --supported-device xbox --seller-id 1234567 " +
-                    "--confirm --output json-compact",
+                new("Create a game for XBOX and PC", "xbox game create --name \"Nod Arena\" --supported-device xbox --supported-device desktop --sandbox-id TESTSB.42 --seller-id 1234567"),
+                new("Create a PC game, without an XBOX game program", "xbox game create --name \"Nod Arena\" --supported-device desktop --seller-id 1234567"),
+                new("Create a game without asking first", "xbox game create --name \"Nod Arena\" --supported-device xbox --seller-id 1234567 --confirm"),
+            ],
+            LearnMore: [XboxGameProgramsUrl],
+            ExitCodes:
+            [
+                new(0, "Created."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(2, "The job ended without creating the game. See its errors field."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to check it."),
             ],
             Terminal: JobView(context => context.ParseResult?.GetValue(name)?.Trim() ?? "-", named: true)));
     }
@@ -577,7 +581,7 @@ internal static class GameCommandFactory
         Func<IConfiguration, IXboxPartnerClient>? clientFactory)
     {
         var group = new Command("job", "Inspect game-creation jobs");
-        var jobId = new Argument<string>("job-id") { Description = "Game-creation job ID." };
+        var jobId = new Argument<string>("job-id") { Description = "Creation job ID, which game create prints." };
         jobId.Validators.Add(result =>
         {
             if (result.Tokens.Count > 0 && string.IsNullOrWhiteSpace(result.Tokens[0].Value))
@@ -605,22 +609,32 @@ internal static class GameCommandFactory
 
                     Program.WriteVerbose(result.GetValue(Program.VerboseOption), () => "Request succeeded.");
                     WriteJobResponse(job.RawResponse, result);
+                    if (NeedsXboxGameProgram(job))
+                    {
+                        StepLog.Start().Note(XboxGameProgramNote);
+                    }
+
                     return job.Completed && !job.Succeeded ? 2 : 0;
                 },
                 cancellationToken));
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One game-creation job for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'.",
-            Output: "The job's state, with its product ID and any errors. --output json writes the game creation " +
-                "job object. Diagnostics go to stderr.",
-            SafetyDetails: "Read-only; never resubmits creation. Exits 0 for a running or succeeded job, " +
-                "2 for terminal job failure, and 1 for request or cancellation errors.",
-            LearnMore: ["Use the job ID returned by 'xbox game create'. Checking a job never creates another game."],
-            Examples: ["xbox game job get JOB_ID --seller-id 123"],
+            Output:
+                "The job's state, with its product ID and any errors. --output json writes the creation job: its " +
+                "status, its errors, and the game once it exists.",
+            Examples:
+            [
+                new("Check a creation job", "xbox game job get 11111111-2222-3333-4444-555555555555"),
+            ],
+            ExitCodes:
+            [
+                new(0, "The job succeeded or is still running."),
+                new(1, "The job couldn't be read."),
+                new(2, "The job ended without creating the game. See its errors field."),
+            ],
             Terminal: JobView(context => context.ParseResult?.GetValue(jobId) ?? "-", named: false)));
         group.Subcommands.Add(command);
-        return group.WithMetadata(new CommandMetadata(
-            Scope: "Asynchronous jobs started by 'xbox game create'."));
+        return group;
     }
 
     private static async Task<int> WaitForJobAsync(
@@ -631,6 +645,8 @@ internal static class GameCommandFactory
         string sellerId,
         string gameName,
         XboxPartnerGameCreationJob initial,
+        StatusRow? submitted,
+        Stopwatch creating,
         XboxPartnerJobDependencies dependencies,
         CancellationToken cancellationToken)
     {
@@ -643,16 +659,29 @@ internal static class GameCommandFactory
         var verbose = result.GetValue(Program.VerboseOption);
         var timeout = XboxPartnerJobPoller.DefaultTimeout.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
 
-        // The terminal format's result says how the job ended, so only the other formats get a row for it.
-        var terminal = OutputOptions.From(result).IsTerminal;
-        if (!initial.Completed)
+        // A wait that doesn't end in the game's creation writes the held row naming the job first.
+        void ShowJob()
         {
-            log.Write(StatusRow.Info("Wait", $"Up to {timeout} seconds", $"Job {displayJobId}"));
+            if (submitted is not null)
+            {
+                log.Write(submitted);
+                submitted = null;
+            }
         }
 
+        StatusRow? Unfinished(StatusRow? row)
+        {
+            ShowJob();
+            return row;
+        }
+
+        // The terminal format's result says how the job ended, so only the other formats get a row for it.
+        var terminal = OutputOptions.From(result).IsTerminal;
+        var waiting = Stopwatch.StartNew();
         XboxPartnerGameCreationJob? completed;
         try
         {
+            // No held row means the job showed at once, so the wait shows too.
             completed = await log.RunAsync(
                 "Status",
                 $"Creating game {gameName}",
@@ -666,15 +695,34 @@ internal static class GameCommandFactory
                     dependencies.DelayAsync, cancellationToken, dependencies.GetUtcNow),
                 job => job switch
                 {
-                    null => StatusRow.Warning("Status", "Still running", Line.Join([$"Job {displayJobId}", $"not finished within {timeout} seconds"])),
-                    _ when terminal => null,
-                    { Succeeded: true } => StatusRow.Done("Status", "Completed", $"Job {XboxPartnerCommandSupport.ForTerminal(job.JobId)}"),
-                    _ => StatusRow.Failed(
-                        "Status", "Completed without creating the game", $"Job {XboxPartnerCommandSupport.ForTerminal(job.JobId)}"),
-                });
+                    null => Unfinished(StatusRow.Warning(
+                        "Status", "Still running", Line.Join([$"Job {displayJobId}", $"not finished within {timeout} seconds"]))),
+                    { Succeeded: true } => terminal
+                        ? null
+                        : StatusRow.Done("Status", "Completed", $"Job {XboxPartnerCommandSupport.ForTerminal(job.JobId)}"),
+                    _ => Unfinished(terminal
+                        ? null
+                        : StatusRow.Failed(
+                            "Status", "Completed without creating the game", $"Job {XboxPartnerCommandSupport.ForTerminal(job.JobId)}")),
+                },
+                settleFailure: false,
+                waiting: submitted is null && !initial.Completed
+                    ? StatusRow.Info("Wait", $"Up to {timeout} seconds", $"Job {displayJobId}")
+                    : null);
         }
-        catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
+        catch (Exception exception)
         {
+            ShowJob();
+            if (exception is not OperationCanceledException)
+            {
+                log.Write(StepLog.WithElapsed(StatusRow.Failed("Status", "Failed"), waiting.Elapsed));
+            }
+
+            if (!XboxPartnerCommandSupport.IsRequestError(exception))
+            {
+                throw;
+            }
+
             ErrorWriter.WriteWarning(
                 exception switch
                 {
@@ -688,18 +736,21 @@ internal static class GameCommandFactory
                 Console.Error);
             log.Note(RecoveryLine("Check its status", UnknownOutcomeAdvice));
             XboxPartnerCommandSupport.WriteRequestError(exception, result, cancellationToken);
-            return 1;
+            return WaitEndedExitCode;
         }
 
         if (completed is null)
         {
             log.Note(RecoveryLine("Check its status", UnknownOutcomeAdvice));
-            WriteJobResponse(initial.RawResponse, result, afterSteps: true);
-            return 0;
+            return WaitEndedExitCode;
         }
 
-        WriteJobResponse(completed.RawResponse, result, afterSteps: true);
-        if (!completed.Succeeded)
+        WriteJobResponse(completed.RawResponse, result, afterSteps: true, creating.Elapsed);
+        if (NeedsXboxGameProgram(completed))
+        {
+            log.Note(XboxGameProgramNote);
+        }
+        else if (!completed.Succeeded)
         {
             log.Note(RecoveryLine("Review the job", "list recent games to review it."));
         }
@@ -734,8 +785,8 @@ internal static class GameCommandFactory
         }
     }
 
-    // A result written after steps is set apart from them by a blank line on stderr.
-    private static void WriteJobResponse(string json, ParseResult result, bool afterSteps = false)
+    // A result written after steps is set apart from them by a blank line on stderr, when there are any.
+    private static void WriteJobResponse(string json, ParseResult result, bool afterSteps = false, TimeSpan? elapsed = null)
     {
         var job = JsonNode.Parse(json)!.AsObject();
         if (job.ContainsKey("game") && job.TryGetPropertyValue("errors", out var errors))
@@ -753,10 +804,10 @@ internal static class GameCommandFactory
 
         if (afterSteps)
         {
-            Console.Error.WriteLine();
+            ResultWriter.SetApart(Console.Error);
         }
 
-        ResultWriter.Write(job.ToJsonString(), output, Console.Out, Console.Error, envelope: false);
+        ResultWriter.Write(job.ToJsonString(), output, Console.Out, Console.Error, envelope: false, elapsed: elapsed);
     }
 
     private static void WriteError(string message) =>
@@ -782,7 +833,7 @@ internal static class GameCommandFactory
 
         return result switch
         {
-            "succeeded" => StatusRow.Done("Created", subject),
+            "succeeded" => StatusRow.Outcome("Created", subject),
             "failed" => StatusRow.Failed("Failed", subject, "The game wasn't created"),
             _ => StatusRow.Warning("Completed", subject, result is null ? null : $"result {result}"),
         };
@@ -800,15 +851,53 @@ internal static class GameCommandFactory
             yield return StatusRow.Field("Product ID", TerminalValues.Text(productId));
         }
 
-        if (TerminalValues.Read(job, "errors") is { ValueKind: JsonValueKind.Array } errors)
+        if (TerminalValues.Read(job, "errors") is { } errors)
         {
-            foreach (var error in errors.EnumerateArray())
+            foreach (var error in JobErrors(errors))
             {
                 var code = JobString(error, "code");
                 var message = JobString(error, "message");
                 yield return StatusRow.Field("Error", Line.Join([Line.Plain(code), Line.Plain(message)]));
             }
         }
+    }
+
+    /// <summary>
+    /// Every error in a job's <c>errors</c>, each followed by the errors in its <c>details</c>, which
+    /// usually say what went wrong.
+    /// </summary>
+    private static IEnumerable<JsonElement> JobErrors(JsonElement errors)
+    {
+        if (errors.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (var error in errors.EnumerateArray())
+        {
+            yield return error;
+            if (TerminalValues.Read(error, "details") is { } details)
+            {
+                foreach (var detail in JobErrors(details))
+                {
+                    yield return detail;
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="job"/> failed because Partner Center refused the XBOX device family.</summary>
+    private static bool NeedsXboxGameProgram(XboxPartnerGameCreationJob job)
+    {
+        if (!job.Failed)
+        {
+            return false;
+        }
+
+        using var document = JsonDocument.Parse(job.RawResponse);
+        return TerminalValues.Read(document.RootElement, "errors") is { } errors &&
+            JobErrors(errors).Any(error =>
+                JobString(error, "message")?.Contains(XboxDeviceFamilyRefused, StringComparison.Ordinal) == true);
     }
 
     private static string? JobString(JsonElement element, string property) =>

@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,9 +18,6 @@ namespace XboxDevCLI.Commands;
 
 internal static class PublishCommandFactory
 {
-    /// <summary>The write was sent, but whether it took effect is unknown.</summary>
-    internal const int OutcomeUnknownExitCode = 3;
-
     /// <summary>Global sandboxes where a publish reaches certification or players.</summary>
     private static readonly HashSet<string> GlobalDestinations =
         new(["RETAIL", "CERT", "CERT.DEBUG"], StringComparer.OrdinalIgnoreCase);
@@ -41,18 +39,19 @@ internal static class PublishCommandFactory
         var clock = jobDependencies ?? XboxPartnerJobDependencies.Default;
         var sellerOption = new XdtsSellerOption();
         var scope = new XboxLiveConfigurationScope(
-            "The destination sandbox ID whose published configuration will be updated.", account: true);
+            "Sandbox to publish to.", account: true);
         var sourceSandboxOption = CreateOptionalSandboxOption(
             "--source-sandbox-id",
-            "The source sandbox ID. Default: --sandbox-id.");
+            "Sandbox to publish from. Default: --sandbox-id.");
         var validateOnlyOption = new Option<bool>("--validate-only")
         {
-            Description = "Validate without publishing. Default: false, which starts publishing.",
+            Description = "Validate without publishing.",
         };
         var configSetOption = new Option<ulong?>("--configset")
         {
+            HelpName = "version",
             Description =
-                "The source sandbox's working version to publish. Default: its latest working version.",
+                "Working version to publish, such as the SourceVersion --validate-only returned. Default: the latest.",
         };
         configSetOption.Validators.Add(result =>
         {
@@ -67,27 +66,24 @@ internal static class PublishCommandFactory
         });
         var republishOption = new Option<bool>("--republish")
         {
-            Description =
-                "Publish in full even when nothing changed since the last publish. On a RETAIL locked " +
-                "after a migration, forces the selected configuration, by default RETAIL's latest working one, " +
-                "onto RETAIL. Default: false, which publishes only changes.",
+            Description = "Publish everything, even if nothing changed since the last publish.",
         };
         var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
         {
             Description =
-                "Confirm publishing to RETAIL, CERT, or CERT.DEBUG, the title-wide or account configuration, or " +
-                "from another sandbox, without prompting.",
+                "Publish without asking first. A publish to RETAIL, CERT, or CERT.DEBUG, from another sandbox, " +
+                "or with --scope title or account asks.",
         };
         var allowSharedOption = XboxLiveConfigurationTarget.CreateAllowSharedConfigurationOption();
         var noWaitOption = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the publish starts, without waiting for it to finish.",
+            Description = "Return once the publish starts.",
         };
         var timeoutOption = TestAccountCommandFactory.CreateTimeoutOption("the publish to finish");
 
         var command = new Command(
             "publish",
-            "Publish XBOX services working configuration to a sandbox, or the title-wide or account configuration, and wait for it to finish");
+            "Publish XBOX services configuration, and wait for it to finish");
         command.Validators.Add(result =>
         {
             if (result.GetFlag(republishOption) && result.GetFlag(validateOnlyOption))
@@ -108,75 +104,30 @@ internal static class PublishCommandFactory
         });
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: "One XBOX services configuration set promoted from a source sandbox to a destination sandbox, " +
-                "the title-wide configuration, or the seller account's configuration.",
-            Output: "By default, how the publish ended, or with --validate-only that it validated, what it " +
-                "published, the source and its version, and the publish job. With --output json, the publish " +
-                "operation result. Once the publish finishes, Status is " +
-                "its final status, Success or Failed, and StatusMessage is the service's message about it. " +
-                "With --no-wait, Status is Running. Nothing is written to stdout when the wait ends " +
-                "before the publish finishes. Validation diagnostics from " +
-                "XBOX services, such as warnings, go to stderr. A --validate-only to RETAIL also lists " +
-                "the achievements the publish adds, on stderr and in achievementChanges. The publish job ID, " +
-                "progress, and how to check a publish still running also go to stderr. With --scope account, " +
-                "the result has status, jobId, sourceVersion, previousPublishedVersion, and validation. Once the " +
-                "account's published version passes previousPublishedVersion, it adds publishedVersion; status " +
-                "stays Running, because XBOX services don't report how an account publish ends.",
+            Details:
+                "Publishes a sandbox's working configuration to that sandbox, or with --source-sandbox-id, " +
+                "another sandbox's. Publishing from another sandbox also replaces the destination's global " +
+                "title storage files with the source's, deleting files only the destination has. Achievements " +
+                "published to RETAIL can't be removed. Ctrl+C stops waiting, not the publish.",
+            Output:
+                "How the publish ended. --output json writes Status (Success, Failed, AlreadyPublished, or " +
+                "Running with --no-wait) and StatusMessage. With --scope account, status stays Running, and " +
+                "publishedVersion is what went live.",
             Examples:
             [
-                "xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1",
-                "xbox xbl config publish --title-id 1234ABCD --scope title --validate-only",
-                "xbox xbl config publish --scope account --seller-id 1234567 --validate-only",
-                "xbox xbl config publish --scope account --seller-id 1234567 --confirm",
-                "xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --no-wait",
-                "xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --timeout 20m",
-                "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id STAGE.0 --sandbox-id RETAIL --validate-only",
-                "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id STAGE.0 --sandbox-id RETAIL --confirm",
-                "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id XDKS.1 --sandbox-id TESTSB.42 --validate-only --output table",
-                "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id STAGE.0 --sandbox-id RETAIL --configset 42 --confirm",
-                "xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1 --republish",
+                new("Publish a sandbox's draft", "xbox xbl config publish --title-id 1234ABCD --sandbox-id XDKS.1"),
+                new("Validate a publish from STAGE.0 to RETAIL, and list the achievements it adds", "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id STAGE.0 --sandbox-id RETAIL --validate-only"),
+                new("Publish the version you validated", "xbox xbl config publish --title-id 1234ABCD --source-sandbox-id STAGE.0 --sandbox-id RETAIL --configset 42 --confirm"),
+                new("Validate the seller account's configuration", "xbox xbl config publish --scope account --seller-id 1234567 --validate-only"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                "Status AlreadyPublished means nothing changed since the last publish, so no publish " +
-                "started. Except with --scope account, --republish publishes again.",
-                "Stats system, privilege, and single sign-on changes in a --scope title publish go live in each " +
-                "sandbox only when that sandbox publishes. Once the publish starts, stderr lists the publish to run " +
-                "for each published sandbox that doesn't have them yet.",
-                "Waits for the publish job by checking the sandbox's last publish, as config status reports it, " +
-                "every 10 seconds, until the job finishes or --timeout passes. Ctrl+C stops waiting; the " +
-                "publish continues on the service.",
-                "Publishing with --scope account needs Partner Center's Relying parties Write or Business partners " +
-                "Write permission, and --validate-only also accepts Relying parties Read or Business partners Read. " +
-                "A refusal names the permissions that allow the request. XBOX services don't " +
-                "report how an account publish ends, so its wait checks the account's published version, as " +
-                "config status --scope account reports it, until it passes previousPublishedVersion, and exits 0. " +
-                "Any publish of the account raises it, so that means this publish or another one committed; the " +
-                "draft is live when config status shows hasChanges false. A failed account publish leaves the " +
-                "version unchanged, so the wait ends with exit 4. Running an account publish again is safe: it " +
-                "publishes only what isn't live yet.",
-                "Exit codes: 0 published, validated, nothing to publish, or started with --no-wait; 1 not " +
-                "published; 2 the publish job failed; 3 the publish was sent, but its outcome is unknown; 4 the " +
-                "publish started, but waiting ended before it finished, or another publish started after it. On 3 " +
-                "or 4, check it with the config status command on stderr before publishing again.",
+                new(0, "Published, validated, nothing to publish, or started with --no-wait."),
+                new(1, "Not published."),
+                new(2, "The publish failed."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished, or another publish started after it. stderr gives a command to check it."),
             ],
-            SafetyDetails:
-                "Without --validate-only, starts publishing configuration to the destination sandbox. " +
-                "Publishing from a different --source-sandbox-id also replaces the destination's global " +
-                "title storage files with the source's and deletes files only the destination holds. " +
-                "Publishing to RETAIL, CERT, or CERT.DEBUG, the title-wide configuration (--scope title or --sandbox-id HIDDEN), " +
-                "the seller account's configuration (--scope account), or from " +
-                "a different --source-sandbox-id, requires --confirm (--yes, -y) or terminal confirmation. " +
-                "Before asking at a terminal, a RETAIL publish is validated and the achievements it adds " +
-                "are listed; the publish then sends the same working version. Without a terminal, run a RETAIL " +
-                "publish with --validate-only first, then pass its SourceVersion as --configset to publish the " +
-                "version you validated. " +
-                "Every title bound to a primary title shares its configuration. A --title-id that selects a " +
-                "bound title is refused, even with --validate-only; rerun with the primary's --scid. A publish by " +
-                "--title-id, validation included, of configuration other titles are bound to lists them and " +
-                "asks before changing it; without a terminal it's refused unless you pass " +
-                "--allow-shared-configuration. A RETAIL publish that asks first is refused without the list " +
-                "unless you pass --allow-shared-configuration. A publish by --scid isn't checked.",
             Terminal: TerminalView.Rendered,
             Table: XboxPartnerCommandSupport.PublishTableView));
         sellerOption.AddTo(command);
@@ -352,8 +303,10 @@ internal static class PublishCommandFactory
     /// <summary>
     /// Sends the publish and writes its result. <paramref name="writeGlobalStorageWarning"/> is false when the
     /// confirmation prompt already showed the global title storage warning, and <paramref name="targetShown"/> is
-    /// true when the validation before it already showed the configuration it used. When the service refuses to change
-    /// configuration other titles share, <paramref name="sharedConfirmation"/> asks whether to resend with the opt-in.
+    /// true when the validation before it already showed the configuration it used on stderr. In the terminal format,
+    /// the configuration the publish used is a field of its result, or a row on stderr when the wait ends first. When
+    /// the service refuses to change configuration other titles share, <paramref name="sharedConfirmation"/> asks whether
+    /// to resend with the opt-in.
     /// When <paramref name="follow"/> is set and the publish starts a job, says how to check the job, and waits
     /// for it unless <see cref="PublishFollowUp.Timeout"/> is null.
     /// </summary>
@@ -382,8 +335,12 @@ internal static class PublishCommandFactory
 
         var sent = false;
         string? sentCorrelationId = null;
-        var answered = false;
         XboxLiveResolvedConfigurationTarget? resolved = null;
+        var publishing = new Stopwatch();
+
+        // In the terminal format, the configuration the publish used waits for its result. A publish whose wait
+        // ends first writes it on stderr instead.
+        XboxLiveResolvedConfigurationTarget? heldTarget = null;
 
         // The config status command that shows the destination's last publish.
         string CheckCommand() =>
@@ -397,32 +354,45 @@ internal static class PublishCommandFactory
             XboxPartnerOperationResult<XboxLivePublishResponse> response;
             try
             {
-                response = await SendAsync(request).ConfigureAwait(false);
-            }
-            catch (XboxPartnerApiException ex) when (
-                !request.AllowSharedConfiguration &&
-                XboxLiveConfigurationTarget.ReadSharedConfiguration(ex) is not null)
-            {
-                // The service refused the first send, so nothing started.
-                sent = false;
-                if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
-                    XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, request.ValidateOnly,
-                    sharedConfirmation, stderr,
-                    cancellationToken).ConfigureAwait(false))
+                try
                 {
-                    return 1;
+                    response = await SendAsync(request).ConfigureAwait(false);
                 }
+                catch (XboxPartnerApiException ex) when (
+                    !request.AllowSharedConfiguration &&
+                    XboxLiveConfigurationTarget.ReadSharedConfiguration(ex) is not null)
+                {
+                    // The service refused the first send, so nothing started.
+                    sent = false;
+                    if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
+                        XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, request.ValidateOnly,
+                        sharedConfirmation, stderr,
+                        cancellationToken).ConfigureAwait(false))
+                    {
+                        return 1;
+                    }
 
-                request = request with { AllowSharedConfiguration = true };
-                response = await SendAsync(request).ConfigureAwait(false);
+                    request = request with { AllowSharedConfiguration = true };
+                    response = await SendAsync(request).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (!request.ValidateOnly && sent && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
+            {
+                XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
+                log.Write(StatusRow.Warning(
+                    "Publish", "Outcome unknown", $"It is unknown whether {NamePublish(request)} started"));
+                log.Note($"Don't resubmit it. Check with: {CheckCommand()}");
+                return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
             }
 
             async Task<XboxPartnerOperationResult<XboxLivePublishResponse>> SendAsync(XboxLivePublishRequest body)
             {
                 resolved = null;
+                publishing.Restart();
+                var answered = false;
                 try
                 {
-                    return await RunStepAsync(
+                    var answer = await RunStepAsync(
                         log,
                         body,
                         () => client.PublishXboxLiveConfigurationAsync(
@@ -433,10 +403,16 @@ internal static class PublishCommandFactory
                                 sent = true;
                                 sentCorrelationId = correlationId;
                             })).ConfigureAwait(false);
+                    answered = true;
+                    return answer;
                 }
                 finally
                 {
-                    if (resolved is not null && !targetShown)
+                    if (resolved is not null && answered && output.IsTerminal)
+                    {
+                        heldTarget = resolved;
+                    }
+                    else if (resolved is not null && !targetShown)
                     {
                         XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
                         targetShown = true;
@@ -444,7 +420,6 @@ internal static class PublishCommandFactory
                 }
             }
 
-            answered = true;
             XboxLivePublishResponse result = response.Value;
             WriteDiagnostics(result, stderr);
             if (request.ValidateOnly && IsRetail(request.Sandbox))
@@ -472,6 +447,7 @@ internal static class PublishCommandFactory
             string status = result.Status!;
             string? statusMessage = null;
             int exitCode = 0;
+            TimeSpan? waited = null;
             if (follow is not null &&
                 string.Equals(result.Status, RunningStatus, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(result.JobId))
@@ -482,16 +458,31 @@ internal static class PublishCommandFactory
                 string? titleId = resolved is null ? request.TitleId : null;
                 string check = CheckCommand();
                 string job = XboxPartnerCommandSupport.ForTerminal(result.JobId);
-                log.Write(StatusRow.Done("Publish", "Started", $"job {job}"));
+                StatusRow? started = StatusRow.Done("Publish", "Started", $"job {job}");
+                if (XboxPartnerCommandSupport.ShowsJob(output.ParseResult, follow.Timeout is null, stderr))
+                {
+                    log.Write(started);
+                    started = null;
+                }
+
                 if (follow.Timeout is not { } timeout)
                 {
                     log.Note($"Publishing continues on the service. Check it with: {check}");
                 }
                 else
                 {
+                    // A wait that ends first writes the held rows before why it ended: the target and the job, unless
+                    // they were written already.
+                    StatusRow[] held =
+                    [
+                        .. heldTarget is null || targetShown
+                            ? []
+                            : new[] { XboxLiveConfigurationTarget.Row(heldTarget, sellerId, Glyph.Info) },
+                        .. started is null ? [] : new[] { started },
+                    ];
                     ConfigStatusCommandFactory.PublishStatus? finished = await WaitForPublishAsync(
-                        client, statusSellerId, scid, titleId, request, result.JobId, timeout, follow.Dependencies,
-                        check, stderr, log, cancellationToken).ConfigureAwait(false);
+                        client, statusSellerId, scid, titleId, request, result.JobId, held, jobShown: started is null, timeout,
+                        follow.Dependencies, check, stderr, log, cancellationToken).ConfigureAwait(false);
                     if (finished is null)
                     {
                         await WriteTitleWideHintAsync().ConfigureAwait(false);
@@ -501,23 +492,24 @@ internal static class PublishCommandFactory
                     status = finished.Status ?? "unknown";
                     statusMessage = finished.StatusMessage;
                     body = WithFinalStatus(body, finished);
+                    waited = publishing.Elapsed;
                     Line? message = finished.StatusMessage is { Length: > 0 } text
                         ? XboxPartnerCommandSupport.ForTerminal(text)
                         : null;
-                    if (string.Equals(finished.Status, SuccessStatus, StringComparison.OrdinalIgnoreCase))
+                    bool succeeded = string.Equals(finished.Status, SuccessStatus, StringComparison.OrdinalIgnoreCase);
+                    exitCode = succeeded ? 0 : PublishFailedExitCode;
+                    // The terminal format's result says how the publish ended, so only the other formats get a row for it.
+                    if (!output.IsTerminal)
                     {
-                        log.Write(StatusRow.Done(
-                            "Publish",
-                            "Published",
-                            IsTitleWide(request) ? "the title-wide configuration" : $"to {request.Sandbox}"));
-                    }
-                    else
-                    {
-                        log.Write(StatusRow.Failed(
-                            "Publish",
-                            XboxPartnerCommandSupport.ForTerminal(status),
-                            Line.Join([Line.Plain($"job {job}"), message])));
-                        exitCode = PublishFailedExitCode;
+                        log.Write(succeeded
+                            ? StatusRow.Done(
+                                "Publish",
+                                "Published",
+                                IsTitleWide(request) ? "the title-wide configuration" : $"to {request.Sandbox}")
+                            : StatusRow.Failed(
+                                "Publish",
+                                XboxPartnerCommandSupport.ForTerminal(status),
+                                Line.Join([Line.Plain($"job {job}"), message])));
                     }
                 }
             }
@@ -525,6 +517,7 @@ internal static class PublishCommandFactory
             if (output.IsTerminal)
             {
                 bool sameSandbox = string.Equals(request.SourceSandbox, request.Sandbox, StringComparison.OrdinalIgnoreCase);
+                StatusRow? target = heldTarget is null ? null : XboxLiveConfigurationTarget.Row(heldTarget, sellerId);
                 ResultWriter.WriteAfterSteps(
                     body,
                     output,
@@ -536,10 +529,12 @@ internal static class PublishCommandFactory
                         result.SourceVersionText
                             ?? request.ConfigSetVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         result.JobId,
-                        statusMessage),
+                        statusMessage,
+                        target),
                     stdout,
                     stderr,
-                    envelope: false);
+                    envelope: false,
+                    elapsed: waited);
             }
             else
             {
@@ -583,15 +578,6 @@ internal static class PublishCommandFactory
         {
             log.Note($"Canceled before the request was sent, so {NamePublish(request)} didn't start.");
             return 1;
-        }
-        catch (Exception ex) when (!request.ValidateOnly && sent && !answered
-            && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
-        {
-            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
-            log.Write(StatusRow.Warning(
-                "Publish", "Outcome unknown", $"It is unknown whether {NamePublish(request)} started"));
-            log.Note($"Don't resubmit it. Check with: {CheckCommand()}");
-            return OutcomeUnknownExitCode;
         }
         catch (XboxPartnerApiException ex)
         {
@@ -652,7 +638,10 @@ internal static class PublishCommandFactory
     /// finishes or <paramref name="timeout"/> passes. Returns the finished status, or null after saying on stderr
     /// why waiting ended and how to check the job. A read naming another job ends the wait, because this job
     /// finished but its outcome can't be read. A read with no job ID and status Success is this job's success,
-    /// because a job that succeeds is cleared. <see cref="XboxPartnerPoller"/> does the waiting.
+    /// because a job that succeeds is cleared. <see cref="XboxPartnerPoller"/> does the waiting. Waiting that
+    /// ends without a finished status writes <paramref name="held"/> first, such as the row naming the job when it
+    /// wasn't written already. When <paramref name="jobShown"/> says that row was written at once, a row first says
+    /// how long it waits.
     /// </summary>
     private static async Task<ConfigStatusCommandFactory.PublishStatus?> WaitForPublishAsync(
         XboxPartnerClient client,
@@ -661,6 +650,8 @@ internal static class PublishCommandFactory
         string? titleId,
         XboxLivePublishRequest request,
         string jobId,
+        IReadOnlyList<StatusRow> held,
+        bool jobShown,
         TimeSpan timeout,
         XboxPartnerJobDependencies dependencies,
         string check,
@@ -668,10 +659,17 @@ internal static class PublishCommandFactory
         StepLog log,
         CancellationToken cancellationToken)
     {
+        void WriteHeld()
+        {
+            foreach (StatusRow row in held)
+            {
+                log.Write(row);
+            }
+        }
+
         string stillRunning = $"Publishing continues on the service. Check it with: {check}";
         string job = XboxPartnerCommandSupport.ForTerminal(jobId);
         string waited = TestAccountCommandFactory.FormatDuration(timeout);
-        log.Write(StatusRow.Info("Wait", $"Up to {waited}", "for the publish to finish"));
         string? otherJob = null;
         ConfigStatusCommandFactory.PublishStatus? finished = null;
         try
@@ -712,13 +710,18 @@ internal static class PublishCommandFactory
                     dependencies.GetUtcNow,
                     cancellationToken),
                 _ => null,
-                settleFailure: false).ConfigureAwait(false);
+                settleFailure: false,
+                // When the job showed at once, the wait shows too.
+                waiting: jobShown
+                    ? StatusRow.Info("Wait", $"Up to {waited}", "for the publish to finish")
+                    : null).ConfigureAwait(false);
 
             if (finished is not null)
             {
                 return finished;
             }
 
+            WriteHeld();
             if (otherJob is not null)
             {
                 log.Write(StatusRow.Warning(
@@ -736,17 +739,20 @@ internal static class PublishCommandFactory
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            WriteHeld();
             log.Write(StatusRow.Warning("Publish", "Stopped waiting", $"job {job}"));
             log.Note(stillRunning);
         }
         catch (XboxPartnerApiException exception)
         {
+            WriteHeld();
             XboxPartnerCommandSupport.WriteProblem(
                 XboxPartnerCommandErrorFormatter.Format(exception, compact: true), stderr);
             WriteUnreadable(log, job, stillRunning);
         }
         catch (Exception exception) when (XboxPartnerCommandSupport.IsRequestError(exception))
         {
+            WriteHeld();
             XboxPartnerCommandSupport.WriteError(
                 $"Request failed: {exception.Message}",
                 exception is XboxPartnerResponseException { CorrelationId: var correlationId }
@@ -983,6 +989,7 @@ internal static class PublishCommandFactory
         var log = new StepLog(TerminalStream.For(stderr));
         if (!prompt.IsInteractive)
         {
+            log.WriteLine();
             log.Write(StatusRow.Failed("Confirm", question, "Not confirmed"));
             log.Note("Run again with --confirm (--yes, -y) to publish without an interactive prompt.");
             if (withoutTerminal is not null)

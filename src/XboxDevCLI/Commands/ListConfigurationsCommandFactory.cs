@@ -32,24 +32,15 @@ internal static class ListConfigurationsCommandFactory
             "List a title's configuration sets and whether each draft has changes that aren't published");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One XBOX title, by SCID or title ID: each accessible sandbox, the title, and the seller account.",
             Output:
-                "By default, a row per configuration set: its sandbox, or the title or account, its draft and " +
-                "published versions, its last publish, and whether its draft has changes that aren't published. " +
-                "Table output shows the same. With --output json, a JSON array, one object per configuration set: " +
-                "its scope, sandbox, draft and published versions, last publish, and hasChanges. " +
-                ListProgress.HelpOutput,
+                "A row for each sandbox you can read, the title-wide configuration, and the seller account: its " +
+                "draft and published versions, last publish, and whether its draft has changes that aren't " +
+                "published. --output json writes an array with scope, sandbox, draft and published versions, " +
+                "last publish, and hasChanges. The account is left out when you can't read it.",
             Examples:
             [
-                "xbox xbl config list",
-                "xbox xbl config list --output table",
-                "xbox xbl config list --output json-compact",
-                "xbox xbl config list --title-id 1234ABCD --scope sandbox --output table",
-            ],
-            LearnMore:
-            [
-                "Each row is the set's config status without its documents; run config status for what changed.",
-                "A failed request prints no partial results, except that the account's row is left out when access to it is denied (HTTP 403).",
+                new("List the title's configuration sets", "xbox xbl config list --title-id 1234ABCD"),
+                new("Show only the sandboxes, as a table", "xbox xbl config list --title-id 1234ABCD --scope sandbox --output table"),
             ],
             Terminal: XboxLiveTerminalViews.ConfigurationSets,
             Table: XboxPartnerCommandSupport.ConfigurationTableView));

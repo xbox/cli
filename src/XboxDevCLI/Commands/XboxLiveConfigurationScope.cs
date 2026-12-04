@@ -48,10 +48,10 @@ internal sealed class XboxLiveConfigurationScope
         string[] names = _names = account ? Names : ["sandbox", "title"];
         _scope = new Option<string>("--scope")
         {
-            Description =
-                "Configuration to use: 'sandbox', one sandbox's; 'title', the title-wide configuration " +
-                "every sandbox uses, drafted in ALL and live in HIDDEN" +
-                (account ? "; or 'account', the seller account's. Default: sandbox." : ". Default: sandbox."),
+            Description = account
+                ? "sandbox (default); title, for the title-wide configuration every sandbox uses; or account, " +
+                  "for the seller account's."
+                : "sandbox (default), or title, for the title-wide configuration every sandbox uses.",
             DefaultValueFactory = _ => "sandbox",
         };
         _scope.Validators.Add(result => ValidateName(result, names));
@@ -60,7 +60,7 @@ internal sealed class XboxLiveConfigurationScope
         SandboxOption = new Option<string?>("--sandbox-id")
         {
             HelpName = "id",
-            Description = sandboxDescription + " Required with --scope sandbox, and not allowed otherwise.",
+            Description = sandboxDescription,
         }.AsContextValue(ContextEndpoint.XboxPartner, result => GetScope(result) == XboxLiveScope.Sandbox);
         SandboxOption.Validators.Add(ValidateSandbox);
     }
@@ -86,9 +86,7 @@ internal sealed class XboxLiveConfigurationScope
     {
         var option = new Option<string?>("--scope")
         {
-            Description =
-                "Show only 'sandbox' rows, one per sandbox, or the 'title' row, the title-wide configuration. " +
-                "Default: every row, including the seller account's.",
+            Description = "Show only sandbox rows, or the title row. Default: every row, including the account's.",
         };
         option.Validators.Add(result => ValidateName(result, ["sandbox", "title"]));
         option.CompletionSources.Add("sandbox", "title");

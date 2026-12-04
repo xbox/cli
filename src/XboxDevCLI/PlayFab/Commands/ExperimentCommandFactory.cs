@@ -35,7 +35,7 @@ internal static class ExperimentCommandFactory
 
     public static Command Create()
     {
-        var experiment = new Command("experiment", "Inspect a title's A/B experiments, scorecards, treatment assignments, and exclusion groups (read-only).");
+        var experiment = new Command("experiment", "Read a title's A/B experiments, scorecards, treatment assignments, and exclusion groups");
         experiment.Subcommands.Add(CreateListCommand());
         experiment.Subcommands.Add(CreateScorecardCommand());
         experiment.Subcommands.Add(CreateTreatmentCommand());
@@ -47,7 +47,7 @@ internal static class ExperimentCommandFactory
 
     private static Command CreateListCommand()
     {
-        var command = new Command("list", "List all experiments for the title (scheduled, started, stopped, or completed).");
+        var command = new Command("list", "List the title's experiments");
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
@@ -55,10 +55,8 @@ internal static class ExperimentCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetExperimentsPath],
-            Scope: "Reads all experiments configured for the resolved title.",
-            Output: "A row for each of the title's scheduled, started, stopped, and completed experiments, with its "
-                + "name, state, type, dates, and ID. --output json writes the response as JSON, with each "
-                + "experiment's variants and settings.",
+            Output: "A row for each experiment, whatever its state, with its name, state, type, dates, and ID. "
+                + "--output json writes Experiments, with each one's variants, segment, and schedule.",
             Terminal: TerminalView.Collection(
                 nameof(GetExperimentsResult.Experiments),
                 "experiment",
@@ -70,8 +68,7 @@ internal static class ExperimentCommandFactory
                     String(experiment, nameof(Experiment.EndDate))).Range, 32),
                 TerminalColumn.Of("ID", nameof(Experiment.Id), 36)),
             Examples: [
-                "xbox playfab experiment list",
-                "xbox playfab experiment list --output table",
+                new("List the experiments as a table", "xbox playfab experiment list --output table"),
             ],
             Table: new TableView(
                 nameof(GetExperimentsResult.Experiments),
@@ -101,10 +98,10 @@ internal static class ExperimentCommandFactory
 
     private static Command CreateScorecardCommand()
     {
-        var scorecard = new Command("scorecard", "Inspect an experiment's latest available scorecard.");
-        var experimentIdOption = RequiredOption("--experiment-id", "The ID of the experiment whose latest scorecard to fetch.");
+        var scorecard = new Command("scorecard", "Get an experiment's latest scorecard");
+        var experimentIdOption = RequiredOption("--experiment-id", "Experiment ID, as experiment list shows it.");
 
-        var command = new Command("get", "Get the latest available scorecard for an experiment.")
+        var command = new Command("get", "Get an experiment's latest scorecard")
         {
             experimentIdOption,
         };
@@ -119,12 +116,12 @@ internal static class ExperimentCommandFactory
 
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetLatestScorecardPath],
-            Scope: "Reads the latest scorecard for one experiment.",
             Output: "The experiment's name, when its scorecard was generated, and a row for each variant with its "
-                + "player count and its metric's result. --output json writes the whole scorecard as JSON.",
+                + "player count and its metric's result. --output json writes the Scorecard, with its metric results "
+                + "when there are any.",
             Terminal: TerminalView.Rows(context => ScorecardRows(context.Payload)),
             Examples: [
-                "xbox playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555",
+                new("Get an experiment's latest scorecard", "xbox playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555"),
             ]));
 
         scorecard.Subcommands.Add(leaf);
@@ -150,9 +147,9 @@ internal static class ExperimentCommandFactory
 
     private static Command CreateTreatmentCommand()
     {
-        var treatment = new Command("treatment", "Inspect treatment variants and variables assigned to an entity.");
-        var command = new Command("get", "Get the treatment variants and variables assigned to an entity across all running experiments.");
-        var entityOptions = EntityOptions.AddTo(command, "The entity to look up treatment assignments for", EntityRequirement.Required, titleTarget: false);
+        var treatment = new Command("treatment", "Get the treatments assigned to an entity");
+        var command = new Command("get", "Get the variants and variables an entity is assigned in running experiments");
+        var entityOptions = EntityOptions.AddTo(command, "Entity to look up", EntityRequirement.Required, titleTarget: false);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
@@ -165,13 +162,11 @@ internal static class ExperimentCommandFactory
 
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetTreatmentAssignmentPath],
-            Scope: "Reads treatment assignments for one entity across running experiments.",
             Output: "The variants assigned to the entity, and a row for each variable with its value. "
-                + "--output json writes the response as JSON.",
+                + "--output json writes the TreatmentAssignment, with the entity's Variants and Variables.",
             Terminal: TerminalView.Rows(context => TreatmentRows(context.Payload)),
             Examples: [
-                "xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123",
-                "xbox playfab experiment treatment get --entity-id TITLEPLAYER123 --entity-type title_player_account",
+                new("Get a player's treatments", "xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123"),
             ]));
 
         treatment.Subcommands.Add(leaf);
@@ -201,8 +196,8 @@ internal static class ExperimentCommandFactory
 
     private static Command CreateExclusionGroupCommand()
     {
-        var exclusionGroup = new Command("exclusion-group", "Inspect the exclusion groups defined for the title.");
-        var command = new Command("list", "List the exclusion groups defined for the title.");
+        var exclusionGroup = new Command("exclusion-group", "List the title's experiment exclusion groups");
+        var command = new Command("list", "List the title's experiment exclusion groups");
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
             WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
@@ -210,9 +205,8 @@ internal static class ExperimentCommandFactory
 
         var leaf = command.WithMetadata(new CommandMetadata(
             ApiPaths: [GetExclusionGroupsPath],
-            Scope: "Reads all experiment exclusion groups configured for the resolved title.",
             Output: "A row for each of the title's experiment exclusion groups, with its name, description, and ID. "
-                + "--output json writes the response as JSON.",
+                + "--output json writes ExclusionGroups.",
             Terminal: TerminalView.Collection(
                 nameof(GetExclusionGroupsResult.ExclusionGroups),
                 "exclusion group",
@@ -220,8 +214,7 @@ internal static class ExperimentCommandFactory
                 TerminalColumn.Of("DESCRIPTION", nameof(ExperimentExclusionGroup.Description), 40),
                 TerminalColumn.Of("GROUP ID", nameof(ExperimentExclusionGroup.ExclusionGroupId), 36)),
             Examples: [
-                "xbox playfab experiment exclusion-group list",
-                "xbox playfab experiment exclusion-group list --output table",
+                new("List the exclusion groups as a table", "xbox playfab experiment exclusion-group list --output table"),
             ],
             Table: new TableView(
                 nameof(GetExclusionGroupsResult.ExclusionGroups),

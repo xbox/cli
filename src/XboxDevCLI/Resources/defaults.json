@@ -19,5 +19,8 @@
   },
   "Telemetry": {
     "Enabled": true
+  },
+  "UpdateCheck": {
+    "Enabled": true
   }
 }

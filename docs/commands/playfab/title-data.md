@@ -93,7 +93,9 @@ On success, `set` shows the keys it set. With `--output json`, it writes them as
 xbox playfab title-data delete --key MyKey --key OldKey --playfab-title-id ABC123
 ```
 
-On success, `delete` shows the keys it removed. With `--output json`, it writes them as
+`delete` asks before it removes the keys, as in `Delete 2 keys on ABC123?`; see
+[What asks first](../../safety.md#what-asks-first).
+On success, it shows the keys it removed. With `--output json`, it writes them as
 `{"applied":["MyKey","OldKey"]}`.
 
 ## When a multi-key write stops partway

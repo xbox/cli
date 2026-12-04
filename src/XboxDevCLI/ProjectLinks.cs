@@ -16,6 +16,7 @@ internal static partial class ProjectLinks
 #if XBOX_DEVELOPMENT_LINKS
     internal const string Home = Development.Home;
     internal const string Documentation = Development.Documentation;
+    internal const string DocumentationPage = Development.DocumentationPage;
     internal const string TelemetryPolicy = Development.TelemetryPolicy;
     internal const string NewIssue = Development.NewIssue;
     internal const string Releases = Development.Releases;
@@ -25,6 +26,7 @@ internal static partial class ProjectLinks
 #else
     internal const string Home = Release.Home;
     internal const string Documentation = Release.Documentation;
+    internal const string DocumentationPage = Release.DocumentationPage;
     internal const string TelemetryPolicy = Release.TelemetryPolicy;
     internal const string NewIssue = Release.NewIssue;
     internal const string Releases = Release.Releases;
@@ -41,6 +43,12 @@ internal static partial class ProjectLinks
     {
         internal const string Home = "https://go.xbox/cli";
         internal const string Documentation = "https://go.xbox/cli/docs";
+
+        /// <summary>
+        /// A page of the docs, with <c>{0}</c> its path under <c>docs/</c> without <c>.md</c>, such
+        /// as <c>commands/xbl/binding</c>.
+        /// </summary>
+        internal const string DocumentationPage = "https://docs.xbox.com/tools/xbox-cli/{0}";
         internal const string TelemetryPolicy = "https://go.xbox/cli/telemetry";
 
         /// <summary>

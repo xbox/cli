@@ -176,6 +176,7 @@ internal static class CommandHelpWriter
             $"Use `{cliName} help <command> [subcommand...]` for the same information.",
             $"Read the documentation at {ProjectLinks.Documentation}",
             $"Run `{cliName} info` for version and getting-started links.",
+            $"Run `{cliName} feedback` to report a problem with the CLI.",
             $"Run `{cliName} --skill` to give an AI agent the CLI's agent skill.");
     }
 
@@ -196,17 +197,13 @@ internal static class CommandHelpWriter
         var rows = subcommands
             .Select(subcommand => new HelpRow($"{subcommand.Name}:", DescribeCommand(subcommand)))
             .ToArray();
-        var (localRows, inheritedRows) = BuildOptionRows(rootCommand, command);
-        var labelWidth = GetSharedLabelWidth(rows, localRows, inheritedRows);
-        WriteRowsSection(writer, "AVAILABLE COMMANDS", rows, width, useAnsi, labelWidth);
 
-        WriteOptionSections(
-            writer,
-            localRows,
-            inheritedRows,
-            width,
-            useAnsi,
-            labelWidth);
+        // A group page is for choosing a subcommand. The flags every command inherits are on the
+        // root's page and on each command's own, so the group lists only options of its own.
+        var localRows = BuildLocalOptionRows(command);
+        var labelWidth = GetSharedLabelWidth(rows, localRows);
+        WriteRowsSection(writer, "AVAILABLE COMMANDS", rows, width, useAnsi, labelWidth);
+        WriteRowsSection(writer, "OPTIONS", localRows, width, useAnsi, labelWidth);
 
         WriteTextSection(
             writer,
@@ -215,7 +212,7 @@ internal static class CommandHelpWriter
             [
                 $"Use `{commandPath} <command> --help` for more information about a command.",
                 .. CommandMetadataRegistry.GetMetadata(command).LearnMore ?? [],
-                $"Read the documentation at {ProjectLinks.Documentation}",
+                $"Read the documentation at {GetDocumentationLink(rootCommand, command)}",
             ]);
     }
 
@@ -230,97 +227,55 @@ internal static class CommandHelpWriter
         var metadata = CommandMetadataRegistry.GetMetadata(command);
         var requiredRows = BuildRequiredInputRows(command);
         var optionalRows = BuildOptionalInputRows(command);
-        var (localRows, inheritedRows) = BuildOptionRows(rootCommand, command);
+        var localRows = BuildLocalOptionRows(command);
+        var inheritedRows = BuildInheritedFlagRows(rootCommand, command, metadata);
         var labelWidth = GetSharedLabelWidth(
             requiredRows,
             optionalRows,
             localRows,
             inheritedRows);
 
-        WriteDescriptionSection(writer, command, width, useAnsi);
+        WriteDescriptionSection(writer, command, width, useAnsi, metadata.Details);
         WriteExperimentalSection(writer, command, width, useAnsi);
 
         WriteTextSection(writer, "USAGE", useAnsi, BuildUsage(command, commandPath));
 
         WriteRowsSection(writer, "REQUIRED INPUT", requiredRows, width, useAnsi, labelWidth);
-
         WriteRowsSection(writer, "OPTIONAL INPUT", optionalRows, width, useAnsi, labelWidth);
-
-        if (!string.IsNullOrWhiteSpace(metadata.Scope))
-        {
-            WriteProseSection(writer, "SCOPE", width, useAnsi, metadata.Scope);
-        }
-
-        WriteOptionSections(
-            writer,
-            localRows,
-            inheritedRows,
-            width,
-            useAnsi,
-            labelWidth);
-
-        var safety = CommandMetadataRegistry.DescribeSafety(metadata);
-        if (safety is not null)
-        {
-            WriteProseSection(writer, "SAFETY", width, useAnsi, safety);
-        }
+        WriteRowsSection(writer, "OPTIONS", localRows, width, useAnsi, labelWidth);
+        WriteRowsSection(writer, "INHERITED FLAGS", inheritedRows, width, useAnsi, labelWidth);
 
         if (metadata.Examples is { Count: > 0 } examples)
         {
-            WriteTextSection(
+            WriteTextSection(writer, "EXAMPLES", useAnsi, [.. FormatExamples(examples)]);
+        }
+
+        WriteProseSection(writer, "OUTPUT", width, useAnsi, DescribeOutput(metadata));
+
+        if (metadata.ExitCodes is { Count: > 0 } exitCodes)
+        {
+            WriteRowsSection(
                 writer,
-                "EXAMPLES",
-                useAnsi,
-                [.. examples.Select(example => $"$ {example}")]);
-        }
-
-        if (!string.IsNullOrWhiteSpace(metadata.Output))
-        {
-            WriteProseSection(writer, "OUTPUT", width, useAnsi, metadata.Output);
-        }
-
-        if (metadata.Paging is { } paging)
-        {
-            WriteProseSection(writer, "PAGING", width, useAnsi, DescribePaging(paging));
-        }
-
-        // Table support is declared in metadata but was otherwise invisible: a reader had no way
-        // to tell from --help that a command accepts --output table, let alone which columns it
-        // shows, and the only other record of it is the docs site. Derived from the declaration
-        // rather than written into each command's Output prose, so the two cannot disagree.
-        if (metadata.Table is { } table)
-        {
-            WriteTextSection(
-                writer,
-                "TABLE OUTPUT",
-                useAnsi,
-                [
-                    .. Wrap("Supports --output table, showing:", Math.Max(20, width - 2)),
-                    .. table.Columns.Select(column => $"- {column.Header}"),
-                    .. Wrap(
-                        "Columns may change between releases; use --output json for a stable shape.",
-                        Math.Max(20, width - 2)),
-                ]);
+                "EXIT CODES",
+                [.. exitCodes.Select(exitCode => new HelpRow(
+                    exitCode.Code.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    exitCode.Meaning))],
+                width,
+                useAnsi);
         }
 
         var learnMore = new List<string>();
         if (metadata.ApiPaths is { Count: > 0 } apiPaths)
         {
-            // One path fits the line; several do not. Six is what `player-data get` reaches
-            // across --visibility and --publisher, and comma-joining those runs past 200 columns
-            // in a section the renderer deliberately does not wrap, because its other lines are
-            // commands and links that wrapping would corrupt.
+            // One path fits the line; several don't, in a section that isn't wrapped because its
+            // other lines are links that wrapping would break.
             if (apiPaths.Count == 1)
             {
-                learnMore.Add($"Calls the PlayFab API: {apiPaths[0]}");
+                learnMore.Add($"PlayFab API: {apiPaths[0]}");
             }
             else
             {
-                // "one or more" because both shapes reach here: `title-data set` calls exactly one
-                // of its two paths per invocation, while `file upload` calls both in sequence.
-                // Which it is comes from the command's own LearnMore line, where a selector
-                // exists to name.
-                learnMore.Add("Calls one or more of these PlayFab APIs:");
+                learnMore.Add("PlayFab APIs:");
                 learnMore.AddRange(apiPaths.Select(apiPath => $"  {apiPath}"));
             }
         }
@@ -330,9 +285,98 @@ internal static class CommandHelpWriter
             learnMore.AddRange(extra);
         }
 
-        learnMore.Add($"Read the documentation at {ProjectLinks.Documentation}");
+        learnMore.Add($"Read the documentation at {GetDocumentationLink(rootCommand, command)}");
         WriteTextSection(writer, "LEARN MORE", useAnsi, [.. learnMore]);
     }
+
+    /// <summary>
+    /// Each example as a <c>#</c> caption above its <c>$</c> command, with a blank line between
+    /// examples.
+    /// </summary>
+    private static IEnumerable<string> FormatExamples(IReadOnlyList<CommandExample> examples)
+    {
+        for (var index = 0; index < examples.Count; index++)
+        {
+            if (index > 0)
+            {
+                yield return string.Empty;
+            }
+
+            yield return $"# {examples[index].Caption}";
+            yield return $"$ {examples[index].Command}";
+        }
+    }
+
+    /// <summary>
+    /// What Help says a command writes: its <see cref="CommandMetadata.Output"/>, then how to get
+    /// the next page, then its table's columns, each on a line of its own.
+    /// </summary>
+    private static string? DescribeOutput(CommandMetadata metadata)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(metadata.Output))
+        {
+            lines.Add(metadata.Output);
+        }
+
+        if (metadata.Paging is { } paging)
+        {
+            lines.Add(DescribePaging(paging, metadata.Table is not null));
+        }
+
+        if (metadata.Table is { } table)
+        {
+            lines.Add($"Table columns: {string.Join(", ", table.Columns.Select(column => column.Header))}.");
+        }
+
+        return lines.Count == 0 ? null : string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Whether the command can read the shared <c>--confirm</c>: it can call a destructive PlayFab
+    /// operation, takes its API path at run time, or says it confirms in its metadata.
+    /// </summary>
+    private static bool ReadsSharedConfirm(CommandMetadata metadata) =>
+        metadata.Confirms
+        || metadata.Safety == CommandSafety.DependsOnApiPath
+        || (metadata.ApiPaths ?? []).Any(Safety.DestructiveOperations.IsDestructive);
+
+    /// <summary>
+    /// The page of the docs that documents <paramref name="command"/>: a PlayFab service's page,
+    /// an <c>xbl</c> group's own page where it has one, or else its top-level command's.
+    /// </summary>
+    internal static string GetDocumentationPage(RootCommand rootCommand, Command command)
+    {
+        var path = CommandPath.Resolve(rootCommand, command);
+        if (path.Count == 0)
+        {
+            return "README";
+        }
+
+        if (path.Count > 1 && (path[0] == "playfab" || (path[0] == "xbl" && XblPages.Contains(path[1]))))
+        {
+            return $"commands/{path[0]}/{path[1]}";
+        }
+
+        return $"commands/{path[0]}";
+    }
+
+    private static string GetDocumentationLink(RootCommand rootCommand, Command command) =>
+        string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            ProjectLinks.DocumentationPage,
+            GetDocumentationPage(rootCommand, command));
+
+    /// <summary>The <c>xbl</c> groups with a page of their own; the others are on the <c>xbl</c> page.</summary>
+    private static readonly HashSet<string> XblPages = new(StringComparer.Ordinal)
+    {
+        "achievement-image",
+        "binding",
+        "business-partner",
+        "global-storage",
+        "relying-party",
+        "web-service",
+    };
 
     private static bool IsExperimental(Command command) =>
         CommandMetadataRegistry.GetMetadata(command).Stage == CommandStage.Experimental ||
@@ -398,7 +442,7 @@ internal static class CommandHelpWriter
     /// </summary>
     /// <remarks>
     /// Required options are surfaced here and deliberately excluded from OPTIONS by
-    /// <see cref="WriteOptionSections"/>, so each input is documented exactly once.
+    /// <see cref="BuildLocalOptionRows"/>, so each input is documented exactly once.
     /// </remarks>
     private static HelpRow[] BuildRequiredInputRows(Command command)
     {
@@ -431,43 +475,41 @@ internal static class CommandHelpWriter
                 argument.Description ?? string.Empty)),
     ];
 
-    private static (HelpRow[] LocalRows, HelpRow[] InheritedRows) BuildOptionRows(
-        RootCommand rootCommand,
-        Command command)
-    {
-        // Required options are already listed under REQUIRED INPUT; listing them again here
-        // would document every required input twice.
-        var localRows = command.Options
+    /// <summary>The command's own options, other than the required ones under REQUIRED INPUT.</summary>
+    private static HelpRow[] BuildLocalOptionRows(Command command) =>
+    [
+        .. command.Options
             .Where(option => !option.Hidden && !option.Required)
-            .Select(option => new HelpRow(FormatOptionUsage(option), ContextResolver.Describe(option)))
-            .ToArray();
-
-        var isPlayFabScope = CommandPath.IsUnderPlayFab(rootCommand, command);
-        var inheritedRows = rootCommand.Options
-            .Where(option => !option.Hidden)
-            .Where(option => option.Recursive || option is HelpOption)
-            .Where(option => isPlayFabScope ||
-                CommandMetadataRegistry.GetAudience(option) != OptionAudience.PlayFab)
-            .Select(option => new HelpRow(FormatOptionUsage(option), ContextResolver.Describe(option)))
-            .ToArray();
-
-        return (localRows, inheritedRows);
-    }
+            .Select(option => new HelpRow(FormatOptionUsage(option), ContextResolver.Describe(option))),
+    ];
 
     /// <summary>
-    /// Writes the command's own options followed by the inherited options that are meaningful at
-    /// this point in the tree.
+    /// The root's flags that work on <paramref name="command"/>: PlayFab's only under
+    /// <c>playfab</c>, the shared <c>--confirm</c> only where the command reads it, and
+    /// <c>--output</c> only where it changes what the command writes, offering <c>table</c> only
+    /// where the command has a table view.
     /// </summary>
-    private static void WriteOptionSections(
-        TextWriter writer,
-        IReadOnlyList<HelpRow> localRows,
-        IReadOnlyList<HelpRow> inheritedRows,
-        int width,
-        bool useAnsi,
-        int labelWidth)
+    private static HelpRow[] BuildInheritedFlagRows(
+        RootCommand rootCommand,
+        Command command,
+        CommandMetadata metadata)
     {
-        WriteRowsSection(writer, "OPTIONS", localRows, width, useAnsi, labelWidth);
-        WriteRowsSection(writer, "INHERITED FLAGS", inheritedRows, width, useAnsi, labelWidth);
+        var isPlayFabScope = CommandPath.IsUnderPlayFab(rootCommand, command);
+        return
+        [
+            .. rootCommand.Options
+                .Where(option => !option.Hidden)
+                .Where(option => option.Recursive || option is HelpOption)
+                .Where(option => isPlayFabScope ||
+                    CommandMetadataRegistry.GetAudience(option) != OptionAudience.PlayFab)
+                .Where(option => option != Program.ConfirmOption || ReadsSharedConfirm(metadata))
+                .Where(option => option != Program.OutputOption || !metadata.WritesText)
+                .Select(option => new HelpRow(
+                    FormatOptionUsage(option),
+                    option == Program.OutputOption && metadata.Table is null
+                        ? Program.OutputDescriptionWithoutTable
+                        : ContextResolver.Describe(option))),
+        ];
     }
 
     private static int GetSharedLabelWidth(params IReadOnlyList<HelpRow>[] groups) =>
@@ -477,11 +519,16 @@ internal static class CommandHelpWriter
             .DefaultIfEmpty(0)
             .Max();
 
+    /// <summary>
+    /// Writes the command's one-line description, and under it, after a blank line,
+    /// <paramref name="details"/>.
+    /// </summary>
     private static void WriteDescriptionSection(
         TextWriter writer,
         Command command,
         int width,
-        bool useAnsi)
+        bool useAnsi,
+        string? details = null)
     {
         var description = command.Description;
         if (string.IsNullOrWhiteSpace(description))
@@ -489,7 +536,12 @@ internal static class CommandHelpWriter
             return;
         }
 
-        WriteProseSection(writer, "DESCRIPTION", width, useAnsi, description);
+        WriteProseSection(
+            writer,
+            "DESCRIPTION",
+            width,
+            useAnsi,
+            string.IsNullOrWhiteSpace(details) ? description : $"{description}\n\n{details}");
     }
 
     private static HelpRow[] FindOptions(
@@ -648,42 +700,39 @@ internal static class CommandHelpWriter
         WriteSectionTitle(writer, title, useAnsi);
         foreach (var line in lines)
         {
-            writer.WriteLine(line.StartsWith("$ ", StringComparison.Ordinal)
-                ? $"  {Terminal.TerminalStream.ExampleCommand(line[2..], useAnsi)}"
-                : $"  {line}");
+            writer.WriteLine(
+                line.Length == 0 ? string.Empty
+                : line.StartsWith("$ ", StringComparison.Ordinal)
+                    ? $"  {Terminal.TerminalStream.ExampleCommand(line[2..], useAnsi)}"
+                    : $"  {line}");
         }
 
         writer.WriteLine();
     }
 
     /// <summary>What Help says about a command that returns one page per call.</summary>
-    private static string DescribePaging(CommandPaging paging) =>
-        paging.TokenOption is { } tokenOption
-            ? $"Returns one page of results, not necessarily all of them. When more exist, the " +
-              $"response's {paging.Token} is set: to get the next page, run the command again with " +
-              $"the same options and {tokenOption} set to that value, and repeat until " +
-              $"{paging.Token} is null. " +
-              (paging.PageSizeOption is { } pageSizeOption
-                  ? $"{pageSizeOption} sets how many results a page holds. "
-                  : string.Empty) +
-              "With --output table, a notice on stderr gives the token."
-            : $"Returns one page of results, not necessarily all of them. When more exist, the " +
-        $"response's {paging.Token} is set: to get the next page, add \"{paging.Token}\" with " +
-        $"that value to the request body, keeping its other fields, and repeat until " +
-        $"{paging.Token} is null. Set \"{paging.PageSize}\" in the request body to change how " +
-        "many results a page holds. With --output table, a notice on stderr gives the token.";
+    private static string DescribePaging(CommandPaging paging, bool hasTable)
+    {
+        var next = paging.TokenOption is { } tokenOption
+            ? $"One page per call. When more exist, {paging.Token} is set; pass it as {tokenOption} " +
+              "to get the next page." +
+              (paging.PageSizeOption is { } pageSizeOption ? $" {pageSizeOption} sets the page size." : string.Empty)
+            : $"One page per call. When more exist, {paging.Token} is set; send it back as " +
+              $"\"{paging.Token}\" in the request body to get the next page. \"{paging.PageSize}\" sets " +
+              "the page size.";
+        return hasTable ? $"{next} With --output table, stderr shows the token." : next;
+    }
 
     /// <summary>
-    /// Writes a prose section, wrapped to the available width. Used for SCOPE, SAFETY, OUTPUT,
-    /// and PAGING, whose text is sentences rather than commands and so would otherwise overflow a
-    /// narrow terminal.
+    /// Writes a prose section, wrapped to the available width. A line break in
+    /// <paramref name="text"/> starts a new line, and a blank line starts a new paragraph.
     /// </summary>
     private static void WriteProseSection(
         TextWriter writer,
         string title,
         int width,
         bool useAnsi,
-        string text)
+        string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -691,9 +740,18 @@ internal static class CommandHelpWriter
         }
 
         WriteSectionTitle(writer, title, useAnsi);
-        foreach (var line in Wrap(text, Math.Max(20, width - 2)))
+        foreach (var paragraph in text.Split('\n'))
         {
-            writer.WriteLine($"  {line}");
+            if (string.IsNullOrWhiteSpace(paragraph))
+            {
+                writer.WriteLine();
+                continue;
+            }
+
+            foreach (var line in Wrap(paragraph, Math.Max(20, width - 2)))
+            {
+                writer.WriteLine($"  {line}");
+            }
         }
 
         writer.WriteLine();

@@ -321,6 +321,17 @@ internal sealed record CommandPaging(
     string? PageSizeOption = null,
     string? TokenOption = null);
 
+/// <summary>A Help example: what it does, and the complete command that does it.</summary>
+/// <param name="Caption">
+/// What the example does, as a sentence without a final period, such as
+/// "List the builds as a table". Help prints it as a comment above the command.
+/// </param>
+/// <param name="Command">The complete runnable invocation, without a shell prompt.</param>
+internal sealed record CommandExample(string Caption, string Command);
+
+/// <summary>An exit code a command documents, and what it means for that command.</summary>
+internal sealed record CommandExitCode(int Code, string Meaning);
+
 /// <summary>
 /// Supplemental Help information for a command that cannot be derived from the
 /// <see cref="Command"/> itself.
@@ -328,8 +339,8 @@ internal sealed record CommandPaging(
 /// <param name="Category">Help grouping for root-level commands.</param>
 /// <param name="Stage">The compatibility commitment, shown in Help for Experimental commands.</param>
 /// <param name="ApiPaths">
-/// The PlayFab API paths this command invokes. Used to describe the command's safety from its
-/// underlying effect rather than from its friendly CLI name, and left empty for commands that
+/// The PlayFab API paths this command invokes. Used to classify the command's effect from its
+/// underlying operations rather than from its friendly CLI name, and left empty for commands that
 /// make no API call.
 /// </param>
 /// <param name="Safety">
@@ -341,18 +352,13 @@ internal sealed record CommandPaging(
 /// <c>mps asset upload</c> writes over a storage URL that a <c>Get</c> operation returns, and
 /// <c>group member is-member</c> reads through <c>/Group/IsMember</c>, which the
 /// <c>Get</c>/<c>List</c>/<c>Search</c> rule does not recognise as a read. Setting it does not
-/// weaken the destructive tier — see <see cref="CommandMetadataRegistry.DescribeSafety"/> — and
+/// weaken the destructive tier — see <see cref="CommandMetadataRegistry.IsMutation"/> — and
 /// the combination rules are enforced by <c>CommandSafetyMetadataTests</c>.
 /// </para>
 /// </param>
-/// <param name="Scope">What the command reads or affects, when not obvious from the description.</param>
-/// <param name="Output">The shape of the command's primary output.</param>
-/// <param name="Examples">Complete runnable invocations; the renderer adds only the shell prompt.</param>
+/// <param name="Output">What the command writes to stdout, and the fields a reader needs.</param>
+/// <param name="Examples">Captioned, runnable invocations, the common case first.</param>
 /// <param name="LearnMore">Extra "learn more" lines appended to the generated ones.</param>
-/// <param name="SafetyDetails">
-/// Behavior-specific safety details appended to the classification derived from
-/// <paramref name="ApiPaths"/>. This supplements the underlying API effect; it never replaces it.
-/// </param>
 /// <param name="Table">
 /// The table view for <c>--output table</c>: a collection view when the response holds many
 /// records, or a record view when it is a single object, which renders as a one-row table,
@@ -366,16 +372,33 @@ internal sealed record CommandPaging(
 /// How the command shows its result in the <c>terminal</c> format, the default. Every command
 /// declares one; see <see cref="TerminalView"/>.
 /// </param>
+/// <param name="Details">
+/// What a reader can't tell from the command's name and one-line description: an effect the name
+/// doesn't say, a change that can't be undone, or a permission the command needs. Help prints it
+/// under the description. Separate paragraphs with a blank line.
+/// </param>
+/// <param name="ExitCodes">
+/// Every exit code the command documents, for a command with codes other than 0, 1, and 130.
+/// </param>
+/// <param name="Confirms">
+/// Whether Help lists the shared <c>--confirm</c> for a PlayFab command whose API paths don't
+/// show that it reads it, such as a batch that can hold a Delete operation.
+/// </param>
+/// <param name="WritesText">
+/// Whether the command writes the same text whatever <c>--output</c> is, so Help doesn't list it.
+/// </param>
 internal sealed record CommandMetadata(
     HelpCategory Category = HelpCategory.None,
     IReadOnlyList<string>? ApiPaths = null,
     CommandSafety? Safety = null,
-    string? Scope = null,
     string? Output = null,
-    IReadOnlyList<string>? Examples = null,
+    IReadOnlyList<CommandExample>? Examples = null,
     IReadOnlyList<string>? LearnMore = null,
-    string? SafetyDetails = null,
     TableView? Table = null,
     CommandStage Stage = CommandStage.Stable,
     CommandPaging? Paging = null,
-    TerminalView? Terminal = null);
+    TerminalView? Terminal = null,
+    string? Details = null,
+    IReadOnlyList<CommandExitCode>? ExitCodes = null,
+    bool Confirms = false,
+    bool WritesText = false);

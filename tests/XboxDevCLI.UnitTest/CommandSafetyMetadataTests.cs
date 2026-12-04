@@ -10,14 +10,15 @@ using Xunit;
 namespace XboxDevCLI.UnitTest;
 
 /// <summary>
-/// Guards the presence and accuracy of the safety metadata Help renders.
+/// Guards the presence and accuracy of what commands record about their effect: the PlayFab API
+/// paths they call, and explicit classifications.
 /// </summary>
 /// <remarks>
-/// <see cref="CommandMetadataRegistry.DescribeSafety"/> returns <c>null</c> when a command records
-/// neither an explicit classification nor an API path, and Help then omits the SAFETY section
-/// rather than guessing. That is the right call for the renderer, but it means a command that was
-/// never given metadata says nothing about its effect and nothing notices — which is how 41 leaf
-/// commands, 27 of them writing to production, came to advertise nothing at all.
+/// <see cref="CommandMetadataRegistry.IsMutation"/> doesn't count a command that records neither
+/// an explicit classification nor an API path as a change, and Help doesn't list the shared
+/// <c>--confirm</c> for it. So a command that was never given metadata is treated as a read and
+/// nothing notices — which is how 41 leaf commands, 27 of them writing to production, came to
+/// declare nothing at all.
 /// <para>
 /// These tests close that by inverting the default: a command that does work must record an API
 /// path unless it appears in <see cref="CommandsWithoutApiPaths"/> with a reason. The table is the
@@ -55,8 +56,8 @@ public class CommandSafetyMetadataTests
         new Dictionary<string, (CommandSafety?, string)>(StringComparer.Ordinal)
         {
             ["playfab api"] = (CommandSafety.DependsOnApiPath,
-                "The API path is an argument, so no single path can be recorded. It states that " +
-                "its effect depends on that path, which is why it still renders SAFETY."),
+                "The API path is an argument, so no single path can be recorded. It records that " +
+                "its effect depends on that path."),
             ["auth login"] = (null, "Entra ID sign-in. Not a PlayFab command."),
             ["auth logout"] = (null, "Clears the local token cache. Not a PlayFab command."),
             ["auth status"] = (null, "Reports the local sign-in state. Not a PlayFab command."),
@@ -202,8 +203,8 @@ public class CommandSafetyMetadataTests
                 "Creates a business partner through the XboxPartner gateway, not PlayFab."),
             ["xbl business-partner save"] = (CommandSafety.RemoteMutation,
                 "Renames a business partner through the XboxPartner gateway, not PlayFab."),
-            ["upgrade"] = (CommandSafety.ReadOnly,
-                "Reads GitHub release metadata, not PlayFab; classified explicitly."),
+            ["upgrade"] = (CommandSafety.LocalState,
+                "Reads GitHub release metadata, not PlayFab; --install has WinGet or Homebrew update the CLI itself."),
             ["xbl schema list"] = (CommandSafety.ReadOnly,
                 "Calls the XboxPartner gateway, not PlayFab; classified explicitly."),
             ["xbl schema get"] = (CommandSafety.ReadOnly,
@@ -353,36 +354,14 @@ public class CommandSafetyMetadataTests
     }
 
     /// <summary>
-    /// Everything under <c>playfab</c> answers the question a user opens Help to ask, including
-    /// the four commands that record no path — silence there reads the same as a command whose
-    /// metadata was forgotten.
-    /// </summary>
-    [Fact]
-    public void EveryPlayFabCommand_RendersASafetySection()
-    {
-        var silent = EnumerateGuardedCommands()
-            .Where(entry => entry.Path.StartsWith("playfab ", StringComparison.Ordinal))
-            .Where(entry => CommandMetadataRegistry.DescribeSafety(
-                CommandMetadataRegistry.GetMetadata(entry.Command)) is null)
-            .Select(entry => $"  xbox {entry.Path}")
-            .ToArray();
-
-        Assert.True(
-            silent.Length == 0,
-            "These PlayFab commands render no SAFETY section:" + Environment.NewLine +
-            string.Join(Environment.NewLine, silent));
-    }
-
-    /// <summary>
     /// An explicit classification is applied before the operation names are consulted, so it is
     /// the one mechanism that can contradict them. It exists to correct a name that misleads, and
     /// these are the rules that keep it to that: <see cref="CommandSafety.Mutates"/> must still
     /// name the operation it calls, or it becomes a way to claim a classification while declaring
     /// nothing; <see cref="CommandSafety.DependsOnApiPath"/> must declare no paths, because a
     /// command with a known path does not have a run-time-dependent effect; and
-    /// <see cref="CommandSafety.LocalState"/> must declare none either, because it renders
-    /// "Changes local CLI state only" — a claim that no remote call happens at all, which a
-    /// declared PlayFab path contradicts outright.
+    /// <see cref="CommandSafety.LocalState"/> must declare none either, because it claims that no
+    /// remote call happens at all, which a declared PlayFab path contradicts outright.
     /// <para>
     /// <see cref="CommandSafety.ReadOnly"/> deliberately may accompany paths.
     /// <c>group member is-member</c> depends on it: <c>/Group/IsMember</c> reads, but is not named
@@ -392,8 +371,8 @@ public class CommandSafetyMetadataTests
     /// </para>
     /// </summary>
     /// <remarks>
-    /// A classification cannot suppress the destructive tier — <c>DescribeSafety</c> decides that
-    /// from the paths first, and <c>AnExplicitClassification_CannotSuppressTheDestructiveWarning</c>
+    /// A classification cannot suppress the destructive tier — <c>IsMutation</c> decides that
+    /// from the paths first, and <c>AnExplicitClassification_CannotSuppressTheDestructiveTier</c>
     /// pins it — so these rules only have to keep the read-only and mutating tiers honest.
     /// </remarks>
     [Fact]
@@ -429,36 +408,32 @@ public class CommandSafetyMetadataTests
             if (metadata.Safety == CommandSafety.LocalState && hasPaths)
             {
                 yield return $"  xbox {path} claims {nameof(CommandSafety.LocalState)} while " +
-                    "declaring a PlayFab path, so Help would report a remote call as local";
+                    "declaring a PlayFab path, so a remote call would be counted as local";
             }
 
             if (metadata.Safety == CommandSafety.MachineState && hasPaths)
             {
                 yield return $"  xbox {path} claims {nameof(CommandSafety.MachineState)} while " +
-                    "declaring a PlayFab path, so Help would hide a remote call";
+                    "declaring a PlayFab path, so a remote call would be hidden";
             }
         }
     }
 
     /// <summary>
-    /// The destructive tier is the only part of this text tied to a runtime gate, so Help must not
-    /// be able to contradict it. An explicit classification is applied before the operation names
+    /// The destructive tier is the one tied to a runtime gate, so a classification must not be
+    /// able to contradict it. An explicit classification is applied before the operation names
     /// for every other tier; this pins that it is applied after them here.
     /// </summary>
     [Fact]
-    public void AnExplicitClassification_CannotSuppressTheDestructiveWarning()
+    public void AnExplicitClassification_CannotSuppressTheDestructiveTier()
     {
         foreach (var safety in Enum.GetValues<CommandSafety>())
         {
-            var description = CommandMetadataRegistry.DescribeSafety(new CommandMetadata(
+            var command = new Command("probe").WithMetadata(new CommandMetadata(
                 ApiPaths: ["/File/DeleteFiles"],
                 Safety: safety));
 
-            Assert.StartsWith(
-                "Destructive and irreversible.",
-                description,
-                StringComparison.Ordinal);
-            Assert.Contains("--confirm", description, StringComparison.Ordinal);
+            Assert.True(CommandMetadataRegistry.IsMutation(command), safety.ToString());
         }
     }
 
@@ -636,20 +611,14 @@ public class CommandSafetyMetadataTests
     [Fact]
     public void ATransferCommand_IsClassifiedByItsEffectNotItsOperationName()
     {
-        var upload = CommandMetadataRegistry.DescribeSafety(
-            CommandMetadataRegistry.GetMetadata(ResolveCommand("playfab mps asset upload")));
-        var download = CommandMetadataRegistry.DescribeSafety(
-            CommandMetadataRegistry.GetMetadata(ResolveCommand("playfab file download")));
-
-        Assert.StartsWith("Mutates production title state", upload, StringComparison.Ordinal);
-        Assert.StartsWith("Read-only.", download, StringComparison.Ordinal);
-        Assert.Contains("local destination", download, StringComparison.Ordinal);
+        Assert.True(CommandMetadataRegistry.IsMutation(ResolveCommand("playfab mps asset upload")));
+        Assert.False(CommandMetadataRegistry.IsMutation(ResolveCommand("playfab file download")));
     }
 
     /// <summary>
     /// Whether a command changes anything decides whether it says where the implicit context it
-    /// uses came from. It's judged the way Help describes it: a destructive path first, then an
-    /// explicit classification, then the operation names. A path given at run time stands in for
+    /// uses came from. It's judged by a destructive path first, then an explicit classification,
+    /// then the operation names. A path given at run time stands in for
     /// the declared ones, and a command that declares neither isn't counted as a change.
     /// </summary>
     [Theory]
@@ -667,7 +636,7 @@ public class CommandSafetyMetadataTests
     [InlineData("DependsOnApiPath", null, "/Admin/GetTitleData", false)]
     [InlineData("ReadOnly", null, "/Admin/DeleteTitle", true)]
     [InlineData(null, "/Admin/SetTitleData", "/Admin/GetTitleData", false)]
-    public void IsMutation_FollowsTheSafetyHelpDescribes(
+    public void IsMutation_ChecksDestructivePathsThenClassificationThenOperationNames(
         string? safety,
         string? declaredPath,
         string? apiPath,
@@ -715,19 +684,28 @@ public class CommandSafetyMetadataTests
     }
 
     /// <summary>
-    /// SAFETY text states what a command does. Whether a person approves it is up to the agent's
-    /// own settings, which the CLI can't see, so Help doesn't tell agents to get approval.
+    /// Help states what a command does. Whether a person approves it is up to the agent's own
+    /// settings, which the CLI can't see, so no Help page tells agents to get approval.
     /// </summary>
     [Fact]
-    public void SafetyText_DoesNotTellAgentsToGetApproval()
+    public void Help_DoesNotTellAgentsToGetApproval()
     {
-        var offenders = EnumerateGuardedCommands()
-            .Where(entry => CommandMetadataRegistry.GetMetadata(entry.Command).SafetyDetails?
-                .Contains("Agent approval", StringComparison.OrdinalIgnoreCase) == true)
-            .Select(entry => entry.Path)
-            .ToArray();
+        string[] phrases = ["approval", "ask the user", "review the request"];
+        var root = Program.BuildRootCommand();
+        var offenders = new List<string>();
+        foreach (var command in (Command[])[root, .. Walk(root)])
+        {
+            using var help = new StringWriter();
+            CommandHelpWriter.Write(help, root, command, "xbox", width: 400);
+            offenders.AddRange(phrases
+                .Where(phrase => help.ToString().Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                .Select(phrase => $"{command.Name}: {phrase}"));
+        }
 
         Assert.Empty(offenders);
+
+        static IEnumerable<Command> Walk(Command command) =>
+            command.Subcommands.SelectMany(subcommand => (Command[])[subcommand, .. Walk(subcommand)]);
     }
 
     /// <summary>

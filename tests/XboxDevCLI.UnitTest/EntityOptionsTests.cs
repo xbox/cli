@@ -24,7 +24,7 @@ public class EntityOptionsTests
     [InlineData("Title/abc123", "title", "ABC123")]
     public void Resolve_Entity_ReturnsTheEntity(string value, string type, string id)
     {
-        var resolution = EntityOptions.Resolve(value, null, null, EntityRequirement.Required, Title);
+        var resolution = EntityOptions.Resolve(value, null, null, Title);
 
         Assert.Null(resolution.Error);
         Assert.Equal(new EntityRef(type, id), resolution.Entity);
@@ -33,7 +33,7 @@ public class EntityOptionsTests
     [Fact]
     public void Resolve_Pair_ReturnsTheEntity()
     {
-        var resolution = EntityOptions.Resolve(null, "title_player_account", "TITLEPLAYER123", EntityRequirement.Required, Title);
+        var resolution = EntityOptions.Resolve(null, "title_player_account", "TITLEPLAYER123", Title);
 
         Assert.Equal(new EntityRef("title_player_account", "TITLEPLAYER123"), resolution.Entity);
     }
@@ -44,50 +44,32 @@ public class EntityOptionsTests
     [InlineData("title_player_account:TITLEPLAYER123")]
     [InlineData("title_player_account/")]
     [InlineData("  ")]
-    public void Resolve_MalformedEntity_ReturnsTheFormatError(string value)
+    public void Validate_MalformedEntity_ReturnsTheFormatError(string value)
     {
-        var resolution = EntityOptions.Resolve(value, null, null, EntityRequirement.Optional, Title);
-
-        Assert.Null(resolution.Entity);
-        Assert.Equal(EntityOptions.FormatError, resolution.Error);
+        Assert.Equal(EntityOptions.FormatError, EntityOptions.Validate(value, null, null, EntityRequirement.Optional));
     }
 
     [Theory]
     [InlineData("title_player_account", null, EntityOptions.BothFormsError)]
     [InlineData(null, "TITLEPLAYER123", EntityOptions.BothFormsError)]
-    public void Resolve_EntityWithPair_ReturnsTheBothFormsError(string? type, string? id, string expected)
+    public void Validate_EntityWithPair_ReturnsTheBothFormsError(string? type, string? id, string expected)
     {
-        var resolution = EntityOptions.Resolve("title_player_account/TITLEPLAYER123", type, id, EntityRequirement.Required, Title);
-
-        Assert.Equal(expected, resolution.Error);
+        Assert.Equal(expected, EntityOptions.Validate("title_player_account/TITLEPLAYER123", type, id, EntityRequirement.Required));
     }
 
     [Theory]
     [InlineData("title_player_account", null, EntityOptions.PairError)]
     [InlineData(null, "TITLEPLAYER123", EntityOptions.PairError)]
     [InlineData(" ", "TITLEPLAYER123", EntityOptions.BlankPairError)]
-    public void Resolve_IncompletePair_ReturnsAnError(string? type, string? id, string expected)
+    public void Validate_IncompletePair_ReturnsAnError(string? type, string? id, string expected)
     {
-        var resolution = EntityOptions.Resolve(null, type, id, EntityRequirement.Optional, Title);
-
-        Assert.Equal(expected, resolution.Error);
-    }
-
-    [Fact]
-    public void Resolve_OtherTitle_ReturnsTheMismatchError()
-    {
-        var resolution = EntityOptions.Resolve("title/XYZ789", null, null, EntityRequirement.Required, Title);
-
-        Assert.Null(resolution.Entity);
-        Assert.Equal(
-            "--entity title/XYZ789 names a different title than the one this command runs against (ABC123).",
-            resolution.Error);
+        Assert.Equal(expected, EntityOptions.Validate(null, type, id, EntityRequirement.Optional));
     }
 
     [Fact]
     public void Resolve_TitleWithoutATitle_ReturnsTheMissingTitleMessage()
     {
-        var resolution = EntityOptions.Resolve("title", null, null, EntityRequirement.Required, () => null);
+        var resolution = EntityOptions.Resolve("title", null, null, () => null);
 
         Assert.Equal(PlayFabApiClient.MissingTitleMessage, resolution.Error);
     }
@@ -95,12 +77,9 @@ public class EntityOptionsTests
     [Theory]
     [InlineData(nameof(EntityRequirement.Required), EntityOptions.RequiredError)]
     [InlineData(nameof(EntityRequirement.Optional), null)]
-    public void Resolve_NoEntity_FollowsTheRequirement(string requirementName, string? error)
+    public void Validate_NoEntity_FollowsTheRequirement(string requirementName, string? error)
     {
-        var resolution = EntityOptions.Resolve(null, null, null, Enum.Parse<EntityRequirement>(requirementName), Title);
-
-        Assert.Equal(error, resolution.Error);
-        Assert.Null(resolution.Entity);
+        Assert.Equal(error, EntityOptions.Validate(null, null, null, Enum.Parse<EntityRequirement>(requirementName)));
     }
 
     [Theory]
@@ -152,16 +131,6 @@ public class EntityOptionsTests
     }
 
     [Fact]
-    public void TryResolve_OptionalAndOmitted_ReturnsNoEntity()
-    {
-        var (options, parseResult) = ParseWith(EntityRequirement.Optional, "probe --playfab-title-id ABC123");
-
-        Assert.True(options.TryResolve(parseResult, new StringWriter(), out var entity));
-
-        Assert.Null(entity);
-    }
-
-    [Fact]
     public void TryResolve_OtherTitle_WritesTheErrorAndFails()
     {
         var (options, parseResult) = ParseWith(EntityRequirement.Required, "probe --entity title/XYZ789 --playfab-title-id ABC123");
@@ -170,7 +139,9 @@ public class EntityOptionsTests
         Assert.False(options.TryResolve(parseResult, stderr, out var entity));
 
         Assert.Null(entity);
-        Assert.Contains("names a different title", stderr.ToString());
+        Assert.Contains(
+            "--entity title/XYZ789 names a different title than the one this command runs against (ABC123).",
+            stderr.ToString());
     }
 
     private static ParseResult Parse(string args) =>

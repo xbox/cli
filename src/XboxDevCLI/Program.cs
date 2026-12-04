@@ -66,13 +66,13 @@ public class Program
     internal static readonly Option<bool> DataOnlyOption =
         new Option<bool>("--data-only")
         {
-            Description = "Output only the PlayFab response's 'data' field.",
+            Description = "Write only the response's data field.",
             Recursive = true,
         }.WithAudience(OptionAudience.PlayFab);
 
     internal static readonly Option<bool> VerboseOption = new("--verbose")
     {
-        Description = "Write diagnostic information to stderr.",
+        Description = "Write diagnostics to stderr.",
         Recursive = true,
     };
 
@@ -80,7 +80,7 @@ public class Program
 
     internal static readonly Option<bool> DisableTelemetryOption = new("--disable-telemetry")
     {
-        Description = "Disable anonymous telemetry for this invocation.",
+        Description = "Send no telemetry for this run.",
         Recursive = true,
     };
 
@@ -92,21 +92,21 @@ public class Program
     private static Option<string?> CreateClientIdOption() =>
         new Option<string?>("--client-id")
         {
-            Description = "Override the Microsoft Entra application client ID for user sign-in; refused in automation modes.",
+            Description = "Microsoft Entra client ID to sign in with.",
             HelpName = "id",
         }.WithAudience(OptionAudience.SignIn);
 
     private static Option<string?> CreateTenantIdOption() =>
         new Option<string?>("--tenant-id")
         {
-            Description = "Override the Microsoft Entra tenant ID for user sign-in; refused in automation modes.",
+            Description = "Microsoft Entra tenant to sign in to.",
             HelpName = "id",
         }.WithAudience(OptionAudience.SignIn);
 
     private static Option<string?> CreateScopesOption() =>
         new Option<string?>("--scopes")
         {
-            Description = "Override Microsoft Entra authentication scopes.",
+            Description = "Microsoft Entra scopes to request.",
             HelpName = "scopes",
         }.WithAudience(OptionAudience.SignIn);
 
@@ -118,7 +118,7 @@ public class Program
     {
         var option = new Option<string?>("--playfab-title-id")
         {
-            Description = "Target this PlayFab title.",
+            Description = "PlayFab title ID.",
             HelpName = "id",
         };
         option.Validators.Add(result =>
@@ -137,12 +137,19 @@ public class Program
             .WithAudience(OptionAudience.PlayFabTitle);
     }
 
+    /// <summary>The <c>--output</c> description, which Help shortens for a command without a table.</summary>
+    internal const string OutputDescription =
+        $"Output format: terminal (default), json, json-compact, or table. {OutputOptions.SettingVariable} changes the default.";
+
+    /// <summary>The <c>--output</c> description for a command that has no table view.</summary>
+    internal const string OutputDescriptionWithoutTable =
+        $"Output format: terminal (default), json, or json-compact. {OutputOptions.SettingVariable} changes the default.";
+
     private static Option<string> CreateOutputOption()
     {
         var option = new Option<string>("--output", "-o")
         {
-            Description = "Format output as 'terminal' (default), 'json', 'json-compact', or 'table' where supported. "
-                + $"{OutputOptions.SettingVariable} changes the default.",
+            Description = OutputDescription,
             HelpName = "format",
             Recursive = true,
         };
@@ -163,7 +170,7 @@ public class Program
         // their own local --confirm for Help.
         return new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm a destructive, irreversible operation; required outside an interactive terminal.",
+            Description = "Confirm a destructive operation without being asked.",
             Recursive = true,
         }.WithAudience(OptionAudience.PlayFab);
     }
@@ -255,6 +262,7 @@ public class Program
         ShowTelemetryDisclosure(telemetry);
 
         var exitCode = 1;
+        UpdateNotice? updateNotice = null;
         try
         {
             if (focusedFirstRun)
@@ -314,6 +322,12 @@ public class Program
                 return exitCode;
             }
 
+            // Started now, so the check runs while the command does.
+            if (!terminalActionRequested)
+            {
+                updateNotice = UpdateNotice.Start(parseResult, invocation.LoadedConfiguration.Configuration);
+            }
+
             exitCode = await parseResult.InvokeAsync();
 
             // Ctrl+C cancels the command's token on the operating system's signal thread, inside
@@ -351,6 +365,12 @@ public class Program
                 suppliedOptions,
                 exitCode,
                 stopwatch);
+
+            // After telemetry, so waiting for the check doesn't count toward the command's time.
+            if (exitCode == 0 && updateNotice is not null)
+            {
+                await updateNotice.WriteAsync(Terminal.StepLog.Start(), UpdateNotice.MaxWait);
+            }
         }
     }
 
@@ -554,7 +574,7 @@ public class Program
 
         OptionScope.Attach(
             rootCommand,
-            [CreateClientIdOption, CreateTenantIdOption, CreateScopesOption, CreatePlayFabTitleIdOption, ContextProfiles.CreateOption]);
+            [CreatePlayFabTitleIdOption, ContextProfiles.CreateOption, CreateClientIdOption, CreateTenantIdOption, CreateScopesOption]);
 
         CommandLineExperience.ConfigureHelp(rootCommand, CliIdentity.CommandName);
         CommandErrorBoundary.Install(rootCommand);
@@ -841,15 +861,33 @@ public class Program
 
             WriteVerbose(verbose, () => $"POST {apiPath}");
 
-            // Destructive ops (Delete*, Shutdown*) require explicit confirmation. The CLI
-            // resolves confirmation here (via --confirm or an interactive prompt); the
-            // PlayFabApiClient re-checks and enforces it as a fail-closed backstop, so the
-            // gate can't be bypassed by any caller that skips this method.
+            // Destructive operations, those DestructiveOperations names and a policy overwrite in
+            // the body, require explicit confirmation. The CLI resolves confirmation here (via
+            // --confirm or an interactive prompt); the PlayFabApiClient re-checks and enforces it
+            // as a fail-closed backstop, so the gate can't be bypassed by any caller that skips
+            // this method.
             var confirmedDestructive = false;
-            if (DestructiveOperations.IsDestructive(apiPath))
+            if (DestructiveOperations.IsDestructive(apiPath, jsonBody))
             {
-                confirmedDestructive = parseResult.GetValue(ConfirmOption)
-                    || await ConfirmDestructiveOperationAsync(apiPath, cancellationToken);
+                // ContextResolver refuses a context-filled target before the body is read, so a
+                // policy overwrite that only the body asks for is refused here instead.
+                if (DestructiveOperations.OverwritesPolicy(apiPath, jsonBody)
+                    && parseResult.CommandResult.Command.Options.FirstOrDefault(
+                        option => option.Name == PlayFabTitleIdOption.Name) is { } titleOption
+                    && ContextResolver.DescribeImplicitTarget(
+                        parseResult, titleOption, apiPath, "OverwritePolicy in the body") is { } refusal)
+                {
+                    Terminal.ErrorWriter.WriteMessage(refusal, Console.Error);
+                    TelemetryRecorder.RecordError(TelemetryErrorTypes.Context);
+                    return 1;
+                }
+
+                confirmedDestructive = await ConfirmDestructiveOperationAsync(
+                    parseResult,
+                    apiPath,
+                    (fields ?? []).Select(field => (FieldLabel(field.Field), (string?)field.Value)),
+                    cancellationToken,
+                    DestructiveOperations.OverwritesPolicy(apiPath, jsonBody) ? "Replace the API policy" : null);
                 if (!confirmedDestructive)
                 {
                     return 1;
@@ -882,6 +920,22 @@ public class Program
     /// <param name="Field">The top-level JSON field it sets.</param>
     /// <param name="Value">The value given.</param>
     internal sealed record RequestField(string Option, string Field, string Value);
+
+    /// <summary>
+    /// A request field's name as a label in sentence case, such as <c>Image name</c> for
+    /// <c>ImageName</c>, with <c>Id</c> and <c>Vm</c> written <c>ID</c> and <c>VM</c>.
+    /// </summary>
+    internal static string FieldLabel(string field)
+    {
+        var words = System.Text.RegularExpressions.Regex.Split(field, "(?<=[a-z0-9])(?=[A-Z])")
+            .Select((word, index) => word switch
+            {
+                "Id" or "Vm" => word.ToUpperInvariant(),
+                _ when index > 0 => word.ToLowerInvariant(),
+                _ => word,
+            });
+        return string.Join(' ', words);
+    }
 
     /// <summary>
     /// Adds <paramref name="fields"/> to the top-level object of <paramref name="jsonBody"/>, or to
@@ -1050,41 +1104,67 @@ public class Program
     }
 
     /// <summary>
-    /// Handles confirmation for a destructive, irreversible operation when the
-    /// <c>--confirm</c> flag was not supplied.
+    /// Shows what a destructive, irreversible operation will change, and confirms it.
     /// </summary>
     /// <remarks>
-    /// At an interactive terminal (<see cref="TerminalPrompt.IsInteractive"/>), the user is
-    /// prompted to type <c>yes</c> to proceed; <c>y</c> isn't enough. Otherwise, such as when
-    /// driven by an AI agent or script, or with <c>--no-input</c>, the operation is refused so it
-    /// cannot run without the user deliberately re-running the command with <c>--confirm</c>.
+    /// With <c>--confirm</c>, the rows are written and the operation goes ahead. Otherwise, at an
+    /// interactive terminal (<see cref="TerminalPrompt.IsInteractive"/>), the user is prompted to
+    /// type <c>yes</c> to proceed; <c>y</c> isn't enough. Otherwise, such as when driven by an AI
+    /// agent or script, or with <c>--no-input</c>, the operation is refused so it cannot run
+    /// without the user deliberately re-running the command with <c>--confirm</c>.
     /// </remarks>
+    /// <param name="parseResult">The command's parse result, which gives <c>--confirm</c> and the title the request goes to, if it isn't a studio operation.</param>
+    /// <param name="apiPath">The operation.</param>
+    /// <param name="target">What the request acts on, as the command line named it, a row each.</param>
+    /// <param name="cancellationToken">Cancels the prompt.</param>
+    /// <param name="subject">
+    /// What the command changes, in its own words, such as <c>Delete 2 keys</c>, for a command whose
+    /// operation's name doesn't say what it does; the operation's name otherwise.
+    /// </param>
     /// <returns><c>true</c> when the operation is confirmed and may proceed; otherwise <c>false</c>.</returns>
-    internal static Task<bool> ConfirmDestructiveOperationAsync(string apiPath, CancellationToken cancellationToken) =>
-        ConfirmDestructiveOperationAsync(Prompt, apiPath, cancellationToken);
+    internal static Task<bool> ConfirmDestructiveOperationAsync(
+        ParseResult parseResult,
+        string apiPath,
+        IEnumerable<(string Label, string? Value)> target,
+        CancellationToken cancellationToken,
+        string? subject = null) =>
+        ConfirmDestructiveOperationAsync(
+            Prompt,
+            parseResult.GetValue(ConfirmOption),
+            apiPath,
+            // A studio operation isn't scoped to the title, whatever --playfab-title-id says.
+            PlayFabApiClient.IsStudioPath(apiPath) ? null : GetConfiguration(parseResult)["PlayFab:TitleId"],
+            [.. target],
+            cancellationToken,
+            subject);
 
+    /// <summary>
+    /// Shows the title and each part of <paramref name="target"/> as settled rows, then the
+    /// operation and that it can't be undone, and asks for <c>yes</c> about
+    /// <paramref name="subject"/> on the title, as in <c>? Confirm  DeleteBuild on ABC123?  [yes/N]</c>,
+    /// unless <paramref name="confirmed"/>.
+    /// </summary>
     internal static async Task<bool> ConfirmDestructiveOperationAsync(
-        TerminalPrompt prompt, string apiPath, CancellationToken cancellationToken)
+        TerminalPrompt prompt,
+        bool confirmed,
+        string apiPath,
+        string? titleId,
+        IReadOnlyList<(string Label, string? Value)> target,
+        CancellationToken cancellationToken,
+        string? subject = null)
     {
         var log = Terminal.StepLog.Start();
+        IEnumerable<(string Label, string? Value)> rows = [("Title", titleId), .. target];
+        foreach (var (label, value) in rows.Where(row => !string.IsNullOrWhiteSpace(row.Value)))
+        {
+            log.Write(Terminal.StatusRow.Done(label, value));
+        }
+
         log.Write(Terminal.StatusRow.Warning("Destructive", apiPath, "Can't be undone"));
-
-        if (!prompt.IsInteractive)
-        {
-            log.Write(Terminal.StatusRow.Failed("Confirm", "Not confirmed"));
-            log.Note("This operation requires explicit confirmation. Re-run the command with the --confirm flag to proceed.");
-            TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
-        }
-
-        if (await prompt.ConfirmTypedAsync(log, "Type yes to continue", "yes", cancellationToken).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        log.Write(Terminal.StatusRow.Failed("Confirm", "Canceled"));
-        TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-        return false;
+        subject ??= DestructiveOperations.GetOperationName(apiPath);
+        var question = string.IsNullOrWhiteSpace(titleId) ? $"{subject}?" : $"{subject} on {titleId}?";
+        return await log.ConfirmAsync(confirmed, prompt, question, cancellationToken, "Nothing was changed.", word: "yes")
+            .ConfigureAwait(false);
     }
 
     /// <summary>

@@ -52,7 +52,7 @@ internal static class XboxPartnerCommandSupport
     public static Option<string?> CreateBaseUrlOption() =>
         new(BaseUrlOptionName)
         {
-            Description = "Service base URL. Overrides XboxPartner:BaseUrl configuration.",
+            Description = "Service base URL. Overrides XboxPartner:BaseUrl.",
         };
 
     /// <summary>
@@ -114,7 +114,7 @@ internal static class XboxPartnerCommandSupport
     {
         var option = new Option<string?>("--seller-id")
         {
-            Description = "Partner Center seller ID. Overrides XBOX_SELLER_ID and the seller saved by context set.",
+            Description = "Partner Center seller ID.",
             HelpName = "id",
         }.AsContextValue(ContextEndpoint.XboxPartner);
         option.Validators.Add(result =>
@@ -144,10 +144,13 @@ internal static class XboxPartnerCommandSupport
     /// <paramref name="applies"/> holds, such as without <c>--scid</c>. Every command makes it here,
     /// so a saved title passes or fails the same check for all of them.
     /// </summary>
-    public static Option<string?> CreateTitleIdOption(string description, Func<ParseResult, bool> applies)
+    public static Option<string?> CreateTitleIdOption(
+        string description,
+        Func<ParseResult, bool> applies,
+        bool announcedByCommand = false)
     {
         var option = new Option<string?>("--title-id") { Description = description }
-            .AsContextValue(ContextEndpoint.XboxPartner, applies);
+            .AsContextValue(ContextEndpoint.XboxPartner, applies, announcedByCommand);
         option.Validators.Add(result =>
         {
             // XBOX title IDs run from 00000001 through 7FFFFFFF.
@@ -544,6 +547,18 @@ internal static class XboxPartnerCommandSupport
     /// </summary>
     public static bool IsCallerCancellation(Exception exception, CancellationToken cancellationToken) =>
         exception is OperationCanceledException && cancellationToken.IsCancellationRequested;
+
+    /// <summary>
+    /// Whether to write the row naming the job a change started as soon as it's accepted: with
+    /// <c>--no-wait</c> or <c>--verbose</c>, or when stderr can't redraw a spinner, such as in CI or
+    /// with <c>TERM=dumb</c>, so a run stopped while waiting still leaves it. Otherwise the caller
+    /// holds the row while the wait shows its progress, and writes it if waiting ends without the
+    /// result of a change that succeeded.
+    /// </summary>
+    public static bool ShowsJob(ParseResult? result, bool noWait = false, TextWriter? stderr = null) =>
+        noWait
+        || result?.GetValue(Program.VerboseOption) == true
+        || !TerminalStream.For(stderr ?? Console.Error).Capabilities.Live;
 
     /// <summary>
     /// Whether a failure after the request was sent leaves the outcome unknown. Only a client error
@@ -1114,18 +1129,14 @@ internal static class XboxPartnerCommandSupport
     private static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 
     public static CommandMetadata ReadOnlyMetadata(
-        string scope,
         string output,
-        IReadOnlyList<string> examples,
+        IReadOnlyList<CommandExample> examples,
         TableView? table = null,
-        IReadOnlyList<string>? learnMore = null,
         TerminalView? terminal = null) =>
         new(
             Safety: CommandSafety.ReadOnly,
-            Scope: scope,
             Output: output,
             Examples: examples,
-            LearnMore: learnMore ?? [],
             Table: table,
             Terminal: terminal);
 

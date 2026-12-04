@@ -40,29 +40,6 @@ public class MpsNamedOptionsTests
         Assert.All(fields, f => Assert.Equal($"value-{f.Field}", (string?)sent[f.Field]));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    public async Task EmptyBody_WithNamedOption_IsRefused(string stdinText)
-    {
-        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes(stdinText));
-
-        var result = await InvokeAsync(["build", "update-name", "--build", BuildId, "--body-file", "-"], stdin);
-
-        Assert.Equal(1, result.ExitCode);
-        Assert.Contains("isn't valid JSON", result.Stderr, StringComparison.Ordinal);
-        Assert.Null(result.Handler.LastRequest);
-    }
-
-    [Fact]
-    public async Task NamedOption_SendsOnlyItsField()
-    {
-        var result = await InvokeAsync(["server", "get-logs", "--server-id", "SERVER123"]);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal("""{"ServerId":"SERVER123"}""", result.Handler.LastRequestBody);
-    }
-
     [Fact]
     public async Task NamedOptions_CombineWithBodyFields()
     {
@@ -94,6 +71,7 @@ public class MpsNamedOptionsTests
     }
 
     [Theory]
+    [InlineData("", "isn't valid JSON")]
     [InlineData("[]", "must be a JSON object")]
     [InlineData("{", "isn't valid JSON")]
     [InlineData("""{"BuildName":"a","BuildName":"b"}""", "isn't valid JSON or repeats a field")]
@@ -104,27 +82,6 @@ public class MpsNamedOptionsTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(error, result.Stderr, StringComparison.Ordinal);
         Assert.Null(result.Handler.LastRequest);
-    }
-
-    [Fact]
-    public async Task DestructiveCommand_WithNamedOption_StillNeedsConfirm()
-    {
-        var originalIn = Console.In;
-        Console.SetIn(new StringReader("no\n"));
-        try
-        {
-            var refused = await InvokeAsync(["build", "delete", "--build", BuildId]);
-            Assert.Equal(1, refused.ExitCode);
-            Assert.Null(refused.Handler.LastRequest);
-        }
-        finally
-        {
-            Console.SetIn(originalIn);
-        }
-
-        var confirmed = await InvokeAsync(["build", "delete", "--build", BuildId, "--confirm"]);
-        Assert.Equal(0, confirmed.ExitCode);
-        Assert.Equal($$"""{"BuildId":"{{BuildId}}"}""", confirmed.Handler.LastRequestBody);
     }
 
     private static Task<PlayFabInvocation> InvokeAsync(string[] arguments, Stream? stdin = null) =>

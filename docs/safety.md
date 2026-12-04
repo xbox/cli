@@ -12,7 +12,7 @@ agent and approving its changes, see [Using the XBOX CLI from agents](cli-for-ag
 
 A command takes its title, seller, or sandbox from a flag, an `XBOX_` environment variable, or a
 value saved with `xbox context set`. A command that changes something names on stderr each
-value you didn't pass on its command line, and the Store ID it finds for an XBOX title, so check
+value you didn't pass on its command line, and the game it finds for an XBOX title, so check
 them before a production change. See
 [Context](commands/context.md).
 
@@ -23,8 +23,6 @@ as `/Admin/GetTitleData` or `/MultiplayerServer/ListBuildSummariesV2`. Every oth
 changes something. This matters most for `xbox playfab api <api-path>`, where you type the
 operation's path, not a command name.
 
-A command's Help has a `SAFETY` section that says whether it reads or changes something.
-
 ## What asks first
 
 Most commands that change something run without asking. These ask first in a terminal, and
@@ -32,10 +30,12 @@ without one, they refuse unless you pass `--confirm` (`--yes`, `-y`):
 
 | Command | When it needs confirmation |
 | --- | --- |
-| Any PlayFab `Delete*` or `Shutdown*` operation, through any command, including `playfab api` | Always |
+| Any PlayFab `Delete*` or `Shutdown*` operation, or `UpdateBuildRegions`, `UntagContainerImage`, `RolloverContainerRegistryCredentials`, or `UnregisterFunction`, through any command, including `playfab api` | Always |
 | `playfab economy inventory operation execute` | When the batch contains a `Delete` operation. It refuses without `--confirm`, even in a terminal. |
 | `playfab api-policy set --overwrite` | Always. It refuses without `--confirm`, even in a terminal. |
+| `playfab api /Admin/UpdatePolicy` with `"OverwritePolicy": true` in the body | Always. It also needs the title passed with `--playfab-title-id`. |
 | [`playfab service-principal revoke`](commands/playfab/service-principal.md) | Always. It refuses without `--confirm`, even in a terminal. |
+| [`playfab title-data delete`](commands/playfab/title-data.md), [`playfab player-data delete`](commands/playfab/player-data.md) | Always |
 | [`audience create`, `audience update`](commands/audience.md) | Always, except `audience update --dry-run`, which only reads. |
 | [`game create`](commands/game.md) | Always |
 | [`playtest create`, `update`, `publish`, `delete`](commands/playtest.md) | Always |
@@ -50,9 +50,13 @@ without one, they refuse unless you pass `--confirm` (`--yes`, `-y`):
 | [`xbl config save`, `xbl config restore`, `xbl config publish`](commands/xbl.md#title-targeting) by `--title-id` | When other titles share the configuration. `--allow-shared-configuration` gives that confirmation; `--confirm` doesn't. |
 | [`pc sandbox set`](commands/pc.md) | Always |
 
-At a terminal, the other `Delete*` and `Shutdown*` operations ask you to type `yes`; `y`
-isn't enough. [`--no-input`](commands.md#prompts) turns off every question in the table, as if
-there were no terminal, and never confirms anything.
+Before a command asks, it shows what it changes as rows on stderr, such as where the change
+happens and each value it sets. The other PlayFab operations above, and `title-data delete` and
+`player-data delete`, show the operation, the title, and what you named, such as a build ID or
+keys, then ask you to type `yes`; `y` isn't enough. With `--confirm`, a command that asks shows
+the same rows on stderr and doesn't ask, except `xbl config publish`.
+[`--no-input`](commands.md#prompts) turns off every question in the table, as if there were no
+terminal, and never confirms anything.
 
 Pressing Ctrl+C at a confirmation prompt changes nothing. The command usually exits `130`
 without writing anything more; a few exit `1` and say that nothing was changed.
@@ -70,6 +74,8 @@ without writing anything more; a few exit `1` and say that nothing was changed.
   principal might have no access in the studio until a `set` succeeds, which can stop a
   pipeline that signs in as it. Pass `--expected-version` so `set` fails instead of overwriting
   someone else's change.
+- [`playfab mps build region update-all`](commands/playfab/mps.md) removes every region of the
+  build that the request leaves out, and shuts down the servers in them.
 - [`playfab privacy export`](commands/playfab/privacy.md) emails the player's data, from every
   title of the publisher they played, to the title's notification email address. The export
   and its email can't be recalled.
@@ -109,8 +115,8 @@ The command says its outcome is unknown, as in this PlayFab error:
 
 | Commands | Exit code when the outcome is unknown |
 | --- | --- |
-| `audience create` and `update`, `playtest create`, `update`, `publish`, and `delete`, `sandbox create`, `test-account batch create`, `update`, and `delete`, `xbl binding create` and `delete`, `xbl business-partner create` and `save`, `xbl config save`, `restore`, and `publish`, `xbl global-storage upload` and `delete`, `xbl relying-party create` and `save`, and `xbl web-service create`, `update`, `delete`, and `certificate create` | `3` |
-| Other commands, including every `playfab` command | `1`, except `game create`, which exits `130` when you press Ctrl+C after it sends the request. When PlayFab answered with an error, stderr ends with an `Outcome` row that says so, or, with `--output json` or `json-compact`, PlayFab's error JSON on stderr has an `outcomeUnknown` field. |
+| `audience create` and `update`, `game create`, `playtest create`, `update`, `publish`, and `delete`, `sandbox create`, `test-account batch create`, `update`, and `delete`, `xbl binding create` and `delete`, `xbl business-partner create` and `save`, `xbl achievement-image upload`, `xbl config save`, `restore`, and `publish`, `xbl global-storage upload` and `delete`, `xbl relying-party create` and `save`, and `xbl web-service create`, `update`, `delete`, and `certificate create` | `3` |
+| Other commands, including every `playfab` command | `1`. When PlayFab answered with an error, stderr ends with an `Outcome` row that says so, or, with `--output json` or `json-compact`, PlayFab's error JSON on stderr has an `outcomeUnknown` field. |
 
 Read the affected state before running the change again. Commands outside `playfab` print a
 read-only command to check with. After

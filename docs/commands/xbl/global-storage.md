@@ -109,7 +109,8 @@ the sandbox's usage:
 ```
 
 `usedBytes` is the space the sandbox's files use, and `quotaBytes` its quota: once the files use
-that much, uploads fail. Its table shows `USED BYTES` and `QUOTA BYTES`.
+that much, uploads fail. The upload that crosses the quota succeeds, so `usedBytes` can be higher.
+Its table shows `USED BYTES` and `QUOTA BYTES`.
 
 With `--output json`, `list` writes an array of files, or `[]` when there are none:
 
@@ -140,7 +141,7 @@ names the local file before it sends it:
 
 ```text
 · Upload      D:\NodArena\today.json      to news/today.json
-✓ Uploaded    news/today.json             json · 512 bytes
+↑ Uploaded    news/today.json             json · 512 bytes
 ```
 
 `download` ends with a `Downloaded` row that says where it saved the file and its size, and

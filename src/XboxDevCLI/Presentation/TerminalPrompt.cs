@@ -46,7 +46,7 @@ internal sealed record TerminalPrompt(
 
     internal static Option<bool> NoInputOption { get; } = new("--no-input")
     {
-        Description = "Never prompt. A command that needs an answer fails and names the option to pass.",
+        Description = "Never prompt; fail when an answer is needed.",
         Recursive = true,
     };
 
@@ -66,11 +66,14 @@ internal sealed record TerminalPrompt(
     public bool IsInteractive => !NoInput.Value && IsTerminal();
 
     /// <summary>
-    /// Asks a yes-or-no question as a row, such as <c>? Confirm   Create this game?   [y/N]</c>.
-    /// Only <c>y</c> or <c>yes</c>, in any case, says yes.
+    /// Asks a yes-or-no question as a row, such as <c>? Confirm   Create "Nod Arena"?   [y/N]</c>.
+    /// Only <c>y</c> or <c>yes</c>, in any case, says yes. A blank line comes before it, which sets it
+    /// apart from the steps that say what it changes.
     /// </summary>
     public async Task<bool> ConfirmAsync(StepLog log, Line question, CancellationToken cancellationToken)
     {
+        EnsureInteractive();
+        log.WriteLine();
         string? answer = (await AskAsync(log, question, "[y/N]", cancellationToken).ConfigureAwait(false))?.Trim();
         return string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase)
             || string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase);
@@ -79,9 +82,12 @@ internal sealed record TerminalPrompt(
     /// <summary>
     /// Asks the user to type <paramref name="word"/> to go ahead, a stronger confirmation than
     /// <see cref="ConfirmAsync"/> for operations that can't be undone. <c>y</c> doesn't count.
+    /// A blank line comes before it, as before <see cref="ConfirmAsync"/>.
     /// </summary>
     public async Task<bool> ConfirmTypedAsync(StepLog log, Line question, string word, CancellationToken cancellationToken)
     {
+        EnsureInteractive();
+        log.WriteLine();
         string? answer = await AskAsync(log, question, $"[{word}/N]", cancellationToken).ConfigureAwait(false);
         return string.Equals(answer?.Trim(), word, StringComparison.OrdinalIgnoreCase);
     }

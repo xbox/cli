@@ -29,33 +29,15 @@ internal static partial class AudienceCommandFactory
     /// <summary>The most added or removed members the confirmation prompt lists; --dry-run lists all.</summary>
     internal const int MaxPromptedMembers = 10;
 
-    private const string ExitCodesNote =
-        "Exit codes: 0 written; 1 not written (rejected, or failed before the request was sent); 3 the request " +
-        "was sent but its outcome is unknown, and stderr shows its correlation ID. The request is never retried.";
-
-    private const string MembersFileNote =
-        "A members file is UTF-8 or UTF-16 text with one email address per line. " +
-        "Blank lines and spaces around each line are ignored. " +
-        "A member listed more than once, even with different capitalization, is sent once, as first written. " +
-        "It can list up to 1000 members. " +
-        "Each line must be a plain email address, without a name, angle brackets, or invisible characters. " +
-        "If a line isn't, the command sends nothing and names the lines to fix.";
-
-    private const string PermissionNote =
-        "Requires Partner Center's customer groups Write permission for the seller.";
-
-    private const string LastWriterNote =
-        "Changes aren't checked against other changes to the same audience: the last write wins.";
-
     private static Command CreateCreateCommand(
         Func<IConfiguration, XboxPartnerClient>? clientFactory,
         XboxPartnerJobDependencies dependencies)
     {
-        var name = CreateNameOption($"Name of the audience, up to {MaxNameLength} characters.");
+        var name = CreateNameOption($"The audience's name, up to {MaxNameLength} characters.");
         name.Required = true;
         var membersFile = CreateMembersFileOption(
-            "File listing the audience's members, one per line. Without it, the audience starts with no members.");
-        var confirm = CreateConfirmOption("Confirm creating the audience without prompting.");
+            "File listing the members, one email address per line, up to 1,000. Default: no members.");
+        var confirm = CreateConfirmOption("Create without asking first.");
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
         var command = new Command("create", "Create a known-user audience")
@@ -69,13 +51,17 @@ internal static partial class AudienceCommandFactory
                 {
                     var audienceName = result.GetValue(name)!;
                     var members = result.GetValue(membersFile) is { } path ? ReadMembersFile(path) : [];
-                    if (!await PlaytestCommandFactory.ConfirmAsync(
+                    if (!await ChangeSteps.ConfirmAsync(
                         IsConfirmed(result, confirm),
                         dependencies.Prompt,
-                        $"Creating the known-user audience '{XboxPartnerCommandSupport.ForTerminal(audienceName)}' "
-                            + $"with {CountMembers(members.Count)} under seller {XboxPartnerCommandSupport.ForTerminal(sellerId)}.",
-                        "Create this audience?",
-                        "Audience creation canceled.",
+                        [
+                            StatusRow.Done(
+                                "Audience",
+                                Line.Plain(audienceName).In(StyleNames.GridValueSubject),
+                                Line.Join(["User", CountMembers(members.Count)])),
+                        ],
+                        ChangeSteps.Question("Create", audienceName),
+                        "No audience was created.",
                         cancellationToken))
                     {
                         return 1;
@@ -103,28 +89,22 @@ internal static partial class AudienceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "Creates an audience under the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The created audience's name, how many members it has, its type, and its ID. --output json writes "
-                + "the created audience as a JSON object as the service returns it, such as name, id, members, "
-                + "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
-                + "with a row per member, where MEMBERS is the number of members returned. An audience with no "
-                + "members has one row, with 0 under MEMBERS and '-' under MEMBER. "
-                + "Nothing is written to stdout when the create fails or its outcome is unknown.",
-            SafetyDetails: "Creates an audience in Partner Center. The CLI can't delete audiences. Requires "
-                + "--confirm (--yes, -y) or terminal confirmation. The request is sent once and never retried.",
+            Details:
+                "Only Partner Center can delete an audience. Needs Partner Center's customer groups Write permission " +
+                "for the seller.",
+            Output:
+                "The new audience's name, how many members it has, its type, and its ID. --output json writes the " +
+                "audience as audience get does, with name, id, members, dnaTags, sellerId, groupType, and groupUsage.",
             Examples:
             [
-                "xbox audience create --name \"Nod Arena testers\" --members-file testers.txt --confirm",
-                "xbox audience create --name \"Nod Arena testers\" --seller-id 1234567 --confirm",
+                new("Create an audience from a members file", "xbox audience create --name \"Nod Arena testers\" --members-file testers.txt --seller-id 1234567"),
+                new("Create an audience with no members", "xbox audience create --name \"Nod Arena testers\" --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                MembersFileNote,
-                StoredMembersNote,
-                PermissionNote,
-                ExitCodesNote,
-                "After exit 3, don't create the audience again until you've checked whether it exists: stderr "
-                    + "shows an 'xbox audience list' command to look for it.",
+                new(0, "Created."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Table: XboxPartnerCommandSupport.AudienceDetailTableView,
             Terminal: Changed("Created")));
@@ -135,14 +115,13 @@ internal static partial class AudienceCommandFactory
         XboxPartnerJobDependencies dependencies)
     {
         var audienceId = CreateAudienceIdArgument();
-        var name = CreateNameOption($"New name of the audience, up to {MaxNameLength} characters. Without it, the name is kept.");
+        var name = CreateNameOption($"New name, up to {MaxNameLength} characters.");
         var membersFile = CreateMembersFileOption(
-            "File listing the audience's complete new member list, one per line. An empty file removes every "
-                + "member. Without it, the members are kept.");
-        var confirm = CreateConfirmOption("Confirm changing the audience without prompting.");
+            "File listing every member, one email address per line, up to 1,000. An empty file removes every member.");
+        var confirm = CreateConfirmOption("Update without asking first.");
         var dryRun = new Option<bool>("--dry-run")
         {
-            Description = "Show the changes the update would make, without making them.",
+            Description = "Show the changes, without making them.",
         };
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
@@ -179,7 +158,8 @@ internal static partial class AudienceCommandFactory
                     var prompt = dependencies.Prompt;
                     var target = $"audience {XboxPartnerCommandSupport.ForTerminal(id)} under seller "
                         + XboxPartnerCommandSupport.ForTerminal(sellerId);
-                    string summary;
+                    IEnumerable<StatusRow> rows;
+                    string? currentName = null;
 
                     // Only a dry run or a terminal prompt reads the audience, so members are shown
                     // only where they were asked for, never in a script's stderr.
@@ -201,19 +181,22 @@ internal static partial class AudienceCommandFactory
                             return 0;
                         }
 
-                        summary = changes.Describe(target);
+                        rows = changes.Describe(current);
+                        currentName = changes.CurrentName;
                     }
                     else
                     {
-                        summary = DescribeUpdateWithoutReading(target, newName, members);
+                        rows = DescribeUpdateWithoutReading(id, newName, members);
                     }
 
-                    if (!await PlaytestCommandFactory.ConfirmAsync(
+                    if (!await ChangeSteps.ConfirmAsync(
                         confirmed,
                         prompt,
-                        summary,
-                        "Change this audience?",
-                        "Audience update canceled.",
+                        rows,
+                        currentName is null
+                            ? $"Update audience {id}?"
+                            : ChangeSteps.Question("Update", currentName),
+                        "The audience wasn't changed.",
                         cancellationToken))
                     {
                         return 1;
@@ -241,68 +224,55 @@ internal static partial class AudienceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
             Stage: CommandStage.Experimental,
-            Scope: "One audience of the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The updated audience's name, how many members it has, its type, and its ID. --output json writes "
-                + "the updated audience as a JSON object as the service returns it, such as name, id, members, "
-                + "dnaTags, sellerId, groupType, and groupUsage. --output table has ID, NAME, TYPE, MEMBERS, and MEMBER columns, "
-                + "with a row per member, where MEMBERS is the number of members returned. An audience with no "
-                + "members has one row, with 0 under MEMBERS and '-' under MEMBER. "
-                + "Nothing is written to stdout when the update fails or its outcome is unknown. --dry-run shows "
-                + "the rename and the members added and removed, and refuses --output table; with --output json, it "
-                + "writes the id, name (current and new) with --name, and members (current and new counts, "
-                + "added, and removed) with --members-file.",
-            SafetyDetails: "Renames the audience, replaces its complete member list in Partner Center, or both. With "
-                + "--members-file, members not in the file are removed, and an empty file removes every member. "
-                + "The type isn't changed. Requires --confirm (--yes, -y) or terminal confirmation. In a terminal "
-                + "without --confirm, it reads the audience first and shows the rename and the members added and "
-                + "removed before it asks. The request is sent once and never retried. "
-                + "--dry-run only reads the audience and never changes it.",
+            Details:
+                "Keeps whatever you don't pass. A members file replaces the whole list, so members it leaves out are " +
+                "removed. Needs Partner Center's customer groups Write permission for the seller.",
+            Output:
+                "The updated audience's name, how many members it has, its type, and its ID; with --dry-run, the new " +
+                "name and the members added and removed. --output json writes the audience as audience get does, or " +
+                "with --dry-run, its id, name, and members.",
             Examples:
             [
-                "xbox audience update 1152921504606846976 --members-file testers.txt --dry-run",
-                "xbox audience update 1152921504606846976 --members-file testers.txt --confirm",
-                "xbox audience update 1152921504606846976 --name \"Nod Arena beta testers\" --confirm",
-                "xbox audience update 1152921504606846976 --members-file testers.txt --seller-id 1234567 --output table",
+                new("Show what replacing the members would change", "xbox audience update 1152921504606846976 --members-file testers.txt --seller-id 1234567 --dry-run"),
+                new("Replace the members", "xbox audience update 1152921504606846976 --members-file testers.txt --seller-id 1234567"),
+                new("Rename an audience", "xbox audience update 1152921504606846976 --name \"Nod Arena beta testers\" --seller-id 1234567"),
             ],
-            LearnMore:
+            ExitCodes:
             [
-                MembersFileNote,
-                "Pass --name, --members-file, or both; what you leave out is kept. Only known-user audiences can be "
-                    + "updated. To add or remove one member, save the list with 'xbox audience get --members-only', "
-                    + "change it, and pass the whole list.",
-                StoredMembersNote,
-                PermissionNote,
-                LastWriterNote,
-                ExitCodesNote,
-                "--dry-run exits 0 when it has shown the changes. The service doesn't check the update.",
+                new(0, "Updated, or the changes shown with --dry-run."),
+                new(1, "Not updated: the request was rejected, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Table: XboxPartnerCommandSupport.AudienceDetailTableView,
             Terminal: Changed("Updated")));
     }
 
-    private static string DescribeUpdateWithoutReading(string target, string? newName, IReadOnlyList<string>? members)
+    /// <summary>
+    /// What an update changes when the audience wasn't read: the audience by its ID, its new name, and how many
+    /// members replace its own.
+    /// </summary>
+    private static IEnumerable<StatusRow> DescribeUpdateWithoutReading(
+        string id, string? newName, IReadOnlyList<string>? members)
     {
-        var changes = new List<string>();
+        yield return StatusRow.Done("Audience", Line.Plain(id).In(StyleNames.GridValueSubject));
         if (newName is not null)
         {
-            changes.Add($"renaming it to '{XboxPartnerCommandSupport.ForTerminal(newName)}'");
+            yield return StatusRow.Field("Name", newName);
         }
 
         if (members is not null)
         {
-            changes.Add(members.Count == 0
-                ? "removing every member"
-                : $"replacing its members with {CountMembers(members.Count)}");
+            yield return members.Count == 0
+                ? StatusRow.Field("Members", "None", "Removes every member")
+                : StatusRow.Field("Members", CountMembers(members.Count), "Replaces every member");
         }
-
-        return $"Changing {target}: {string.Join(" and ", changes)}.";
     }
 
     /// <summary>What <c>audience update --dry-run</c> would change: the rename, and the members added and removed.</summary>
     private static TerminalView DryRunView { get; } = TerminalView.Rows(context =>
     {
         var preview = context.Payload;
-        List<StatusRow> rows = [StatusRow.Field("Audience ID", Text(preview, "id"))];
+        List<StatusRow> rows = [StatusRow.Field("ID", Text(preview, "id"))];
         if (TerminalValues.Read(preview, "name") is { ValueKind: JsonValueKind.Object })
         {
             rows.Add(StatusRow.Field("Name", Line.Range(Text(preview, "name.current"), Text(preview, "name.new"))));
@@ -376,40 +346,45 @@ internal static partial class AudienceCommandFactory
             return json;
         }
 
-        public string Describe(string target)
+        /// <summary>
+        /// The update as rows: the audience as it was read, the rename, and the members added and removed, up to
+        /// <see cref="MaxPromptedMembers"/> of each.
+        /// </summary>
+        public IEnumerable<StatusRow> Describe(JsonObject current)
         {
-            var text = new StringBuilder($"Changing {target}:");
+            yield return StatusRow.Done(
+                "Audience",
+                Line.Plain(CurrentName ?? Id).In(StyleNames.GridValueSubject),
+                Line.Join([current["groupType"]?.GetValue<string>(), CountMembers(MembersOf(current).Count)]));
             if (NewName is not null)
             {
-                var current = CurrentName is null ? "no name" : $"'{XboxPartnerCommandSupport.ForTerminal(CurrentName)}'";
-                text.Append($"\n  Renaming it from {current} to '{XboxPartnerCommandSupport.ForTerminal(NewName)}'.");
+                yield return StatusRow.Field("Name", Line.Range(CurrentName ?? "No name", NewName));
             }
 
             if (NewMembers is not null)
             {
-                text.Append($"\n  Replacing its {CountMembers(CurrentMemberCount)} with {CountMembers(NewMembers.Count)}: "
-                    + $"{Added.Count} added, {Removed.Count} removed.");
-                AppendMembers(text, '+', Added);
-                AppendMembers(text, '-', Removed);
-                if (Added.Count > MaxPromptedMembers || Removed.Count > MaxPromptedMembers)
+                yield return StatusRow.Field(
+                    "Members",
+                    Line.Range(CountMembers(CurrentMemberCount), CountMembers(NewMembers.Count)),
+                    Line.Join([$"{Added.Count} added", $"{Removed.Count} removed"]));
+                foreach (var row in Rows('+', Added).Concat(Rows('-', Removed)))
                 {
-                    text.Append("\n  Run with --dry-run to list every change.");
+                    yield return row;
                 }
             }
-
-            return text.ToString();
         }
 
-        private static void AppendMembers(StringBuilder text, char sign, IReadOnlyList<string> members)
+        private static IEnumerable<StatusRow> Rows(char sign, IReadOnlyList<string> members)
         {
             foreach (var member in members.Take(MaxPromptedMembers))
             {
-                text.Append($"\n    {sign} {XboxPartnerCommandSupport.ForTerminal(member)}");
+                yield return StatusRow.Field(string.Empty, $"{sign} {member}");
             }
 
             if (members.Count > MaxPromptedMembers)
             {
-                text.Append($"\n    {sign} ...and {members.Count - MaxPromptedMembers} more");
+                yield return StatusRow.Field(
+                    string.Empty, $"{sign} {members.Count - MaxPromptedMembers} more", "--dry-run lists every change");
             }
         }
     }
@@ -516,7 +491,7 @@ internal static partial class AudienceCommandFactory
     {
         var audienceId = new Argument<string>("audience-id")
         {
-            Description = "Audience ID, exactly as 'xbox audience list' returns it, such as 1152921504606846976.",
+            Description = "Audience ID, exactly as audience list writes it, such as 1152921504606846976.",
         };
         audienceId.Validators.Add(argument =>
         {

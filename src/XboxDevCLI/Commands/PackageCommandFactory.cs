@@ -21,7 +21,7 @@ internal static class PackageCommandFactory
 {
     /// <summary>The group Help's pointer to the GDK's makepkg, which uploads packages.</summary>
     internal const string UploadLearnMore =
-        "Upload packages with makepkg from the Microsoft GDK: " +
+        "Upload packages with makepkg, from the XBOX Game Development Kit (GDK): " +
         "https://learn.microsoft.com/gaming/gdk/docs/features/common/packaging/deployment/makepkg";
 
     public static Command Create() => Create(clientFactory: null);
@@ -54,9 +54,6 @@ internal static class PackageCommandFactory
                 .Count(item => item.TryGetProperty("severity", out var severity) && severity.GetString() == "Error")
                 .ToString(CultureInfo.InvariantCulture)
             : "-";
-
-    private const string ErrorsColumnHelp =
-        "ERRORS counts the validationItems with severity Error.";
 
     internal static TableView PackageListTableView { get; } = new(XboxPartnerPackage.Collection, PackageColumns);
 
@@ -131,7 +128,7 @@ internal static class PackageCommandFactory
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var seller = new XdtsSellerOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("list", "List the packages of a game");
+        var command = new Command("list", "List the packages on a game's Main branch");
         command.Options.Add(game.StoreId);
         command.Options.Add(game.TitleId);
         command.Validators.Add(result => XboxPartnerGameResolver.RequireOneGame(result, game));
@@ -169,25 +166,15 @@ internal static class PackageCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "The packages on the Main branch of the game chosen by --store-id or --title-id, for the seller selected by " +
-                "--seller-id, XBOX_SELLER_ID, or 'context set', or your only seller.",
-            Output: "Each package's platform, version, processing state, whether it's ready for a playtest, and ID, a row each. " +
-                "--output json writes a JSON object with the Main branch's packageSetId and a packages array holding every package with every field the service returns, " +
-                "including id, version, platform, processingState, isAvailableForPlaytest, and validationItems. " +
-                "--output table has PACKAGE ID, VERSION, PLATFORM, STATE, ERRORS, PLAYTEST, and CREATED columns. " +
-                ErrorsColumnHelp,
+            Output:
+                "A row for each package: its platform, version, processing state, whether it's ready for a playtest, " +
+                "and ID. --output json writes the Main branch's packageSetId, and a packages array with every field " +
+                "the service returns, such as id, version, platform, processingState, isAvailableForPlaytest, and " +
+                "validationItems.",
             Examples:
             [
-                "xbox package list --store-id 9N0000000000",
-                "xbox package list --title-id 1234ABCD --output table",
-                "xbox package list --store-id 9N0000000000 --seller-id 1234567 --output json-compact",
-            ],
-            LearnMore:
-            [
-                "A package is ready for a playtest when processingState is Processed, validationItems contains no item with severity Error, " +
-                "and isAvailableForPlaytest is true. By default, PLAYTEST shows Ready, or the first of those the package isn't. " +
-                "In table output, that's STATE Processed, ERRORS 0, and PLAYTEST true. " +
-                "To read the validation messages, use JSON output.",
+                new("List a game's packages", "xbox package list --store-id 9N0000000000"),
+                new("Check which are ready for a playtest, finding the game by its XBOX title ID", "xbox package list --title-id 1234ABCD --output table"),
             ],
             Table: PackageListTableView,
             Terminal: PackageListTerminalView));
@@ -227,16 +214,14 @@ internal static class PackageCommandFactory
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "One package of the game chosen by --store-id or --title-id, for the seller selected by " +
-                "--seller-id, XBOX_SELLER_ID, or 'context set', or your only seller.",
-            Output: "The package's ID, platform, version, processing state, whether it's ready for a playtest, how many "
-                + "validation errors and warnings it has, and when it was created. --output json writes the package as a "
-                + "JSON object with every field the service returns. --output table has one row " +
-                "with PACKAGE ID, VERSION, PLATFORM, STATE, ERRORS, PLAYTEST, and CREATED columns. " + ErrorsColumnHelp,
+            Output:
+                "The package's ID, platform, version, processing state, whether it's ready for a playtest, how many " +
+                "validation errors and warnings it has, and when it was created. --output json writes the package, " +
+                "with every field the service returns.",
             Examples:
             [
-                "xbox package get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000",
-                "xbox package get 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --output table",
+                new("Get a package", "xbox package get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000"),
+                new("Get it as a table", "xbox package get 11111111-2222-3333-4444-555555555555 --title-id 1234ABCD --output table"),
             ],
             Table: PackageTableView,
             Terminal: PackageTerminalView));
@@ -285,7 +270,7 @@ internal static class PackageCommandFactory
 
     private static Argument<string> PackageIdArgument()
     {
-        var packageId = new Argument<string>("package-id") { Description = "ID of the package, from 'xbox package list'." };
+        var packageId = new Argument<string>("package-id") { Description = "Package ID, from package list." };
         packageId.Validators.Add(result =>
         {
             if (result.Tokens.Count > 0 && string.IsNullOrWhiteSpace(result.Tokens[0].Value))
@@ -323,9 +308,8 @@ internal static class PackageCommandFactory
                 "or pass --seller-id if the game belongs to another seller.",
             XboxPartnerPackageErrors.SellerSelectionRequired =>
                 "You belong to more than one seller. Pass --seller-id, or save one with 'xbox context set seller-id <id>'.",
-            XboxPartnerPackageErrors.IdentityOverrideNotAuthorized =>
-                "You don't belong to that seller. Check --seller-id, XBOX_SELLER_ID, or the seller saved with " +
-                "'xbox context set', and find your sellers with 'xbox seller list'.",
+            // The general guidance names the seller and keeps the service's detail.
+            XboxPartnerErrorGuidance.SellerNotAuthorizedCode => null,
             XboxPartnerPackageErrors.MainPackageSetNotFound => "The game has no Main branch in Partner Center.",
             _ when exception.StatusCode == HttpStatusCode.Forbidden =>
                 "Check that the Store ID or XBOX title ID names a game of this seller, and that you have " +

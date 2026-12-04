@@ -170,7 +170,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(
             """
-            ✓ Saved       seller-id
+            ● Saved       seller-id
               Value       1234567
               Profile     default
 
@@ -186,12 +186,12 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Matches(@"(?m)^seller-id\s+1234567\r?$", get.Stdout);
         Assert.Equal(
             """
-            ✓ Removed     seller-id
+            ● Removed     seller-id
               Profile     default
 
             """.ReplaceLineEndings(),
             unset.Stdout);
-        Assert.StartsWith("✓ Removed     All saved values", all.Stdout, StringComparison.Ordinal);
+        Assert.StartsWith("● Removed     All saved values", all.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class ContextCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            "✓ Deleted     test                        Profile and its saved values" + Environment.NewLine,
+            "● Deleted     test                        Profile and its saved values" + Environment.NewLine,
             result.Stdout);
     }
 

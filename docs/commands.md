@@ -36,7 +36,7 @@ See [Experimental commands](cli-command-lifecycle.md).
 | Command | Description |
 | --- | --- |
 | [`info`](commands/info.md) | Show version and getting-started links. |
-| [`upgrade`](commands/upgrade.md) | Check for a newer CLI release and show manual update instructions. |
+| [`upgrade`](commands/upgrade.md) | Check for a newer CLI release, and install it through WinGet or Homebrew. |
 | [`feedback`](commands/feedback.md) | Open a bug-report draft with CLI environment information. |
 | [`completion`](commands/completion.md) | Print a shell completion script. |
 | [`help`](commands/help.md) | Show help for any command. |
@@ -78,7 +78,7 @@ Options override settings and environment variables; see [Configuration](configu
 ## Prompts
 
 At a terminal, some commands ask a question on stderr before they continue, as a row such as
-`? Confirm     Create this game?           [y/N]`. A command asks only when both stdin and
+`? Confirm     Create "Nod Arena"?         [y/N]`. A command asks only when both stdin and
 stderr are a terminal and `--no-input` isn't set. Otherwise, a command that needs an answer fails
 and names the option that supplies it, such as `--confirm` or `--password-file`.
 
@@ -109,13 +109,14 @@ For example, `playtest get` shows a playtest's fields:
 
 ```console
 $ xbox playtest get 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000
-Name          First Look
-Status        Live                   Private
-Window        Dec 4 → Dec 18, 2026   14 days · UTC
-Audiences     2 audiences
-Packages      PC · XBOX Series X|S
-Playtest ID   11111111-2222-3333-4444-555555555555
-ETag          "v9"
+Name        Nod Arena alpha
+Status      Live
+Window      Dec 4 → Dec 18, 2026   14 days · UTC
+Audiences   2 audiences
+Packages    PC · XBOX Series X|S
+ID          11111111-2222-3333-4444-555555555555
+Share       msxbox://playtest/?productId=9N0000000001
+ETag        "v9"
 ```
 
 The terminal format is for reading, and its layout and wording can change in any release. It's
@@ -178,7 +179,9 @@ instead, indented or on one line:
 - A `playfab title-data set` or `delete` that stops partway; see
   [When a multi-key write stops partway](commands/playfab/title-data.md#when-a-multi-key-write-stops-partway).
 
-Other failures are rows whatever `--output` is.
+Other failures are rows whatever `--output` is. With `--confirm`, a command that would ask before
+a change still writes the rows that say what it changes to stderr, before its result or error, so
+stderr can hold more than the JSON document; see [What asks first](safety.md#what-asks-first).
 A usage error, such as an unknown command or option, writes the error and usage to stderr; see
 [Help](commands/help.md).
 

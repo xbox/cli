@@ -39,6 +39,23 @@ public sealed class CommandInvocationTests : IDisposable
         Assert.Empty(undeclared);
     }
 
+    /// <summary>
+    /// Every command runs through the boundary, which calls <see cref="Program.Prepare"/> before
+    /// the command's own action. That's where prompts are turned off for <c>--no-input</c>, so a
+    /// command added after <see cref="CommandErrorBoundary.Install"/> would ask even with it.
+    /// </summary>
+    [Fact]
+    public void EveryCommandWithAnAction_RunsThroughTheBoundary()
+    {
+        var unprepared = AllCommands(Program.BuildRootCommand())
+            .Where(command => command.Action is not null and not (HelpAction or CommandHelpAction or HelpRenderingAction))
+            .Where(command => command.Action is not CommandErrorBoundary.PreparingAction)
+            .Select(Path)
+            .ToList();
+
+        Assert.Empty(unprepared);
+    }
+
     [Theory]
     [InlineData("info", "None")]
     [InlineData("upgrade", "None")]
@@ -253,7 +270,7 @@ public sealed class CommandInvocationTests : IDisposable
         var (exitCode, stdout, _) = await MainAsync(command.Split(' '));
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("Show authentication status", stdout, StringComparison.Ordinal);
+        Assert.Contains("Show the signed-in account", stdout, StringComparison.Ordinal);
     }
 
     /// <summary>

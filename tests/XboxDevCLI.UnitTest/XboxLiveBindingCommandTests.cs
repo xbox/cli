@@ -79,31 +79,52 @@ public class XboxLiveBindingCommandTests
         Assert.Empty(handler.Requests);
     }
 
-    [Theory]
-    [InlineData(
-        "Once it's bound, game 9N0000000000 uses 1234ABCD's XBOX services configuration, so you change and publish its configuration through 1234ABCD.",
-        "Binding game 9N0000000000 to 1234ABCD publishes both games' title-wide configuration",
-        "create",
-        "--primary-title-id",
-        "1234ABCD")]
-    [InlineData(
-        "Unbinding game 9N0000000000 returns it to its own XBOX services configuration as it was before it was bound, without the changes made while it was bound.",
-        "Unbinding also publishes its title-wide configuration",
-        "delete")]
-    public async Task WithoutATerminal_IsRefusedUnlessConfirmed(
-        string configuration, string publish, string verb, params string[] options)
+    [Fact]
+    public async Task Create_WithoutATerminal_ShowsTheBindAndIsRefusedUnlessConfirmed()
     {
         var handler = Handler();
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
 
-        var result = await InvokeAsync(handler, [verb, "--store-id", Store, .. options]);
+        var result = await InvokeAsync(handler, "create", "--store-id", Store, "--primary-title-id", "1234ABCD");
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
-        Assert.Contains(configuration, result.Stderr, StringComparison.Ordinal);
-        Assert.Contains(publish, result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("every sandbox uses, RETAIL included", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Run again with --confirm (--yes, -y)", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            Lines(
+                "✓ Game        9N0000000000",
+                "✓ Primary     1234ABCD                    The game uses 1234ABCD's XBOX services configuration, and",
+                "                                          you change and publish it there",
+                "! Publish     Title-wide configuration    Both games' saved changes go live in every sandbox, RETAIL",
+                "                                          included",
+                string.Empty,
+                "✗ Confirm     Bind game 9N0000000000?     Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt."),
+            result.Stderr);
+    }
+
+    [Fact]
+    public async Task Delete_WithoutATerminal_ShowsTheUnbindAndIsRefusedUnlessConfirmed()
+    {
+        var handler = Handler();
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+
+        var result = await InvokeAsync(handler, "delete", "--store-id", Store);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(result.Stdout);
+        Assert.Equal(
+            Lines(
+                "✓ Game        9N0000000000",
+                "! Unbind      Its own configuration       As it was before the bind, without the changes made while",
+                "                                          it was bound",
+                "! Publish     Title-wide configuration    Its saved changes go live in every sandbox, RETAIL",
+                "                                          included",
+                string.Empty,
+                "✗ Confirm     Unbind game 9N0000000000?   Not confirmed",
+                "              Run again with --confirm (--yes, -y) to proceed without an interactive prompt."),
+            result.Stderr);
     }
 
     [Theory]
@@ -130,12 +151,18 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(exitCode, result.ExitCode);
         Assert.Equal(requests, handler.Requests.Count);
-        Assert.Contains($"Bind game {Store} to 1234ABCD?", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"Bind game {Store}?", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("[y/N]", result.Stderr, StringComparison.Ordinal);
         Assert.Contains(
-            answer == "y" ? $"✓ Bind | Game {Store} is bound to 1234ABCD" : $"Game {Store} wasn't bound to 1234ABCD.",
-            StepRowText.Flat(result.Stderr),
+            answer == "y" ? "● Bound" : $"Game {Store} wasn't bound to 1234ABCD.",
+            answer == "y" ? result.Stdout : StepRowText.Flat(result.Stderr),
             StringComparison.Ordinal);
+        Assert.DoesNotContain($"Game {Store} is bound", result.Stderr, StringComparison.Ordinal);
+        if (answer == "y")
+        {
+            // The terminal echoes the answer and ends its line, so this line break leaves a blank line before the result.
+            Assert.EndsWith("[y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -152,20 +179,20 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(0, get.ExitCode);
         Assert.Equal(
             Lines(
-                "Game          9N0000000000",
-                "Title ID      12345678",
-                "Bound to      1234ABCD",
-                "Bound games   9N0000000001",
-                "Status        Success"),
+                "Game         9N0000000000",
+                "Title ID     12345678",
+                "Bound to     1234ABCD",
+                "Bound with   9N0000000001",
+                "Status       Success"),
             get.Stdout);
         Assert.Equal(0, create.ExitCode);
         Assert.Equal(
             Lines(
-                "✓ Bound        9N0000000000                to 1234ABCD",
-                "  Title ID     12345678",
-                "  Bound to     1234ABCD",
-                "  Bound games  -",
-                "  Status       Success"),
+                "● Bound       9N0000000000                to 1234ABCD",
+                "  Title ID    12345678",
+                "  Bound to    1234ABCD",
+                "  Bound with  -",
+                "  Status      Success"),
             create.Stdout);
     }
 
@@ -195,7 +222,7 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(1, reader.Reads);
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
-        Assert.EndsWith($"? Confirm     Bind game {Store} to 1234ABCD?  [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+        Assert.EndsWith($"? Confirm     Bind game {Store}?     [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -264,7 +291,7 @@ public class XboxLiveBindingCommandTests
     {
         var handler = Handler(Response(Binding(null, null)));
 
-        var result = await InvokeAsync(handler, "delete", "--store-id", Store, "--confirm");
+        var result = await InvokeAsync(handler, "delete", "--store-id", Store, "--confirm", "--output", "json");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(HttpMethod.Delete, Assert.Single(handler.Requests).Method);
@@ -286,6 +313,26 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(running, result.Stdout.Trim());
         Assert.Contains(
             $"✓ Bind | Started | game {Store}\nCheck it with: {Check}", StepRowText.Flat(result.Stderr), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Delete_NoWait_ShowsTheUnbindAsStartedWhileTheGameIsStillBound()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        var handler = Handler(Response(Binding("1234ABCD", "Success"), HttpStatusCode.Accepted));
+
+        var result = await InvokeAsync(handler, "delete", "--store-id", Store, "--no-wait", "--confirm");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(handler.Requests);
+        Assert.Equal(
+            Lines(
+                "● Started     9N0000000000                Continues on the service",
+                "  Title ID    12345678",
+                "  Bound to    1234ABCD",
+                "  Bound with  -",
+                "  Status      Success"),
+            result.Stdout);
     }
 
     [Fact]

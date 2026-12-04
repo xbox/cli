@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using Microsoft.Extensions.Configuration;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -13,19 +12,10 @@ namespace XboxDevCLI.UnitTest;
 // lock, so it cannot race the other cache-touching tests (e.g. StatusCommandTests).
 public class AuthenticationServiceCacheTests
 {
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
-
     [Fact]
     public async Task GetCachedAccountAsync_RegistersCacheWithoutThrowing_OnEveryPlatform()
     {
-        var auth = new AuthenticationService(CreateAuthConfig());
+        var auth = new AuthenticationService(TestSettings.SignIn());
 
         // Registering and reading the MSAL token cache must succeed on every supported OS.
         // On Linux/macOS this throws today because the cache is registered without

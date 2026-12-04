@@ -123,3 +123,6 @@ On Linux and macOS, add the `export` line to your shell's startup file, such as 
 Release builds send telemetry to a Microsoft-owned Azure Monitor Application Insights resource,
 which you can't change. The CLI ignores `APPLICATIONINSIGHTS_CONNECTION_STRING`, so a host that
 sets it for its own application doesn't redirect the CLI's telemetry.
+
+Separately from telemetry, the CLI asks GitHub for its latest release at most once a day, for the
+[update notice](commands/upgrade.md#update-notice), which you can turn off.

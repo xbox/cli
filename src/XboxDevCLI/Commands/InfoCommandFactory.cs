@@ -42,8 +42,9 @@ internal static class InfoCommandFactory
             .Requires(CommandRequirement.None)
             .WithMetadata(new CommandMetadata(
                 Category: HelpCategory.Support,
-                Output: "The XBOX logo, the CLI's version, the project's home page, and the command to sign in. --output doesn't change it.",
-                Examples: ["xbox info"],
+                WritesText: true,
+                Output: "The XBOX logo, the version, the project's URL, and the first command to run.",
+                Examples: [new("Show the version and where to start", "xbox info")],
                 Terminal: TerminalView.Rendered));
     }
 

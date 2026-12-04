@@ -43,14 +43,15 @@ public class PrivacyCommandTests
     }
 
     [Fact]
-    public void Export_HelpSafety_SaysWhoReceivesThePlayersData()
+    public void Export_Help_SaysWhoReceivesThePlayersData()
     {
-        var export = PrivacyCommandFactory.Create().Subcommands.First(c => c.Name == "export");
+        var root = Program.BuildRootCommand();
+        var export = root.Subcommands.Single(c => c.Name == "playfab").Subcommands
+            .Single(c => c.Name == "privacy").Subcommands.Single(c => c.Name == "export");
+        using var writer = new StringWriter();
+        CommandHelpWriter.Write(writer, root, export, "xbox", width: 1000);
+        var safety = writer.ToString();
 
-        var safety = CommandMetadataRegistry.DescribeSafety(CommandMetadataRegistry.GetMetadata(export));
-
-        Assert.NotNull(safety);
-        Assert.Contains("Mutates", safety, StringComparison.Ordinal);
         Assert.Contains("doesn't return the data", safety, StringComparison.Ordinal);
         Assert.Contains("notification email address configured for the title", safety, StringComparison.Ordinal);
         Assert.Contains("every title of the publisher", safety, StringComparison.Ordinal);

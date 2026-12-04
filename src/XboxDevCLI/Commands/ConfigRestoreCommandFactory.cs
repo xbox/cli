@@ -61,8 +61,7 @@ internal static class ConfigRestoreCommandFactory
         var versionOption = new Option<string>("--version")
         {
             HelpName = "number",
-            Description =
-                "The version to put back in the draft. config status shows the draft and published version numbers.",
+            Description = "Version to put back, as config status or config history shows it.",
             Required = true,
         };
         versionOption.Validators.Add(result =>
@@ -75,57 +74,47 @@ internal static class ConfigRestoreCommandFactory
             }
         });
         var scope = new XboxLiveConfigurationScope(
-            "The case-sensitive sandbox ID whose draft is restored. ALL, HIDDEN, and HISTORY hold the " +
-            "title-wide configuration: use --scope title for it.",
+            "Case-sensitive sandbox ID whose draft is restored.",
             account: true);
         var allowSharedOption = XboxLiveConfigurationTarget.CreateAllowSharedConfigurationOption();
         var featureOption = new Option<string[]>("--feature")
         {
             HelpName = "name",
             Description =
-                "Restore only this feature: a document name such as achievements2017.xml, or a " +
-                "document type such as achievements2017. Repeat for more. Default: every feature.",
+                "Restore only this feature, such as achievements2017.xml or achievements2017. Repeat for more.",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };
         var messageOption = new Option<string?>("--message")
         {
-            Description = "Save message. Default: 'Restore version <number>'.",
+            Description = "Save message. Default: Restore version <number>.",
         };
         var validateOnlyOption = new Option<bool>("--validate-only")
         {
-            Description = "List what would change and validate it, without saving. Default: false, which saves.",
+            Description = "Show and validate what would change, without saving.",
         };
 
         var command = new Command("restore", "Put an earlier version back in the draft");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope: "One XBOX title's sandbox or title draft, or the seller account's draft.",
+            Details:
+                "Documents added after the version stay in the draft. Players and test accounts see the draft " +
+                "only after xbox xbl config publish.",
             Output:
-                "By default, whether the version was restored, or with --validate-only validated, the " +
-                "documents restored and kept, and the command that undoes the restore. With --output json, " +
-                "one JSON object: the restored version, the documents restored and kept, the draft " +
-                "compared with the version by feature, the save result, and the command that undoes " +
-                "the restore. Table output shows one row per document restored or kept. Exit code 1 " +
-                "when XBOX services reject the documents. Exit code 3 when the save was sent but its " +
-                "outcome is unknown: don't resubmit it; stderr prints a command to check with.",
+                "Whether the version was restored, or with --validate-only validated, the documents restored " +
+                "and kept, and the command that undoes the restore. --output json writes the version, those " +
+                "documents, how the draft compared with the version, the save result, and the undo command.",
             Examples:
             [
-                "xbox xbl config restore --version 52 --sandbox-id XDKS.1 --validate-only",
-                "xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017 --output table",
-                "xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --message \"Roll back achievements\"",
+                new("Show what restoring version 52 would change", "xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --validate-only"),
+                new("Restore only the achievements from version 52", "xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --feature achievements2017"),
+                new("Restore version 52, with a message", "xbox xbl config restore --version 52 --title-id 1234ABCD --sandbox-id XDKS.1 --message \"Roll back achievements\""),
             ],
-            SafetyDetails:
-                "Without --validate-only, saves the version's documents to the draft. Players and test " +
-                "accounts see them only after config publish. Stderr ends with the command that undoes " +
-                "the restore. A restore by --title-id, validation included, to configuration other titles " +
-                "are bound to lists them and asks first; without a terminal it's refused unless you pass " +
-                "--allow-shared-configuration. A restore by --scid isn't checked.",
-            LearnMore:
+            ExitCodes:
             [
-                "config status shows the draft and published version numbers; config restore --version <number> --validate-only shows what restoring that version would change.",
-                "A save can't remove a document, so documents added after the version stay in the draft, and the output lists them as kept.",
-                "The version is one of the draft's own scope: for the sandbox scope, a draft or published version of --sandbox-id.",
+                new(0, "Restored or validated, or nothing differed."),
+                new(1, "Not restored: XBOX services rejected the documents, or nothing was sent."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
             ],
             Terminal: TerminalView.Rendered,
             Table: RestoreTableView));
@@ -398,6 +387,7 @@ internal static class ConfigRestoreCommandFactory
                 request.TitleId,
                 request.AllowSharedConfiguration);
             XboxLiveCommitResponse saved;
+            StatusRow? targetField = null;
             try
             {
                 saved = await SendAsync(commit).ConfigureAwait(false);
@@ -421,11 +411,12 @@ internal static class ConfigRestoreCommandFactory
             async Task<XboxLiveCommitResponse> SendAsync(XboxLiveCommitDocumentsRequest body)
             {
                 XboxLiveResolvedConfigurationTarget? resolved = null;
+                var read = false;
                 try
                 {
                     using (RequestProgress.Start(CommitDocumentsCommandFactory.DescribeCommit(body), stderr))
                     {
-                        return (await client.CommitXboxLiveDocumentsAsync(
+                        var answer = (await client.CommitXboxLiveDocumentsAsync(
                             sellerId, body, cancellationToken,
                             target => resolved = target,
                             onSending: correlationId =>
@@ -433,6 +424,8 @@ internal static class ConfigRestoreCommandFactory
                                 sent = true;
                                 sentCorrelationId = correlationId;
                             }).ConfigureAwait(false)).Value;
+                        read = true;
+                        return answer;
                     }
                 }
                 finally
@@ -440,7 +433,16 @@ internal static class ConfigRestoreCommandFactory
                     if (resolved is not null)
                     {
                         savedSeller = resolved.SellerId;
-                        XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
+
+                        // In the terminal format, the configuration a restore used is part of its result.
+                        if (read && output.IsTerminal)
+                        {
+                            targetField = XboxLiveConfigurationTarget.Row(resolved, sellerId);
+                        }
+                        else
+                        {
+                            XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
+                        }
                     }
                 }
             }
@@ -461,7 +463,7 @@ internal static class ConfigRestoreCommandFactory
             // A table has no outcome column, so a rejected save writes no rows; JSON keeps its result.
             if (!(failed && output.TableView is not null))
             {
-                Write(result, output, stdout, stderr, draftName, failed);
+                Write(result, output, stdout, stderr, draftName, failed, targetField);
             }
 
             if (failed)
@@ -472,7 +474,10 @@ internal static class ConfigRestoreCommandFactory
 
             if (committed)
             {
-                log.Note(CommitDocumentsCommandFactory.DescribeSaved(recoveryOptions, sellerId, request.Scid, CommitSandbox(request), request.TitleId));
+                ChangeSteps.WriteNext(
+                    log,
+                    CommitDocumentsCommandFactory.DescribeSaved(
+                        recoveryOptions, sellerId, request.Scid, CommitSandbox(request), request.TitleId));
                 if (result.Undo is { } undo)
                 {
                     log.Note($"Undo: {undo}");
@@ -574,14 +579,20 @@ internal static class ConfigRestoreCommandFactory
         state == XboxLiveDocumentDifferences.Removed ? KeepAction : RestoreAction;
 
     private static void Write(
-        XboxLiveRestoreResult result, OutputOptions output, TextWriter stdout, TextWriter stderr, string draft, bool failed = false)
+        XboxLiveRestoreResult result,
+        OutputOptions output,
+        TextWriter stdout,
+        TextWriter stderr,
+        string draft,
+        bool failed = false,
+        StatusRow? configuration = null)
     {
         if (output.IsTerminal)
         {
             ResultWriter.WriteAfterSteps(
                 JsonSerializer.Serialize(result, OutputJson),
                 output,
-                () => XboxLiveTerminalViews.Restored(result, draft, failed),
+                () => XboxLiveTerminalViews.Restored(result, draft, failed, configuration),
                 stdout,
                 stderr,
                 envelope: false);

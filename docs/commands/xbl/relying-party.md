@@ -11,6 +11,8 @@ When a game asks for a token for a URL that its title's single sign-on endpoints
 party, XBOX services issue a token for that relying party. `xbox xbl relying-party` lists, gets,
 creates, and saves the relying parties of a seller account. Reading them needs the Partner Center
 **Relying parties** Read permission, and creating or saving them needs **Relying parties** Write.
+`create` without `--business-partner-id` also reads the account's business partners, which needs
+**Relying parties** Read or **Business partners** Read.
 
 Like every `xbl` command, these commands are Experimental: their options and output might change
 or be removed. See [Experimental commands](../../cli-command-lifecycle.md).
@@ -50,63 +52,109 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -subj "/CN=api.nodpublisher
 | --- | --- | --- | --- |
 | `<name>` | `get`, `create`, `save` | Yes | The relying party's name, such as `rp://api.nodpublishers.com/`. `rp://` and the trailing `/` are optional. For `create`, a host name such as `api.nodpublishers.com`, which becomes `rp://api.nodpublishers.com/`. It doesn't have to be your service's address. |
 | `--certificate-file <path>` | `create`, `save` | For `create` | The public certificate that its tokens are encrypted to. On `save`, it replaces the current one. |
-| `--business-partner-id <id>` | `create` | No | The [business partner](business-partner.md) that owns it. Defaults to the account's default business partner. |
+| `--business-partner-id <id>` | `create` | When the account has more than one business partner, unless you choose at the prompt | The [business partner](business-partner.md) that owns it. See [Choose its business partner](#choose-its-business-partner). |
 | `--lifetime-hours <hours>` | `create`, `save` | No | How long its tokens last, from 1 to 720 hours. `create` defaults to 16, as Partner Center does. |
 | `--jku-enabled <true\|false>` | `create`, `save` | No | Whether its tokens carry a `jku` header, the address of the keys XBOX services sign them with, so your service follows key changes. `create` defaults to `true`, as Partner Center does. Partner Center strongly recommends it; otherwise your service must update the token signing certificate by hand. |
-| `--claim <uri>` | `create`, `save` | No | A claim type URI its tokens carry. Repeat for more. See [Claims](#claims). |
+| `--claim <name\|uri>` | `create` | No | A claim its tokens carry, by short name or claim type URI. Repeat for more. Without it, the relying party gets its business partner type's default claims. See [Claims](#claims). |
+| `--add-claim <name\|uri>` | `save` | No | A claim to add, keeping the others. Repeat for more. |
+| `--remove-claim <name\|uri>` | `save` | No | A claim to remove, keeping the others. Repeat for more. It can't name a claim that `--add-claim` names. |
 | `--confirm` (`--yes`, `-y`) | `create` | No | Create without asking. |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
 | `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
 `save` changes only the settings you pass, and needs at least one of them.
 
+### Choose its business partner
+
+Without `--business-partner-id`, `create` reads the account's business partners:
+
+| The account has | `create` |
+| --- | --- |
+| None | Lets XBOX services create the account's default business partner to own it. |
+| One | Uses it, and names it when it asks you to confirm. |
+| More than one, at a terminal without `--confirm` or `--no-input` | Lists them, numbered, and asks which owns it, then names it when it asks you to confirm. Press Enter without a number to cancel. |
+| More than one, with `--confirm` or [`--no-input`](../../commands.md#prompts), or without a terminal | Fails, creates nothing, and lists their names and IDs. Run it again with `--business-partner-id`. |
+
+`--business-partner-id` takes the ID that `business-partner list` shows, including the default
+business partner's. With it, `create` doesn't read the business partners, and names the business
+partner by its ID when it asks you to confirm.
+
 ### Claims
 
-A claim is a claim type URI, such as `http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag`,
-as `relying-party get` lists them. XBOX services refuse a claim the business partner's type doesn't
-allow. The claims every relying party carries, such as the user's age group, are always added.
+A claim is a piece of information about the player, device, or title that a token carries. Pass a
+claim to `--claim`, `--add-claim`, or `--remove-claim` by its short name, such as `gtg`, in any case,
+or by its claim type URI, as `relying-party get` lists them. With [completion](../completion.md)
+enabled, Tab completes a short name. XBOX services refuse a claim the business partner's
+type doesn't allow.
+
+| Short name | Claim | Claim type URI | Every relying party carries it |
+| --- | --- | --- | --- |
+| `dlt` | Delegation token | `http://schemas.microsoft.com/xbox/2011/07/claims/delegationtoken` | No |
+| `ddm` | Device debug | `http://schemas.microsoft.com/xbox/2012/11/claims/device/debug` | No |
+| `dty` | Device type | `http://schemas.microsoft.com/xbox/2011/07/claims/device/type` | No |
+| `gtg` | Gamertag | `http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag` | No |
+| `prv` | Privileges | `http://schemas.microsoft.com/xbox/2011/07/claims/user/privileges` | No |
+| `sbx` | Sandbox ID | `http://schemas.microsoft.com/xbox/2013/05/claims/sandbox/id` | No |
+| `tid` | Title ID | `http://schemas.microsoft.com/xbox/2011/07/claims/title/id` | No |
+| `ptx` | Partner XBOX user ID | `http://schemas.microsoft.com/xbox/2011/07/claims/user/pxuid` | No |
+| `pdi` | Partner device ID | `http://schemas.microsoft.com/xbox/2011/07/claims/device/pdid` | No |
+| `did` | Device ID | `http://schemas.microsoft.com/xbox/2011/07/claims/device/id` | No |
+| `xid` | XBOX user ID | `http://schemas.microsoft.com/xbox/2011/07/claims/user/xuid` | No |
+| `upi` | User Pairwise ID | `http://schemas.microsoft.com/xbox/2013/03/claims/user/pwid` | No |
+| `agg` | Age group | `http://schemas.microsoft.com/xbox/2011/07/claims/user/agegroup` | Yes |
+| `dtt` | Device test | `http://schemas.microsoft.com/xbox/2013/03/claims/device/test` | Yes |
+| `cnf` | Proof key | `http://schemas.microsoft.com/xbox/2013/03/claims/proofkey` | Yes |
+| `ugs` | User guest | `http://schemas.microsoft.com/xbox/2013/06/claims/user/guest` | Yes |
+| `uhs` | User hash | `http://schemas.microsoft.com/xbox/2013/03/claims/user/hash` | Yes |
+| `uts` | User test | `http://schemas.microsoft.com/xbox/2013/04/claims/user/test` | Yes |
+
+The claims every relying party carries are always added, and `--remove-claim` refuses them.
 
 With `--claim`, `create` gives the relying party only the claims you pass. Without it, `create` gives
-it the claims Partner Center selects for its business partner's type, which
-[`business-partner list`](business-partner.md) shows:
+it the default claims for its business partner's type, which
+[`business-partner list`](business-partner.md) shows, and stderr names them:
 
-| Business partner type | Claims |
+```console
+Relying party rp://api.nodpublishers.com/ has the default claims for its business partner's type: dlt, ddm, dty, gtg, prv, sbx, tid, ptx, plus the ones every relying party carries. To remove one, run 'xbox xbl relying-party save' with --remove-claim.
+```
+
+| Business partner type | Default claims |
 | --- | --- |
 | `Partner` | Delegation token (dlt), Device debug (ddm), Device type (dty), Gamertag (gtg), Privileges (prv), Sandbox ID (sbx), Title ID (tid), and Partner XBOX user ID (ptx) |
 | `LegacyAnonymized` | The `Partner` ones, and Partner device ID (pdi) |
 | `Legacy` | The `Partner` ones, Device ID (did), and XBOX user ID (xid) |
 | `Internal` or `LegacyPartner` | None |
 
-Partner Center doesn't recommend the User Pairwise ID (upi) claim,
-`http://schemas.microsoft.com/xbox/2013/03/claims/user/pwid`. Use the Partner XBOX user ID (ptx)
-claim, `http://schemas.microsoft.com/xbox/2011/07/claims/user/pxuid`, instead.
+Partner Center doesn't recommend the User Pairwise ID (upi) claim. Use the Partner XBOX user ID (ptx)
+claim instead.
 
-> [!WARNING]
-> On `save`, the claims you pass replace all of the relying party's claims. A claim you don't pass
-> again is removed, so pass every claim it should carry.
-
-For example, if `relying-party get` lists only the delegation token claim besides the ones every
-relying party carries, this keeps it and adds the gamertag claim:
+To change a relying party's claims, including the defaults it was created with, use `save` with
+`--add-claim` and `--remove-claim`. `save` changes only the claims you name and keeps the others, so
+two saves made at the same time both keep their claim changes. Added claims follow the ones already
+there. This removes the gamertag claim and adds the Partner device ID claim:
 
 ```bash
-xbox xbl relying-party save rp://api.nodpublishers.com/ --claim http://schemas.microsoft.com/xbox/2011/07/claims/delegationtoken --claim http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag --seller-id 1234567
+xbox xbl relying-party save rp://api.nodpublishers.com/ --remove-claim gtg --add-claim pdi --seller-id 1234567
 ```
-
-To keep only the claims every relying party carries, pass one of them, such as
-`--claim http://schemas.microsoft.com/xbox/2011/07/claims/user/agegroup`.
 
 ## Examples
 
 List the account's relying parties:
 
 ```bash
-xbox xbl relying-party list --seller-id 1234567 --output table
+xbox xbl relying-party list --output table
 ```
 
 Create a relying party for `api.nodpublishers.com`, with tokens encrypted to `rp.cer`:
 
 ```bash
 xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --seller-id 1234567
+```
+
+Create it for a business partner that [`business-partner list`](business-partner.md) shows, without asking:
+
+```bash
+xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --business-partner-id 11111111-2222-3333-4444-555555555555 --seller-id 1234567 --confirm
 ```
 
 Change its tokens' lifetime to 4 hours:
@@ -170,13 +218,13 @@ they include changes that aren't published yet; [`config status --scope account`
 shows what isn't. The table shows `NAME`, `BUSINESS PARTNER ID`, `LIFETIME HOURS`, and
 `CERTIFICATE EXPIRES`, the date the certificate expires.
 
-On stderr, `create` and `save` say how to publish the change:
+On stderr, `create` and `save` end with the command that publishes the change:
 
 ```text
-Saved to the account draft. Not published yet. Run 'xbox xbl config publish --scope account --seller-id 1234567' to publish it.
+· Next        xbox xbl config publish --scope account --seller-id 1234567
 ```
 
-Before that line, they warn when the relying party's tokens don't carry a `jku` header, or when it
+Before that row, they warn when the relying party's tokens don't carry a `jku` header, or when it
 carries the upi claim, as Partner Center's relying party page does.
 
 ## Exit codes
@@ -186,7 +234,7 @@ carries the upi claim, as Partner Center's relying party page does.
 | `0` | The command succeeded. |
 | `1` | The command failed. For `create` and `save`, nothing changed: the request wasn't sent, or the service refused it. The exception is `relying_party_settings_not_saved`; see [Errors](#errors). |
 | `3` | `create` or `save` was sent, but its outcome is unknown. Check the relying party with the `relying-party get` command that stderr shows. Running the same command again is safe. |
-| `130` | You pressed Ctrl+C at the `create` confirmation prompt. Nothing was created. |
+| `130` | You pressed Ctrl+C while `create` read the account's business partners or asked you a question. Nothing was created. |
 
 ## Errors
 
@@ -202,6 +250,6 @@ describes. These are the ones you're most likely to see:
 | `business_partner_not_found` | `--business-partner-id` names none of the account's business partners. [`business-partner list`](business-partner.md) lists them. |
 | `validation_failed` | XBOX services refused the settings, such as a claim the business partner's type doesn't allow. The error lists each message, in a `Check` row or under `validation`. |
 | `xbox_access_denied` | You don't have the Partner Center **Relying parties** Read permission, which `list` and `get` need. |
-| `xbox_permission_denied` | You don't have the Partner Center **Relying parties** Write permission, which `create` and `save` need. |
+| `xbox_permission_denied` | You don't have the Partner Center **Relying parties** Write permission, which `create` and `save` need, or, for `create` without `--business-partner-id`, **Relying parties** Read or **Business partners** Read, which reading the business partners needs. |
 
-A `save` also fails with HTTP 409 when the relying party changed while it ran. Run it again.
+A `save` also fails with HTTP 409 when the relying party kept changing while it ran. Run it again.

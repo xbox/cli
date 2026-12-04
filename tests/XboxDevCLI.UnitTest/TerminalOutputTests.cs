@@ -51,6 +51,106 @@ public partial class TerminalOutputTests
         Assert.True(missing.Count == 0, $"Commands without a terminal view:{Environment.NewLine}{string.Join(Environment.NewLine, missing)}");
     }
 
+    // A change that succeeded is headed by ● and the state it ended in, a download's result by ↓, and
+    // an upload's by ↑; ✓ is for steps.
+    [Fact]
+    public void EveryChangeThatSucceededIsHeadedByItsOutcome()
+    {
+        var headed = ChangeResults()
+            .Where(result => result.Lines[0][0] != Head(result.Lines[0]))
+            .Select(result => $"{result.Path}: {result.Lines[0]}")
+            .ToList();
+
+        Assert.True(headed.Count == 0, $"Change results not headed by their outcome's glyph:{Environment.NewLine}{string.Join(Environment.NewLine, headed)}");
+        Assert.Empty(Succeeded.Keys.Except(ChangeResults().Select(result => result.Path[(result.Path.IndexOf(' ') + 1)..])));
+    }
+
+    private static char Head(string row) => row[2..] switch
+    {
+        var state when state.StartsWith("Downloaded ", StringComparison.Ordinal) => '↓',
+        var state when state.StartsWith("Uploaded ", StringComparison.Ordinal) => '↑',
+        _ => '●',
+    };
+
+    // The responses of changes that finished and succeeded, for the views that read how their change
+    // ended, which render a failure or a change still running for an empty response. Every other view
+    // is checked with an empty response.
+    private static readonly Dictionary<string, string> Succeeded = new(StringComparer.Ordinal)
+    {
+        ["xbl binding create"] = """{"primaryTitleId":"1234ABCD"}""",
+        ["game create"] = """{"status":"completed","result":"succeeded"}""",
+        ["game job get"] = """{"status":"completed","result":"succeeded"}""",
+        ["test-account batch create"] = """{"state":"succeeded"}""",
+        ["test-account batch update"] = """{"state":"updated"}""",
+        ["test-account batch delete"] = """{"state":"deleted"}""",
+        ["test-account job get"] = """{"state":"succeeded"}""",
+        ["test-account job wait"] = """{"state":"succeeded"}""",
+    };
+
+    /// <summary>Every result declared with <see cref="TerminalView.Outcome"/>, rendered as a change that succeeded.</summary>
+    private static IEnumerable<(string Path, string[] Lines)> ChangeResults()
+    {
+        var outcome = TerminalView.Outcome(_ => StatusRow.Info("Label", "Value")).GetType();
+        var wide = Plain with { Width = 300 };
+        return Leaves(Program.BuildRootCommand())
+            .Select(leaf => (leaf.Path, View: CommandMetadataRegistry.GetMetadata(leaf.Command).Terminal))
+            .Where(leaf => leaf.View?.GetType() == outcome)
+            .Select(leaf =>
+            {
+                using var document = JsonDocument.Parse(Succeeded.GetValueOrDefault(leaf.Path[(leaf.Path.IndexOf(' ') + 1)..], "{}"));
+                var context = new TerminalContext(document.RootElement);
+                return (leaf.Path, Render(wide, stream => stream.Render(leaf.View!.Render(context, stream.Unicode)))
+                    .ReplaceLineEndings("\n")
+                    .Split('\n'));
+            })
+            .ToList();
+    }
+
+    // config download and a validate-only config save write their own results, headed by ↓ and ●. The
+    // download's is laid out as steps are, so Configuration, wider than their label column, moves only its
+    // own row along.
+    [Fact]
+    public void ADownloadAndAValidateOnlySave_AreHeadedByTheirOutcome()
+    {
+        using var stdout = new StringWriter();
+        using (TerminalStream.Simulate(Plain))
+        {
+            ResultWriter.WriteRows(
+                Commands.XboxLiveTerminalViews.Downloaded(
+                    Commands.XboxLiveScope.Sandbox, "XDKS.1", "draft", 42, 2, "nod-arena", "nod-arena.etag"),
+                stdout);
+        }
+
+        var validated = Render(Plain, new StatusGrid(Commands.XboxLiveTerminalViews.Saved(
+            Commands.XboxLiveScope.Sandbox, "XDKS.1", validateOnly: true, failed: false, committed: false, files: 1, etagFile: null)));
+
+        Assert.Equal(
+            Lines(
+                "↓ Downloaded  Draft version 42            2 files",
+                "  Configuration  XDKS.1",
+                "  Folder      nod-arena",
+                "  ETag file   nod-arena.etag"),
+            stdout.ToString());
+        Assert.StartsWith("● Validated | 1 document | Not saved", StepRowText.Flat(validated), StringComparison.Ordinal);
+    }
+
+    // A failed unbind says what the game is still bound to; any other status with the game still bound is an
+    // unbind that has only started, as after --no-wait.
+    [Theory]
+    [InlineData("Failed", "✗ Failed      9N0000000000                Still bound to 1234ABCD")]
+    [InlineData("Success", "● Started     9N0000000000                Continues on the service")]
+    [InlineData("Running", "● Started     9N0000000000                Continues on the service")]
+    public void AnUnbindThatLeavesTheGameBound_SaysWhatItsStillBoundTo(string status, string head)
+    {
+        using var document = JsonDocument.Parse(
+            $$"""{"storeId":"9N0000000000","primaryTitleId":"1234ABCD","status":"{{status}}"}""");
+
+        var result = Render(Plain, stream => stream.Render(
+            Commands.XboxLiveTerminalViews.Unbound.Render(new TerminalContext(document.RootElement), stream.Unicode)));
+
+        Assert.StartsWith(head, result, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void OnlyTheTerminalFolderUsesSpectreConsole()
     {
@@ -244,6 +344,9 @@ public partial class TerminalOutputTests
         Assert.Equal(expected, result);
         Assert.Equal(answer is not null, asked);
         Assert.Contains(row, stderr.ToString(), StringComparison.Ordinal);
+
+        // A blank line sets the question apart from the steps above it, unless --confirm answered it.
+        Assert.Equal(!confirmed, stderr.ToString().StartsWith(Environment.NewLine, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -271,6 +374,41 @@ public partial class TerminalOutputTests
         ResultWriter.Write(Response, OutputOptions.TerminalOutput(view), stdout, TextWriter.Null);
 
         Assert.Equal(Lines("Name      Nod Arena", "Tags      a · b", "Missing   -"), stdout.ToString());
+    }
+
+    // A result is set apart from the steps before it, but a change that left no rows writes only its result.
+    [Fact]
+    public void AResultAfterStepsIsSetApartOnlyFromRowsWritten()
+    {
+        using var _ = TerminalStream.Simulate(Plain);
+        var view = OutputOptions.TerminalOutput(TerminalView.Rendered);
+        using var stdout = new StringWriter();
+        using var quiet = new StringWriter();
+        using var steps = new StringWriter();
+        new StepLog(TerminalStream.For(steps)).Write(StatusRow.Done("Game", "Nod Arena"));
+
+        ResultWriter.WriteAfterSteps("{}", view, () => [StatusRow.Done("Published", "XDKS.1")], stdout, quiet);
+        ResultWriter.WriteAfterSteps("{}", view, () => [StatusRow.Done("Published", "XDKS.1")], stdout, steps);
+
+        Assert.Empty(quiet.ToString());
+        Assert.EndsWith("Nod Arena" + Environment.NewLine + Environment.NewLine, steps.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AChangesResultShowsHowLongItTookInItsFirstRow()
+    {
+        const string Response = """{"code":200,"status":"OK","data":{"Name":"Nod Arena","Id":"1234ABCD"}}""";
+        using var stdout = new StringWriter();
+        using var _ = TerminalStream.Simulate(Plain);
+        var view = TerminalView.Outcome(
+            context => StatusRow.Outcome("Created", TerminalValues.Text(context.Payload, "Name")),
+            context => [StatusRow.Field("ID", TerminalValues.Text(context.Payload, "Id"))]);
+
+        ResultWriter.Write(Response, OutputOptions.TerminalOutput(view), stdout, TextWriter.Null, elapsed: TimeSpan.FromSeconds(12));
+
+        var rows = stdout.ToString().Split(Environment.NewLine);
+        Assert.Matches(@"^● Created +Nod Arena +\[12s\]$", rows[0]);
+        Assert.Matches("^  ID +1234ABCD$", rows[1]);
     }
 
     [Fact]

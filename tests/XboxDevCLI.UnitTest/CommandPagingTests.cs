@@ -147,8 +147,7 @@ public class CommandPagingTests
         CommandHelpWriter.Write(writer, root, list, CliIdentity.CommandName, width: 100);
 
         var help = string.Join(' ', writer.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("PAGING", help, StringComparison.Ordinal);
-        Assert.Contains("Returns one page of results", help, StringComparison.Ordinal);
+        Assert.Contains("One page per call.", help, StringComparison.Ordinal);
         Assert.Contains("\"SkipToken\"", help, StringComparison.Ordinal);
         Assert.Contains("\"PageSize\"", help, StringComparison.Ordinal);
     }
@@ -169,8 +168,8 @@ public class CommandPagingTests
         CommandHelpWriter.Write(writer, root, list, CliIdentity.CommandName, width: 100);
 
         var help = string.Join(' ', writer.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("--continuation-token set to that value", help, StringComparison.Ordinal);
-        Assert.Contains("--limit sets how many results a page holds", help, StringComparison.Ordinal);
+        Assert.Contains("pass it as --continuation-token to get the next page", help, StringComparison.Ordinal);
+        Assert.Contains("--limit sets the page size", help, StringComparison.Ordinal);
         Assert.DoesNotContain("request body", help, StringComparison.Ordinal);
     }
 

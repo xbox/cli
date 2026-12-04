@@ -62,7 +62,7 @@ internal static class CloudScriptFunctionCommandFactory
     {
         var command = new Command(
             "function",
-            "Manage Azure Functions registrations used by Cloud Script");
+            "Register the Azure Functions CloudScript calls");
 
         command.Subcommands.Add(CreateListCommand());
         command.Subcommands.Add(CreateRegisterCommand());
@@ -195,7 +195,7 @@ internal static class CloudScriptFunctionCommandFactory
     {
         var typeOption = new Option<string?>("--type")
         {
-            Description = "Filter by function type: http, queued, or eventhub (omit for all)",
+            Description = "Function type: http, queued, or eventhub. Default: every type.",
         };
 
         typeOption.Validators.Add(result =>
@@ -208,7 +208,7 @@ internal static class CloudScriptFunctionCommandFactory
         });
         typeOption.CompletionSources.Add(ListFunctionTypes);
 
-        var command = new Command("list", "List registered Azure Functions")
+        var command = new Command("list", "List the Azure Functions registered with the title")
         {
             typeOption,
         };
@@ -230,7 +230,8 @@ internal static class CloudScriptFunctionCommandFactory
             ],
             Output: "A row for each function, with its name, trigger, and the queue, event hub, or URL it's "
                 + "reached at. A URL is shown without its query, which can hold the function key. "
-                + "--output json writes the response as JSON, with each function's full address.",
+                + "--output json writes each function's FunctionName and FunctionAddress, or with --type, its URL, "
+                + "queue, or event hub.",
             Terminal: TerminalView.Collection(
                 nameof(ListFunctionsResult.Functions),
                 "function",
@@ -239,8 +240,8 @@ internal static class CloudScriptFunctionCommandFactory
                 new TerminalColumn("ADDRESS", Address, 60)),
             Examples:
             [
-                "xbox playfab cloudscript function list --output table",
-                "xbox playfab cloudscript function list --type http",
+                new("List every registration as a table", "xbox playfab cloudscript function list --output table"),
+                new("List HTTP functions", "xbox playfab cloudscript function list --type http"),
             ],
             // Bound to the default --type's model. The other three responses are checked by the
             // metadata validator, which walks every path this command can dispatch to, so a
@@ -274,14 +275,13 @@ internal static class CloudScriptFunctionCommandFactory
     {
         var nameOption = new Option<string>("--name")
         {
-            Description = "Name of the function to register",
+            Description = "Name to register the function under.",
             Required = true,
         };
 
         var urlOption = new Option<string>("--url")
         {
-            Description =
-                "URL of the Azure Function HTTP endpoint, without its function key. Pass the key with --key-file.",
+            Description = "Function URL, without its key.",
             Required = true,
         };
         urlOption.Validators.Add(result =>
@@ -295,23 +295,20 @@ internal static class CloudScriptFunctionCommandFactory
 
         var keyFileOption = new Option<string?>("--key-file")
         {
-            Description =
-                "File holding the function key, or - to read it from piped stdin. The CLI adds it to the " +
-                "URL as the code query parameter. Omit it for a function that needs no key.",
+            Description = "File holding the function key, or - for piped stdin. Omit for a function with no key.",
             HelpName = "path",
         };
 
         var typeOption = new Option<string>("--type")
         {
-            Description = $"Trigger type of the function to register. One of: {string.Join(", ", RegisterFunctionTypes)}.",
+            Description = $"Trigger type: {string.Join(", ", RegisterFunctionTypes)}.",
             Required = true,
         };
         typeOption.AcceptOnlyFromAmong(RegisterFunctionTypes);
 
         var command = new Command(
             "register",
-            "Register an Azure Function with PlayFab. Registers the function with the title; " +
-            "it does not create or modify the Azure Function itself.")
+            "Register an Azure Function with the title")
         {
             typeOption,
             nameOption,
@@ -364,26 +361,25 @@ internal static class CloudScriptFunctionCommandFactory
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [RegisterHttpFunctionPath],
+            Details: "Doesn't create or change the Azure Function itself.",
             Output: "The function registered, and the URL it's reached at, without its key. "
-                + "--output json writes the response, which is empty, as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+                + "--output json writes the response, which is empty.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Registered",
-                Line.Styled(context.ParseResult?.GetValue(nameOption) ?? "Function", StyleNames.GridValueSubject),
+                context.ParseResult?.GetValue(nameOption) ?? "Function",
                 context.ParseResult?.GetValue(urlOption) is { } url ? WithoutQuery(url) : null)),
             Examples:
             [
-                "xbox playfab cloudscript function register --type http --name MatchWebhook " +
-                    "--url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file ./function-key.txt",
-                "xbox playfab cloudscript function register --type http --name PublicStatus " +
-                    "--url https://nodpublishers.azurewebsites.net/api/PublicStatus",
-            ],
-            LearnMore:
-            [
-                "Azure reads a function key from the URL's code query parameter. Pass --url without it and " +
-                "the key with --key-file; the CLI sends PlayFab the complete URL.",
-            ],
-            SafetyDetails:
-                "Registers the function with the title; the Azure Function itself is untouched."));
+                new(
+                    "Register a function whose key is in a file",
+                    "xbox playfab cloudscript function register --type http --name MatchWebhook " +
+                        "--url https://nodpublishers.azurewebsites.net/api/MatchWebhook --key-file ./function-key.txt " +
+                        "--playfab-title-id ABC123"),
+                new(
+                    "Register a function that needs no key",
+                    "xbox playfab cloudscript function register --type http --name PublicStatus " +
+                        "--url https://nodpublishers.azurewebsites.net/api/PublicStatus --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>
@@ -414,37 +410,41 @@ internal static class CloudScriptFunctionCommandFactory
     {
         var nameOption = new Option<string>("--name")
         {
-            Description = "Name of the function to unregister",
+            Description = "Function name, as function list shows it.",
             Required = true,
         };
 
         var command = new Command(
             "unregister",
-            "Unregister an Azure Function from PlayFab. Removes the title's registration; " +
-            "it does not delete the Azure Function itself.")
+            "Remove an Azure Function's registration from the title")
         {
             nameOption,
         };
 
-        command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
-                RunUnregisterAsync(client, parseResult.GetValue(nameOption)!, output, stdout, stderr, cancellationToken)));
+        command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+        {
+            var name = parseResult.GetValue(nameOption)!;
+            if (!await Program.ConfirmDestructiveOperationAsync(
+                parseResult, UnregisterFunctionPath, [("Function", name)], cancellationToken))
+            {
+                return 1;
+            }
 
-        // UnregisterFunction is not a Delete* path, so the runtime confirmation gate does not
-        // apply; the detail says what is and is not removed so nobody reads this as deleting the
-        // function in Azure.
+            return await WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+                RunUnregisterAsync(client, name, output, stdout, stderr, cancellationToken, confirmedDestructive: true));
+        });
+
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [UnregisterFunctionPath],
-            Output: "The function unregistered. --output json writes the response, which is empty, as JSON.",
-            Terminal: TerminalView.Outcome(context => StatusRow.Done(
+            Details: "Doesn't delete the Azure Function itself.",
+            Output: "The function unregistered. --output json writes the response, which is empty.",
+            Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Unregistered",
-                Line.Styled(context.ParseResult?.GetValue(nameOption) ?? "Function", StyleNames.GridValueSubject))),
+                context.ParseResult?.GetValue(nameOption) ?? "Function")),
             Examples:
             [
-                "xbox playfab cloudscript function unregister --name MatchWebhook --playfab-title-id ABC123",
-            ],
-            SafetyDetails:
-                "Removes the title's registration; the Azure Function itself is untouched."));
+                new("Unregister MatchWebhook", "xbox playfab cloudscript function unregister --name MatchWebhook --playfab-title-id ABC123"),
+            ]));
     }
 
     /// <summary>
@@ -458,14 +458,16 @@ internal static class CloudScriptFunctionCommandFactory
         OutputOptions output,
         TextWriter stdout,
         TextWriter stderr,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool confirmedDestructive = false)
     {
         var request = new UnregisterFunctionRequest
         {
             FunctionName = name,
         };
 
-        return RunAsync(client, UnregisterFunctionPath, request, output, stdout, stderr, cancellationToken: cancellationToken);
+        return RunAsync(
+            client, UnregisterFunctionPath, request, output, stdout, stderr, cancellationToken, confirmedDestructive);
     }
 
     // The four list operations return different models; only ListFunctions names the trigger, so

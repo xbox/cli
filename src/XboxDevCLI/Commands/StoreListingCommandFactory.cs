@@ -51,8 +51,7 @@ internal static partial class StoreListingCommandFactory
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var language = new Option<string>("--language")
         {
-            Description = "The listing's language code, such as en-us, in any case. It must match the listing's code "
-                + "exactly: en doesn't read an en-us listing.",
+            Description = "The listing's language code, such as en-us. Must match exactly: en doesn't read en-us.",
             HelpName = "code",
             Required = true,
         };
@@ -74,26 +73,17 @@ internal static partial class StoreListingCommandFactory
             GetAsync(result, game, language, seller, baseUrl, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "The Store listing of the game chosen by --store-id or --title-id, in the language chosen by "
-                + "--language, for the seller selected by --seller-id, XBOX_SELLER_ID, or 'context set'.",
-            Output: "The listing's title (the product name), language, Store ID, description, and features (the product "
-                + "features), a feature a line. --output json writes a JSON object with storeId, language, title, "
-                + "description, and features. Text that isn't set is an empty string, or an empty features array, and "
-                + "stderr names it.",
+            Details:
+                "Reads the listing as it is in Partner Center now. The Microsoft Store shows it only after you publish " +
+                "a submission.",
+            Output:
+                "The listing's title (the product name), language, Store ID, description, and features, a feature a " +
+                "line. --output json writes its storeId, language, title, description, and features. Text that isn't " +
+                "set is empty, and stderr names it.",
             Examples:
             [
-                "xbox store-listing get --store-id 9N0000000000 --language en-us",
-                "xbox store-listing get --title-id 1234ABCD --language fr-fr --seller-id 1234567",
-            ],
-            LearnMore:
-            [
-                "Reads the listing on the game's Main branch as it is in Partner Center now, which the Microsoft Store shows "
-                    + "only after you publish a submission.",
-                "Fails (HTTP 404) when the game has no Store listing in that language.",
-                "Fails (HTTP 422) for a game that doesn't use Partner Center's modular publishing.",
-                "Fails (HTTP 502) when Partner Center doesn't support the language code.",
-                "If you belong to several sellers, Partner Center reads the game from the seller you last selected there, "
-                    + "whatever --seller-id says.",
+                new("Get a game's English listing", "xbox store-listing get --store-id 9N0000000000 --language en-us"),
+                new("Get its French listing, finding the game by its XBOX title ID", "xbox store-listing get --title-id 1234ABCD --language fr-fr"),
             ],
             Terminal: ListingView));
     }

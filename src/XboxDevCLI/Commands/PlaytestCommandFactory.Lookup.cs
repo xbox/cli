@@ -11,11 +11,7 @@ namespace XboxDevCLI.Commands;
 
 internal static partial class PlaytestCommandFactory
 {
-    private const string PlaytestDescription = "The playtest's ID or name, as shown by 'xbox playtest list'.";
-
-    private const string PlaytestNameHelp =
-        "Select a playtest by its ID or by its whole name, ignoring case. When more than one of the game's "
-        + "playtests has that name, the command lists them and fails without changing anything; pass the ID instead.";
+    private const string PlaytestDescription = "Playtest ID or name, as playtest list shows it.";
 
     // Anything that parses as a GUID is an ID; anything else is a name.
     private static bool IsPlaytestName(string value) => !Guid.TryParse(value.Trim(), out _);

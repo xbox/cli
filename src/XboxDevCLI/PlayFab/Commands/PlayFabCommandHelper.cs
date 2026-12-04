@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using XboxDevCLI.CommandLine;
@@ -115,8 +116,15 @@ internal static class PlayFabCommandHelper
     /// Writes a successful response to <paramref name="stdout"/> in the format
     /// <paramref name="output"/> asks for. See <see cref="ResultWriter"/>.
     /// </summary>
-    internal static void WriteResponse(string response, OutputOptions output, TextWriter stdout, TextWriter stderr) =>
+    internal static void WriteResponse(string response, OutputOptions output, TextWriter stdout, TextWriter stderr)
+    {
+        if (!output.IsJson)
+        {
+            ResultWriter.SetApart(stderr);
+        }
+
         ResultWriter.Write(response, output, stdout, stderr);
+    }
 
     /// <summary>
     /// Testable action core: serializes <paramref name="request"/> and routes it through
@@ -179,36 +187,26 @@ internal static class PlayFabCommandHelper
         new(name) { Description = description };
 
     internal static Option<string> PlayFabIdRequired(
-        string description = "Unique PlayFab assigned ID of the user to operate on.") =>
+        string description = "The player's PlayFab ID (master player account ID).") =>
         RequiredOption("--playfab-id", description);
-
-    /// <summary>
-    /// Creates an option that takes one value each time it's repeated, as in
-    /// <c>--key A --key B</c>. Values are never split, so one can hold a comma.
-    /// </summary>
-    internal static Option<string[]> RepeatableOption(
-        string name, string helpName, string description, bool required = false)
-    {
-        var option = new Option<string[]>(name)
-        {
-            Description = description,
-            HelpName = helpName,
-            Required = required,
-            AllowMultipleArgumentsPerToken = false,
-        };
-        option.Validators.Add(result => OptionValues.RequireNonBlankValues(result, name));
-        return option;
-    }
 
     #endregion
 
     #region Option-value parsing helpers
 
     /// <summary>
-    /// Trims each value of a <see cref="RepeatableOption"/>, keeping their order.
+    /// Trims each value of a <see cref="OptionValues.RepeatableOption"/>, keeping their order.
     /// </summary>
     internal static List<string> TrimValues(IEnumerable<string>? values) =>
         values?.Select(value => value.Trim()).ToList() ?? [];
+
+    /// <summary>
+    /// The keys a delete removes, as its question names them: <c>key "MyKey"</c>, or <c>2 keys</c>.
+    /// </summary>
+    internal static string KeysToDelete(IReadOnlyList<string> keys) =>
+        keys.Count == 1
+            ? $"key \"{keys[0]}\""
+            : string.Create(CultureInfo.InvariantCulture, $"{keys.Count} keys");
 
     /// <summary>
     /// Parses an optional enum option value (case-insensitive). Returns <c>true</c> with a

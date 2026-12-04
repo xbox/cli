@@ -1485,7 +1485,7 @@ public class XboxPartnerApiClientTests
             publishErrors,
             CancellationToken.None);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, publishExitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, publishExitCode);
         Assert.Empty(publishOutput.ToString());
         Assert.Contains(expectedError, publishErrors.ToString(), StringComparison.Ordinal);
     }
@@ -1765,7 +1765,7 @@ public class XboxPartnerApiClientTests
             stderr,
             CancellationToken.None);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, exitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, exitCode);
         Assert.Empty(stdout.ToString());
         string errors = stderr.ToString();
         Assert.StartsWith(
@@ -1785,7 +1785,7 @@ public class XboxPartnerApiClientTests
 
         Assert.Contains(
             "global title storage files",
-            metadata.SafetyDetails,
+            metadata.Details,
             StringComparison.Ordinal);
     }
 

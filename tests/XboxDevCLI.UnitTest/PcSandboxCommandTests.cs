@@ -155,10 +155,38 @@ public class PcSandboxCommandTests
         var request = Assert.Single(fake.Service.Requests);
         Assert.Equal("/xboxpartner/v1/xboxlive/account", request.RequestUri!.AbsolutePath);
         Assert.Equal("1234567", Assert.Single(request.Headers["X-DeveloperAccountId"]));
-        Assert.Contains("Sandbox number 2 is sandbox ABCDEF.2.", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("Switching this PC from RETAIL to ABCDEF.2 restarts", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches("✓ Sandbox +RETAIL → ABCDEF.2 +Sandbox number 2", result.Stderr);
+        Assert.Contains("Switch this PC to ABCDEF.2?", result.Stderr, StringComparison.Ordinal);
         Assert.Equal(["/set", "ABCDEF.2"], Assert.Single(fake.SwitchRuns).Arguments);
         Assert.Equal("""{"sandbox":"ABCDEF.2","previousSandbox":"RETAIL"}""", result.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task Terminal_SetNumberShowsTheSandboxAndWhatTheSwitchAffects()
+    {
+        var fake = new FakePc(PcSandbox.Retail)
+        {
+            IsInteractive = true,
+            Answer = "n",
+            Service = new(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"moniker":"abcdef"}""") }),
+            Terminal = new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100),
+        };
+
+        var result = await fake.InvokeAsync("pc", "sandbox", "set", "2", "--seller-id", "1234567");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(fake.SwitchRuns);
+        Assert.Equal(
+            """
+            ✓ Sandbox     RETAIL → ABCDEF.2           Sandbox number 2
+            ! Affects     Every user and game on this PC
+            ! Restarts    XBOX services               XblAuthManager · GamingServices · DiagTrack
+            ! Reopens     Microsoft Store · XBOX app  If they're open
+
+            ? Confirm     Switch this PC to ABCDEF.2?  [y/N] ✗ Confirm     Canceled
+
+            """.ReplaceLineEndings(),
+            result.Stderr);
     }
 
     [Fact]
@@ -321,7 +349,10 @@ public class PcSandboxCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["/set", "XDKS.1"], Assert.Single(fake.SwitchRuns).Arguments);
-        Assert.Contains("This PC already uses XDKS.1. Switching again restarts", result.Stderr, StringComparison.Ordinal);
+        Assert.Matches(
+            "✓ Sandbox +XDKS.1 +Already in use; switching again can fix sign-in that still uses the previous sandbox",
+            result.Stderr);
+        Assert.Matches("! Restarts +XBOX services", result.Stderr);
         Assert.Contains("Switch this PC to XDKS.1 again?", result.Stderr, StringComparison.Ordinal);
         Assert.Equal("""{"sandbox":"XDKS.1","previousSandbox":"XDKS.1"}""", result.Stdout.Trim());
     }
@@ -338,10 +369,8 @@ public class PcSandboxCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(fake.SwitchRuns);
-        Assert.Contains("restarts XBOX services (XblAuthManager, GamingServices, and DiagTrack)", result.Stderr, StringComparison.Ordinal);
-        Assert.Equal(
-            mentionsApps,
-            result.Stderr.Contains("reopens the Microsoft Store and XBOX app", StringComparison.Ordinal));
+        Assert.Matches("! Restarts +XBOX services +XblAuthManager · GamingServices · DiagTrack", result.Stderr);
+        Assert.Equal(mentionsApps, result.Stderr.Contains("! Reopens", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -381,6 +410,17 @@ public class PcSandboxCommandTests
         Assert.Empty(fake.SwitchRuns);
         Assert.Empty(result.Stdout);
         Assert.EndsWith("? Confirm     Switch this PC to XDKS.1?   [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Set_Confirm_StillSaysWhatTheSwitchAffects()
+    {
+        var result = await new FakePc(PcSandbox.Retail).InvokeAsync("pc", "sandbox", "set", "XDKS.1", "--confirm");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Matches(
+            "! Affects .*\n! Restarts .*\n! Reopens .*\n✓ Confirm +Switch this PC to XDKS.1\\? +--confirm\n",
+            result.Stderr.ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -543,8 +583,10 @@ public class PcSandboxCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
             """
-            · Current     RETAIL                      This PC's sandbox
-                          Switching this PC from RETAIL to XDKS.1 restarts XBOX services (XblAuthManager, GamingServices, and DiagTrack). It affects every user and game on this PC.
+            ✓ Sandbox     RETAIL → XDKS.1
+            ! Affects     Every user and game on this PC
+            ! Restarts    XBOX services               XblAuthManager · GamingServices · DiagTrack
+
             ? Confirm     Switch this PC to XDKS.1?   [y/N] · Switching   RETAIL → XDKS.1             Usually takes 15-30 seconds
                           Approve the administrator prompt if Windows shows one.
               Current Sandbox: RETAIL
@@ -602,12 +644,14 @@ public class PcSandboxCommandTests
             Assert.Equal(0, await parsed.InvokeAsync(new() { Output = output, Error = error }));
             Assert.Contains("EXPERIMENTAL" + Environment.NewLine, output.ToString());
             Assert.Empty(error.ToString());
-            if (path is "sandbox set" or "sandbox launch-apps")
+            var unwrapped = string.Join(' ', output.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (path is "sandbox set")
             {
-                var unwrapped = string.Join(' ', output.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                Assert.Contains(
-                    "Changes this PC, such as its XBOX sandbox or XBOX apps. Does not modify remote state.",
-                    unwrapped);
+                Assert.Contains("Restarts XBOX services", unwrapped);
+            }
+            else if (path is "sandbox launch-apps")
+            {
+                Assert.Contains("Closes and reopens the Microsoft Store and XBOX app", unwrapped);
             }
         }
     }
@@ -733,6 +777,9 @@ public class PcSandboxCommandTests
         public FakeAuthenticationService Auth { get; init; } =
             new(FakeAuthenticationService.CreateToken(tenantId: "test-tenant"));
 
+        /// <summary>The terminal the output is laid out for: a pipe, so long notes don't wrap, unless a test sets one.</summary>
+        public TerminalCapabilities Terminal { get; init; } = TerminalCapabilities.Redirected;
+
         public async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(params string[] args)
         {
             using var httpClient = new HttpClient(Service);
@@ -743,8 +790,7 @@ public class PcSandboxCommandTests
             var oldError = Console.Error;
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            // Laid out as a pipe would be, so long notes don't wrap.
-            using var terminal = TerminalStream.Simulate(TerminalCapabilities.Redirected);
+            using var terminal = TerminalStream.Simulate(Terminal);
             try
             {
                 Console.SetOut(stdout);

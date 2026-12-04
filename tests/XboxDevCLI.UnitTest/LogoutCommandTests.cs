@@ -2,10 +2,11 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Identity.Client;
 using Moq;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Terminal;
 using Xunit;
@@ -26,7 +27,7 @@ public class LogoutCommandTests
         var (exitCode, stdout, stderr) = await RunLogoutAsync(mockAuth.Object);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal($"✓ Signed out  dev@example.com{Environment.NewLine}", stdout);
+        Assert.Equal($"● Signed out  dev@example.com{Environment.NewLine}", stdout);
         Assert.Empty(stderr);
     }
 
@@ -57,8 +58,47 @@ public class LogoutCommandTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            $"✓ Signed out  dev@nodpublishers.com · test@nodpublishers.com  2 accounts{Environment.NewLine}",
+            $"● Signed out  dev@nodpublishers.com · test@nodpublishers.com  2 accounts{Environment.NewLine}",
             stdout);
+    }
+
+    [Fact]
+    public async Task LogoutCommand_WithoutUsernames_CountsTheAccounts()
+    {
+        var mockAuth = CreateMockAuthService();
+        mockAuth
+            .Setup(auth => auth.LogoutAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LogoutResult(1, Array.Empty<string>()));
+
+        var (exitCode, stdout, _) = await RunLogoutAsync(mockAuth.Object);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal($"● Signed out  1 account{Environment.NewLine}", stdout);
+    }
+
+    [Fact]
+    public async Task LoginCommand_NamesTheAccountSignedIn()
+    {
+        var expires = new DateTimeOffset(2026, 12, 4, 14, 30, 0, TimeSpan.Zero);
+        var mockAuth = CreateMockAuthService();
+        mockAuth
+            .Setup(auth => auth.LoginAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AuthenticationResult(
+                "access-token",
+                false,
+                "user",
+                expires,
+                expires,
+                "tenant",
+                FakeAuthenticationService.CreateAccount(),
+                "id-token",
+                ["api://test/.default"],
+                Guid.NewGuid()));
+
+        var (exitCode, stdout, _) = await RunAsync(LoginCommandFactory.Create(_ => mockAuth.Object), "login");
+
+        Assert.Equal(0, exitCode);
+        Assert.StartsWith("● Signed in   dev@nodpublishers.com", stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -76,7 +116,10 @@ public class LogoutCommandTests
         Assert.Equal($"✗ Error       Logout failed: simulated failure{Environment.NewLine}", stderr);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunLogoutAsync(AuthenticationService authService)
+    private static Task<(int ExitCode, string Stdout, string Stderr)> RunLogoutAsync(AuthenticationService authService) =>
+        RunAsync(LogoutCommandFactory.Create(_ => authService), "logout");
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(Command command, string name)
     {
         var originalOut = Console.Out;
         var originalError = Console.Error;
@@ -88,8 +131,8 @@ public class LogoutCommandTests
 
         try
         {
-            var rootCommand = CreateRootCommand(LogoutCommandFactory.Create(_ => authService));
-            var exitCode = await rootCommand.Parse("logout").InvokeAsync();
+            var rootCommand = CreateRootCommand(command);
+            var exitCode = await rootCommand.Parse(name).InvokeAsync();
             return (exitCode, outWriter.ToString(), errorWriter.ToString());
         }
         finally
@@ -99,7 +142,7 @@ public class LogoutCommandTests
         }
     }
 
-    private static RootCommand CreateRootCommand(Command logoutCommand)
+    private static RootCommand CreateRootCommand(Command command)
     {
         var rootCommand = new RootCommand("XBOX Dev CLI");
         rootCommand.Options.Add(Program.ClientIdOption);
@@ -110,22 +153,14 @@ public class LogoutCommandTests
         rootCommand.Options.Add(Program.DataOnlyOption);
         rootCommand.Options.Add(Program.VerboseOption);
         rootCommand.Options.Add(Program.ConfirmOption);
-        rootCommand.Subcommands.Add(logoutCommand);
+        rootCommand.Options.Add(TerminalPrompt.NoInputOption);
+        rootCommand.Subcommands.Add(command);
         CommandErrorBoundary.Install(rootCommand);
         return rootCommand;
     }
 
     private static Mock<AuthenticationService> CreateMockAuthService()
     {
-        return new Mock<AuthenticationService>(CreateAuthConfig()) { CallBase = false };
+        return new Mock<AuthenticationService>(TestSettings.SignIn()) { CallBase = false };
     }
-
-    private static IConfiguration CreateAuthConfig() => new ConfigurationBuilder()
-        .AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001",
-            ["AzureAd:TenantId"] = "organizations",
-            ["AzureAd:Scopes"] = "openid",
-        })
-        .Build();
 }

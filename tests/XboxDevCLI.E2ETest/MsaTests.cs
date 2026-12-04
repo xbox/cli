@@ -140,8 +140,8 @@ public class MsaTests
 
         result.CheckServiceError(403);
         result.Check(
-            result.Stderr.Contains("You don't belong to that seller.", StringComparison.Ordinal),
-            "Expected the explanation that you don't belong to the seller.");
+            result.Stderr.Contains($"Your account can't use seller {Settings.OtherSellerId}.", StringComparison.Ordinal),
+            "Expected the explanation that your account can't use the seller.");
     }
 
     [MsaFact]

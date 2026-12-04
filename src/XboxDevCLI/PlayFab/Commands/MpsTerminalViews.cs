@@ -32,7 +32,7 @@ internal static class MpsTerminalViews
         // title
         ["/MultiplayerServer/EnableMultiplayerServersForTitle"] = new(
             TerminalView.Outcome(
-                _ => StatusRow.Done("Enabled", Subject("Multiplayer servers")),
+                _ => StatusRow.Outcome("Enabled", "Multiplayer servers"),
                 context => [StatusRow.Field("Status", TerminalValues.Text(context.Payload, nameof(EnableMultiplayerServersForTitleResponse.Status)))]),
             "Says that multiplayer servers were enabled, and the title's status, such as Initializing."),
         ["/MultiplayerServer/GetTitleEnabledForMultiplayerServersStatus"] = new(
@@ -51,8 +51,7 @@ internal static class MpsTerminalViews
                 TerminalColumn.Of("BUILD ID", nameof(BuildSummary.BuildId), 36),
                 new TerminalColumn("REGIONS", build => Regions(build, nameof(BuildSummary.RegionConfigurations)), 30),
                 new TerminalColumn("CREATED", build => TerminalValues.Time(build, nameof(BuildSummary.CreationTime)), 24)),
-            "A row per build, with its name, ID, regions, and when it was created. " +
-            "--output json also includes SkipToken."),
+            "A row per build, with its name, ID, regions, and when it was created."),
         ["/MultiplayerServer/UpdateBuildName"] = new(
             Changed("Renamed", "Build"),
             "Says that the build was renamed. --output json writes the response, an empty object."),
@@ -72,8 +71,7 @@ internal static class MpsTerminalViews
                 TerminalColumn.Of("NAME", nameof(BuildAliasDetailsResponse.AliasName), 32),
                 TerminalColumn.Of("ALIAS ID", nameof(BuildAliasDetailsResponse.AliasId), 36),
                 new TerminalColumn("BUILDS", alias => TerminalValues.Count(AliasBuilds(alias).Count(), "build"), 10)),
-            "A row per build alias, with its name, ID, and how many builds it selects. " +
-            "--output json also includes SkipToken."),
+            "A row per build alias, with its name, ID, and how many builds it selects."),
         ["/MultiplayerServer/CreateBuildAlias"] = new(
             AliasChanged("Created"),
             "The created alias's name and ID, and a row per build it selects."),
@@ -108,8 +106,7 @@ internal static class MpsTerminalViews
                 TerminalColumn.Of("REGION", nameof(MultiplayerServerSummary.Region), 20),
                 new TerminalColumn("PLAYERS", server => Players(server, nameof(MultiplayerServerSummary.ConnectedPlayers)), 12),
                 TerminalColumn.Of("SESSION ID", nameof(MultiplayerServerSummary.SessionId), 36)),
-            "A row per server, with its ID, state, region, connected players, and session ID. " +
-            "--output json also includes SkipToken."),
+            "A row per server, with its ID, state, region, connected players, and session ID."),
         ["/MultiplayerServer/ListArchivedMultiplayerServers"] = new(
             TerminalView.Collection(
                 nameof(ListMultiplayerServersResponse.MultiplayerServerSummaries),
@@ -118,13 +115,12 @@ internal static class MpsTerminalViews
                 TerminalColumn.Of("STATE", nameof(MultiplayerServerSummary.State), 14),
                 TerminalColumn.Of("REGION", nameof(MultiplayerServerSummary.Region), 20),
                 new TerminalColumn("LAST CHANGE", server => TerminalValues.Time(server, nameof(MultiplayerServerSummary.LastStateTransitionTime)), 24)),
-            "A row per archived server, with its ID, state, region, and when its state last changed. " +
-            "--output json also includes SkipToken."),
+            "A row per archived server, with its ID, state, region, and when its state last changed."),
         ["/MultiplayerServer/RequestMultiplayerServer"] = new(
             TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Requested",
-                    TerminalValues.Text(context.Payload, nameof(RequestMultiplayerServerResponse.ServerId)).In(StyleNames.GridValueSubject),
+                    TerminalValues.Text(context.Payload, nameof(RequestMultiplayerServerResponse.ServerId)),
                     Line.Join(
                     [
                         TerminalValues.Text(context.Payload, nameof(RequestMultiplayerServerResponse.State)),
@@ -146,7 +142,7 @@ internal static class MpsTerminalViews
         // asset
         ["/MultiplayerServer/ListAssetSummaries"] = new(
             TableList("/MultiplayerServer/ListAssetSummaries", "asset"),
-            "A row per asset, with its file name. --output json also includes SkipToken."),
+            "A row per asset, with its file name."),
         ["/MultiplayerServer/DeleteAsset"] = new(
             Changed("Deleted", "Asset"),
             "Says that the asset was deleted. --output json writes the response, an empty object."),
@@ -160,10 +156,9 @@ internal static class MpsTerminalViews
         // certificate
         ["/MultiplayerServer/ListCertificateSummaries"] = new(
             TableList("/MultiplayerServer/ListCertificateSummaries", "certificate"),
-            "A row per certificate, with its name and thumbprint. " +
-            "--output json also includes SkipToken."),
+            "A row per certificate, with its name and thumbprint."),
         ["/MultiplayerServer/UploadCertificate"] = new(
-            Changed("Uploaded", "Certificate"),
+            TerminalView.Outcome(_ => StatusRow.Uploaded("Certificate")),
             "Says that the certificate was uploaded. --output json writes the response, an empty object."),
         ["/MultiplayerServer/DeleteCertificate"] = new(
             Changed("Deleted", "Certificate"),
@@ -177,10 +172,9 @@ internal static class MpsTerminalViews
                 TerminalColumn.Of("NAME", nameof(SecretSummary.Name), 40),
                 TerminalColumn.Of("VERSION", nameof(SecretSummary.Version), 12),
                 new TerminalColumn("EXPIRES", secret => TerminalValues.Time(secret, nameof(SecretSummary.ExpirationDate)), 24)),
-            "A row per secret, with its name, version, and when it expires. " +
-            "--output json also includes SkipToken."),
+            "A row per secret, with its name, version, and when it expires."),
         ["/MultiplayerServer/UploadSecret"] = new(
-            Changed("Uploaded", "Secret"),
+            TerminalView.Outcome(_ => StatusRow.Uploaded("Secret")),
             "Says that the secret was uploaded. --output json writes the response, an empty object."),
         ["/MultiplayerServer/DeleteSecret"] = new(
             Changed("Deleted", "Secret"),
@@ -189,10 +183,10 @@ internal static class MpsTerminalViews
         // container-image
         ["/MultiplayerServer/ListContainerImages"] = new(
             TableList("/MultiplayerServer/ListContainerImages", "image"),
-            "A row per container image. --output json also includes SkipToken."),
+            "A row per container image."),
         ["/MultiplayerServer/ListContainerImageTags"] = new(
             TableList("/MultiplayerServer/ListContainerImageTags", "tag"),
-            "A row per tag of the image. --output json also includes SkipToken."),
+            "A row per tag of the image."),
         ["/MultiplayerServer/UntagContainerImage"] = new(
             Changed("Untagged", "Container image"),
             "Says that the tag was removed from the image. --output json writes the response, an empty object."),
@@ -206,9 +200,9 @@ internal static class MpsTerminalViews
             "The registry's DNS name and username. The password shows as ********; --output json writes it."),
         ["/MultiplayerServer/RolloverContainerRegistryCredentials"] = new(
             TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Rolled over",
-                    TerminalValues.Text(context.Payload, nameof(RolloverContainerRegistryCredentialsResponse.DnsName)).In(StyleNames.GridValueSubject)),
+                    TerminalValues.Text(context.Payload, nameof(RolloverContainerRegistryCredentialsResponse.DnsName))),
                 context => RegistryFields(context.Payload, dnsName: false, RolloverPasswordDetail)),
             "The registry's DNS name and its new username. The new password shows as ********; " +
             "'xbox playfab mps container-registry credentials get --output json' writes it, without rolling over again."),
@@ -238,9 +232,9 @@ internal static class MpsTerminalViews
             "A row per quota change request, with its ID, description, and review status."),
         ["/MultiplayerServer/CreateTitleMultiplayerServersQuotaChange"] = new(
             TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Requested",
-                    TerminalValues.Text(context.Payload, nameof(CreateTitleMultiplayerServersQuotaChangeResponse.RequestId)).In(StyleNames.GridValueSubject),
+                    TerminalValues.Text(context.Payload, nameof(CreateTitleMultiplayerServersQuotaChangeResponse.RequestId)),
                     Bool(context.Payload, nameof(CreateTitleMultiplayerServersQuotaChangeResponse.WasApproved)) ? "Approved" : "Pending review")),
             "The request's ID, and whether it was approved or is pending review."),
 
@@ -255,14 +249,14 @@ internal static class MpsTerminalViews
         // virtual-machine
         ["/MultiplayerServer/ListVirtualMachineSummaries"] = new(
             TableList("/MultiplayerServer/ListVirtualMachineSummaries", "virtual machine"),
-            "A row per VM, with its ID, state, and health. --output json also includes SkipToken."),
+            "A row per VM, with its ID, state, and health."),
 
         // remote-user / remote-login
         ["/MultiplayerServer/CreateRemoteUser"] = new(
             TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Created",
-                    TerminalValues.Text(context.Payload, nameof(CreateRemoteUserResponse.Username)).In(StyleNames.GridValueSubject)),
+                    TerminalValues.Text(context.Payload, nameof(CreateRemoteUserResponse.Username))),
                 context =>
                 [
                     // The service returns the password only here, so it's shown rather than masked.
@@ -283,9 +277,9 @@ internal static class MpsTerminalViews
         // party
         ["/Party/RequestPartyService"] = new(
             TerminalView.Outcome(
-                context => StatusRow.Done(
+                context => StatusRow.Outcome(
                     "Requested",
-                    TerminalValues.Text(context.Payload, nameof(RequestPartyServiceResponse.PartyId)).In(StyleNames.GridValueSubject)),
+                    TerminalValues.Text(context.Payload, nameof(RequestPartyServiceResponse.PartyId))),
                 context => [StatusRow.Field("Invitation ID", TerminalValues.Text(context.Payload, nameof(RequestPartyServiceResponse.InvitationId)))]),
             "The party's ID and invitation ID. --output json also includes the party's serialized network descriptor."),
     };
@@ -296,9 +290,9 @@ internal static class MpsTerminalViews
     /// </summary>
     internal static MpsOutput BuildCreated { get; } = new(
         TerminalView.Outcome(
-            context => StatusRow.Done(
+            context => StatusRow.Outcome(
                 "Created",
-                TerminalValues.Text(context.Payload, nameof(CreateBuildWithManagedContainerResponse.BuildName)).In(StyleNames.GridValueSubject)),
+                TerminalValues.Text(context.Payload, nameof(CreateBuildWithManagedContainerResponse.BuildName))),
             context => BuildFields(context.Payload, name: false)),
         "The created build's name, ID, platform, VM size, regions, and when it was created.");
 
@@ -307,17 +301,17 @@ internal static class MpsTerminalViews
     /// <c>AssetName</c> and <c>Status</c>.
     /// </summary>
     internal static MpsOutput AssetUploaded { get; } = new(
-        TerminalView.Outcome(context => StatusRow.Done("Uploaded", TerminalValues.Text(context.Payload, "AssetName").In(StyleNames.GridValueSubject))),
+        TerminalView.Outcome(context => StatusRow.Uploaded(TerminalValues.Text(context.Payload, "AssetName"))),
         "The asset's name once it's uploaded. --output json writes a JSON object with AssetName and Status.");
 
-    /// <summary>A change whose response is empty, named by what it changed, as in <c>✓ Deleted   Build</c>.</summary>
+    /// <summary>A change whose response is empty, named by what it changed, as in <c>● Deleted   Build</c>.</summary>
     private static TerminalView Changed(string verb, string what) =>
-        TerminalView.Outcome(_ => StatusRow.Done(verb, Subject(what)));
+        TerminalView.Outcome(_ => StatusRow.Outcome(verb, what));
 
     private static TerminalView AliasChanged(string verb) => TerminalView.Outcome(
-        context => StatusRow.Done(
+        context => StatusRow.Outcome(
             verb,
-            TerminalValues.Text(context.Payload, nameof(BuildAliasDetailsResponse.AliasName)).In(StyleNames.GridValueSubject)),
+            TerminalValues.Text(context.Payload, nameof(BuildAliasDetailsResponse.AliasName))),
         context => AliasFields(context.Payload, name: false));
 
     private static TerminalView AssetUrl(string label, string fileName) => TerminalView.Rows(context =>
@@ -495,8 +489,6 @@ internal static class MpsTerminalViews
         TerminalValues.Count(
             TerminalValues.Read(server, property) is { ValueKind: JsonValueKind.Array } players ? players.GetArrayLength() : 0,
             "player");
-
-    private static Line Subject(string text) => Line.Styled(text, StyleNames.GridValueSubject);
 
     /// <summary>The value at <paramref name="property"/>, formatted, or <c>null</c> when it's missing.</summary>
     private static Line? Optional(JsonElement element, string property, Func<JsonElement, Line>? format = null) =>

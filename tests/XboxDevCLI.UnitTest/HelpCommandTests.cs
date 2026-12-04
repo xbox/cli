@@ -29,7 +29,7 @@ public class HelpCommandTests
         Assert.Empty(flag.Stderr);
         Assert.Empty(command.Stderr);
         Assert.Equal(flag.Stdout, command.Stdout);
-        Assert.Contains("or - to read UTF-8 from stdin until EOF", NormalizeWhitespace(flag.Stdout));
+        Assert.Contains("or - for stdin", NormalizeWhitespace(flag.Stdout));
     }
 
     [Theory]
@@ -50,7 +50,7 @@ public class HelpCommandTests
         Assert.DoesNotContain(oldOption, flag.Stdout, StringComparison.Ordinal);
         if (path == "xbl config save")
         {
-            Assert.Contains("Repeat --file", NormalizeWhitespace(flag.Stdout), StringComparison.Ordinal);
+            Assert.Contains("Repeat for more", NormalizeWhitespace(flag.Stdout), StringComparison.Ordinal);
         }
     }
 
@@ -123,7 +123,7 @@ public class HelpCommandTests
             groupWriter.ToString(),
             StringComparison.Ordinal);
         Assert.Contains(
-            "\u001b[1mINHERITED FLAGS\u001b[0m",
+            "\u001b[1mLEARN MORE\u001b[0m",
             groupWriter.ToString(),
             StringComparison.Ordinal);
     }
@@ -212,16 +212,16 @@ public class HelpCommandTests
         var expectedDescriptionColumn = auth.IndexOf("Authenticate", StringComparison.Ordinal);
         Assert.Equal(
             expectedDescriptionColumn,
-            feedback.IndexOf("Open a CLI", StringComparison.Ordinal));
+            feedback.IndexOf("Draft a bug", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
-            output.IndexOf("Format output", StringComparison.Ordinal));
+            output.IndexOf("Output format", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
-            telemetry.IndexOf("Disable anonymous", StringComparison.Ordinal));
+            telemetry.IndexOf("Send no telemetry", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
-            verbose.IndexOf("Write diagnostic", StringComparison.Ordinal));
+            verbose.IndexOf("Write diagnostics", StringComparison.Ordinal));
         Assert.Equal(
             expectedDescriptionColumn,
             help.IndexOf("Show help", StringComparison.Ordinal));
@@ -240,21 +240,13 @@ public class HelpCommandTests
     }
 
     [Fact]
-    public async Task GroupHelp_AlignsCommandAndFlagDescriptionsToOneColumn()
+    public async Task GroupHelp_ListsNoInheritedFlags()
     {
         var result = await InvokeAsync(["help", "playfab"]);
-        var lines = result.Stdout.Split(Environment.NewLine);
 
-        var api = Assert.Single(
-            lines,
-            line => line.StartsWith("  api:", StringComparison.Ordinal));
-        var output = Assert.Single(
-            lines,
-            line => line.StartsWith("  -o, --output", StringComparison.Ordinal));
-
-        Assert.Equal(
-            api.IndexOf("Call any PlayFab API", StringComparison.Ordinal),
-            output.IndexOf("Format output", StringComparison.Ordinal));
+        Assert.Contains("AVAILABLE COMMANDS", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("INHERITED FLAGS", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--output", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -271,8 +263,8 @@ public class HelpCommandTests
             line => line.StartsWith("  --client-id", StringComparison.Ordinal));
 
         Assert.Equal(
-            entityId.IndexOf("The entity's ID", StringComparison.Ordinal),
-            clientId.IndexOf("Override the Microsoft Entra", StringComparison.Ordinal));
+            entityId.IndexOf("Entity ID", StringComparison.Ordinal),
+            clientId.IndexOf("Microsoft Entra client ID", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -291,7 +283,7 @@ public class HelpCommandTests
         var output = writer.ToString();
         Assert.Contains("  auth:", output, StringComparison.Ordinal);
         Assert.Contains("  --disable-telemetry", output, StringComparison.Ordinal);
-        Assert.Contains("    Disable anonymous telemetry", output, StringComparison.Ordinal);
+        Assert.Contains("    Send no telemetry", output, StringComparison.Ordinal);
         Assert.Contains("  -o, --output <format>", output, StringComparison.Ordinal);
         Assert.Contains("ADDITIONAL COMMANDS", output, StringComparison.Ordinal);
         Assert.Contains("completion:", output, StringComparison.Ordinal);
@@ -320,10 +312,8 @@ public class HelpCommandTests
             width: 60);
 
         var output = writer.ToString();
-        Assert.Contains("TABLE OUTPUT", output, StringComparison.Ordinal);
-        Assert.Contains("Columns may change between releases", output, StringComparison.Ordinal);
-        Assert.Contains("stable shape.", output, StringComparison.Ordinal);
-        var tableStart = output.IndexOf("TABLE OUTPUT", StringComparison.Ordinal);
+        Assert.Contains("Table columns:", output, StringComparison.Ordinal);
+        var tableStart = output.IndexOf("OUTPUT", StringComparison.Ordinal);
         var tableEnd = output.IndexOf("LEARN MORE", tableStart, StringComparison.Ordinal);
         var tableOutput = output[tableStart..tableEnd];
         Assert.All(
@@ -400,10 +390,8 @@ public class HelpCommandTests
         Assert.Contains("login:", expectedOutput, StringComparison.Ordinal);
         Assert.Contains("logout:", expectedOutput, StringComparison.Ordinal);
         Assert.Contains("status:", expectedOutput, StringComparison.Ordinal);
-        Assert.Contains("INHERITED FLAGS", expectedOutput, StringComparison.Ordinal);
-        Assert.Contains("-h, --help", expectedOutput, StringComparison.Ordinal);
-        // Group Help lists only the flags every command takes; the sign-in flags are in each
-        // auth command's own Help, and auth never calls PlayFab for a title or uses saved context.
+        // Group Help lists no inherited flags; they're in each auth command's own Help.
+        Assert.DoesNotContain("INHERITED FLAGS", expectedOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("--client-id", expectedOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("--playfab-title-id", expectedOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("--profile", expectedOutput, StringComparison.Ordinal);
@@ -800,70 +788,81 @@ public class HelpCommandTests
         Assert.All(descriptionLines, line => Assert.True(
             line.Length <= width,
             $"Description line exceeded {width} columns: '{line}'"));
-        Assert.Contains("linked Steam", string.Join(' ', descriptionLines), StringComparison.Ordinal);
+        Assert.True(descriptionLines.Length > 1, "The description should wrap onto more than one line.");
+        Assert.Contains("from their PlayFab ID", string.Join(' ', descriptionLines.Select(line => line.Trim())), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task LeafHelp_DescribesSafetyFromTheApiPathNotTheCommandName()
+    /// <summary>
+    /// The shared <c>--confirm</c> is listed on every <c>playfab</c> command that reads it, and on
+    /// no other. The ones listed here read it in their own code rather than only through a Delete
+    /// or Shutdown path, so their metadata has to say so.
+    /// </summary>
+    [Theory]
+    [InlineData("playfab mps build delete", true)]
+    [InlineData("playfab economy inventory operation execute", true)]
+    [InlineData("playfab api-policy set", true)]
+    [InlineData("playfab api", true)]
+    [InlineData("playfab file delete", true)]
+    [InlineData("playfab title-data delete", true)]
+    [InlineData("playfab player-data delete", true)]
+    [InlineData("playfab service-principal revoke", true)]
+    [InlineData("playfab mps title status", false)]
+    [InlineData("playfab mps title enable", false)]
+    public async Task LeafHelp_ListsConfirmOnlyWhereTheCommandReadsIt(string path, bool listed)
     {
-        var destructive = await InvokeAsync(["playfab", "mps", "build", "delete", "--help"]);
-        var readOnly = await InvokeAsync(["playfab", "mps", "title", "status", "--help"]);
-        var mutating = await InvokeAsync(["playfab", "mps", "title", "enable", "--help"]);
+        var help = await InvokeAsync([.. path.Split(' '), "--help"]);
 
-        Assert.Contains("SAFETY", destructive.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Destructive and irreversible", destructive.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--confirm", destructive.Stdout, StringComparison.Ordinal);
+        Assert.Equal(listed, help.Stdout.Contains("--confirm", StringComparison.Ordinal));
+        Assert.DoesNotContain("SAFETY", help.Stdout, StringComparison.Ordinal);
+    }
 
-        // "status" reads like a mutation-free verb and "enable" like a mutation, but the
-        // classification must come from GetTitleEnabledFor.../EnableMultiplayerServers..., not
-        // from the friendly name.
-        Assert.Contains("Read-only.", readOnly.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Mutates production title state", mutating.Stdout, StringComparison.Ordinal);
+    /// <summary>A command that writes the same text whatever <c>--output</c> is doesn't list it.</summary>
+    [Theory]
+    [InlineData("info", false)]
+    [InlineData("completion", false)]
+    [InlineData("auth login", false)]
+    [InlineData("auth status", true)]
+    public async Task LeafHelp_ListsOutputOnlyWhereItChangesWhatTheCommandWrites(string path, bool listed)
+    {
+        var help = await InvokeAsync([.. path.Split(' '), "--help"]);
+
+        Assert.Equal(listed, help.Stdout.Contains("-o, --output", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task XboxPartnerLeafHelp_UsesExplicitNonPlayFabSafety()
+    public async Task XboxPartnerLeafHelp_DescribesItsInputsAndCallsNoPlayFabApi()
     {
         var gameList = await InvokeAsync(["game", "list", "--help"]);
         var gameGet = await InvokeAsync(["game", "get", "--help"]);
         var sellerList = await InvokeAsync(["seller", "list", "--help"]);
 
-        Assert.Contains("Read-only. Does not modify remote state.", sellerList.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Read-only. Does not modify remote state.", gameList.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Read-only. Does not modify remote state.", gameGet.Stdout, StringComparison.Ordinal);
-        Assert.Contains("All games belonging to the seller", gameList.Stdout, StringComparison.Ordinal);
-        Assert.Contains("At least one of title-id, --store-id, or --keyword", gameGet.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--keyword cannot be combined", gameGet.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--keyword", gameGet.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--store-id", gameGet.Stdout, StringComparison.Ordinal);
         Assert.Contains("[title-id]", gameGet.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--title-id", gameGet.Stdout, StringComparison.Ordinal);
         Assert.Contains("--details", gameList.Stdout, StringComparison.Ordinal);
         Assert.Contains("-d", gameGet.Stdout, StringComparison.Ordinal);
-        Assert.Contains("sellers associated with the signed-in", sellerList.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("Calls the PlayFab API", sellerList.Stdout, StringComparison.Ordinal);
+        Assert.Contains("sellers the signed-in developer belongs to", sellerList.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("PlayFab API", sellerList.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ContextLeafHelp_UsesExplicitLocalSafety()
+    public async Task ContextLeafHelp_DescribesLocalCommands()
     {
         var get = await InvokeAsync(["context", "get", "--help"]);
         var set = await InvokeAsync(["context", "set", "--help"]);
         var unset = await InvokeAsync(["context", "unset", "--help"]);
-        var normalizedGet = NormalizeWhitespace(get.Stdout);
         var normalizedSet = NormalizeWhitespace(set.Stdout);
 
-        // Context is local state: no command reaches PlayFab, the gateway, or anything else.
-        Assert.Contains("Read-only. Does not modify remote state.", get.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Makes no network request.", normalizedGet, StringComparison.Ordinal);
-        Assert.Contains("Changes local CLI state only.", set.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Makes no network request", normalizedSet, StringComparison.Ordinal);
-        Assert.Contains("Changes local CLI state only.", unset.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("Calls the PlayFab API", set.Stdout, StringComparison.Ordinal);
+        // Context is local state: 'set' doesn't check a value with the service, and says so.
+        Assert.Contains("without checking it with the service", normalizedSet, StringComparison.Ordinal);
+        Assert.DoesNotContain("PlayFab API", set.Stdout, StringComparison.Ordinal);
 
         // Like 'git config set', the key and value are positional, so 'set' takes no --seller-id,
         // and its Help says where to find the keys it can save.
         Assert.Contains("xbox context set <key> <value> [flags]", set.Stdout, StringComparison.Ordinal);
         Assert.Contains("$ xbox context set seller-id 1234567", set.Stdout, StringComparison.Ordinal);
-        Assert.Contains("$ xbox context set playfab-title-id ABC12", set.Stdout, StringComparison.Ordinal);
+        Assert.Contains("$ xbox context set playfab-title-id ABC123 --profile test", set.Stdout, StringComparison.Ordinal);
         Assert.Contains("'xbox context key list' lists them", normalizedSet, StringComparison.Ordinal);
         Assert.DoesNotContain("--seller-id", set.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("$ xbox context set", get.Stdout, StringComparison.Ordinal);
@@ -925,29 +924,19 @@ public class HelpCommandTests
         string normalizedDocuments = NormalizeWhitespace(documents.Stdout);
 
         Assert.Equal(0, schemaList.ExitCode);
-        Assert.Contains(
-            "Default: omitted, which lists all types.",
-            normalizedSchemaList,
-            StringComparison.Ordinal);
+        Assert.Contains("instead of every type.", normalizedSchemaList, StringComparison.Ordinal);
         Assert.Contains("table", normalizedSchemaList, StringComparison.Ordinal);
         Assert.Equal(0, schemaDownload.ExitCode);
-        Assert.Contains(
-            "Default: omitted, which downloads every version.",
-            normalizedSchemaDownload,
-            StringComparison.Ordinal);
+        Assert.Contains("Default: every version.", normalizedSchemaDownload, StringComparison.Ordinal);
         Assert.Contains("--dest", normalizedSchemaDownload, StringComparison.Ordinal);
-        Assert.Contains("or - to write one XSD to stdout", normalizedSchemaDownload, StringComparison.Ordinal);
+        Assert.Contains("or - to write one to stdout", normalizedSchemaDownload, StringComparison.Ordinal);
 
         Assert.Equal(0, documents.ExitCode);
         Assert.Contains("--sandbox-id <id>", normalizedDocuments, StringComparison.Ordinal);
-        Assert.Contains("Default: sandbox.", normalizedDocuments, StringComparison.Ordinal);
-        Assert.Contains(
-            "'draft' (the working set) or 'published' (the live set).",
-            normalizedDocuments,
-            StringComparison.Ordinal);
+        Assert.Contains("sandbox (default)", normalizedDocuments, StringComparison.Ordinal);
         Assert.DoesNotContain("--live", normalizedDocuments, StringComparison.Ordinal);
-        Assert.Contains("Default: latest version.", normalizedDocuments, StringComparison.Ordinal);
-        Assert.Contains("Default: all documents.", normalizedDocuments, StringComparison.Ordinal);
+        Assert.Contains("Default: the latest.", normalizedDocuments, StringComparison.Ordinal);
+        Assert.Contains("Default: every document.", normalizedDocuments, StringComparison.Ordinal);
         Assert.Contains("table", normalizedDocuments, StringComparison.Ordinal);
     }
 
@@ -967,46 +956,35 @@ public class HelpCommandTests
 
         Assert.Equal(0, save.ExitCode);
         Assert.Contains("--sandbox-id <id>", normalizedSave, StringComparison.Ordinal);
-        Assert.Contains("Default: sandbox.", normalizedSave, StringComparison.Ordinal);
-        Assert.Contains(
-            "Default: false, which saves documents.",
-            normalizedSave,
-            StringComparison.Ordinal);
-        Assert.Contains("Default: the saved ETag.", normalizedSave, StringComparison.Ordinal);
+        Assert.Contains("sandbox (default)", normalizedSave, StringComparison.Ordinal);
+        Assert.Contains("Default: the ETag file config download saved.", normalizedSave, StringComparison.Ordinal);
         Assert.Contains("--force", normalizedSave, StringComparison.Ordinal);
         Assert.DoesNotContain("--overwrite", normalizedSave, StringComparison.Ordinal);
-        Assert.Contains("TABLE OUTPUT", normalizedSave, StringComparison.Ordinal);
+        Assert.Contains("Table columns:", normalizedSave, StringComparison.Ordinal);
 
         Assert.Equal(0, configurations.ExitCode);
         Assert.Contains("XBOX_TITLE_ID", normalizedConfigurations, StringComparison.Ordinal);
         Assert.Contains("whether each draft has changes", normalizedConfigurations, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("TABLE OUTPUT", normalizedConfigurations, StringComparison.Ordinal);
+        Assert.Contains("Table columns:", normalizedConfigurations, StringComparison.Ordinal);
 
         Assert.Equal(0, status.ExitCode);
         Assert.Contains("--sandbox-id <id>", normalizedStatus, StringComparison.Ordinal);
         Assert.Contains("--title-id", normalizedStatus, StringComparison.Ordinal);
         Assert.Contains("XBOX_TITLE_ID", normalizedStatus, StringComparison.Ordinal);
-        Assert.Contains("skips title context and lookup", normalizedStatus, StringComparison.Ordinal);
+        Assert.Contains("instead of --title-id", normalizedStatus, StringComparison.Ordinal);
         Assert.Contains("lastPublish", normalizedStatus, StringComparison.Ordinal);
-        Assert.Contains("TABLE OUTPUT", normalizedStatus, StringComparison.Ordinal);
+        Assert.Contains("Table columns:", normalizedStatus, StringComparison.Ordinal);
         Assert.DoesNotContain("--user-id", normalizedStatus, StringComparison.Ordinal);
         Assert.DoesNotContain("--user-email", normalizedStatus, StringComparison.Ordinal);
 
         Assert.Equal(0, publish.ExitCode);
-        Assert.Contains(
-            "Default: false, which starts publishing.",
-            normalizedPublish,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "Default: its latest working version.",
-            normalizedPublish,
-            StringComparison.Ordinal);
+        Assert.Contains("Default: the latest.", normalizedPublish, StringComparison.Ordinal);
         Assert.DoesNotContain("--source-view", normalizedPublish, StringComparison.Ordinal);
         Assert.Contains("--sandbox-id <id>", normalizedPublish, StringComparison.Ordinal);
         Assert.Contains("--source-sandbox-id <id>", normalizedPublish, StringComparison.Ordinal);
         Assert.DoesNotContain("--from", normalizedPublish, StringComparison.Ordinal);
         Assert.DoesNotContain("--to", normalizedPublish, StringComparison.Ordinal);
-        Assert.Contains("TABLE OUTPUT", normalizedPublish, StringComparison.Ordinal);
+        Assert.Contains("Table columns:", normalizedPublish, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1038,37 +1016,29 @@ public class HelpCommandTests
                 [' ', '\r', '\n', '\t'],
                 StringSplitOptions.RemoveEmptyEntries));
 
-        Assert.Contains("SAFETY", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains(
-            "Batches containing Delete operations require --confirm.",
-            normalizedOutput,
-            StringComparison.Ordinal);
+        Assert.Contains("Delete operation", normalizedOutput, StringComparison.Ordinal);
+        Assert.Contains("only with --confirm", normalizedOutput, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// Commands that once said nothing about their effect. Each mutates a production title and
-    /// each said nothing about it, because no metadata had ever been attached.
+    /// Commands that once said nothing about their effect, because no metadata had ever been
+    /// attached. Each changes a production title, and its Help names the operation that does it.
     /// </summary>
     [Theory]
     [InlineData("playfab title-data set", "/Admin/SetTitleData")]
     [InlineData("playfab group member add", "/Group/AddMembers")]
     [InlineData("playfab api-policy set", "/Admin/UpdatePolicy")]
     [InlineData("playfab player-data delete", "/Admin/UpdateUserData")]
-    [InlineData("playfab cloudscript function unregister", "/CloudScript/UnregisterFunction")]
+    [InlineData("playfab cloudscript function register", "/CloudScript/RegisterHttpFunction")]
     [InlineData("playfab file upload", "/File/InitiateFileUploads")]
     [InlineData("playfab mps build create", "/MultiplayerServer/CreateBuildWithManagedContainer")]
-    public async Task MutatingLeafHelp_NamesItsEffectAndItsApiPath(
+    public async Task MutatingLeafHelp_NamesItsApiPath(
         string commandPath,
         string expectedApiPath)
     {
         var result = await InvokeAsync([.. commandPath.Split(' '), "--help"]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("SAFETY", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains(
-            "Mutates production title state",
-            result.Stdout,
-            StringComparison.Ordinal);
         Assert.Contains("LEARN MORE", result.Stdout, StringComparison.Ordinal);
 
         // Accepts either LEARN MORE shape: one path shares the lead-in's line, several are listed
@@ -1090,12 +1060,12 @@ public class HelpCommandTests
         var several = await InvokeAsync(["playfab", "player-data", "get", "--help"]);
 
         Assert.Contains(
-            "Calls the PlayFab API: /File/GetFiles",
+            "PlayFab API: /File/GetFiles",
             single.Stdout,
             StringComparison.Ordinal);
 
         var lines = several.Stdout.Split(Environment.NewLine);
-        Assert.Contains("  Calls one or more of these PlayFab APIs:", lines);
+        Assert.Contains("  PlayFab APIs:", lines);
         Assert.Contains("    /Admin/GetUserData", lines);
         Assert.Contains("    /Admin/GetUserPublisherInternalData", lines);
 
@@ -1108,15 +1078,15 @@ public class HelpCommandTests
     }
 
     /// <summary>
-    /// A command that curates no scope or output prose renders no SCOPE or OUTPUT section, but
-    /// still renders SAFETY, which is derived from its effect. Asserted against a synthetic
-    /// command so that adding prose to a real command can't break it.
+    /// A command with no output prose, table, paging, or exit codes renders no OUTPUT or EXIT
+    /// CODES section, and its classification renders nothing. Asserted against a synthetic command
+    /// so that adding prose to a real command can't break it.
     /// </summary>
     [Fact]
     public void LeafHelp_OmitsSectionsThatHaveNoContent()
     {
         var rootCommand = new RootCommand("Test root");
-        var command = new Command("bare", "A command with only a safety classification");
+        var command = new Command("bare", "A command with only a classification");
         command.WithMetadata(new CommandMetadata(Safety: CommandSafety.ReadOnly));
         rootCommand.Subcommands.Add(command);
         using var writer = new StringWriter();
@@ -1124,27 +1094,10 @@ public class HelpCommandTests
         CommandHelpWriter.Write(writer, rootCommand, command, CliIdentity.CommandName);
 
         var help = writer.ToString();
-        Assert.DoesNotContain("SCOPE", help, StringComparison.Ordinal);
         Assert.DoesNotContain("OUTPUT", help, StringComparison.Ordinal);
-        Assert.Contains("SAFETY", help, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// The renderer must still omit SAFETY for a command carrying no classification — it is the
-    /// behaviour that keeps Help from inventing a claim. Every shipped command now records one,
-    /// so this is asserted against a synthetic command rather than a real gap in the surface.
-    /// </summary>
-    [Fact]
-    public void LeafHelp_OmitsSafetyWhenTheCommandRecordsNoClassification()
-    {
-        var rootCommand = new RootCommand("Test root");
-        var command = new Command("unclassified", "A command with no metadata at all");
-        rootCommand.Subcommands.Add(command);
-        using var writer = new StringWriter();
-
-        CommandHelpWriter.Write(writer, rootCommand, command, CliIdentity.CommandName);
-
-        Assert.DoesNotContain("SAFETY", writer.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("EXIT CODES", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("SAFETY", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("Read-only", help, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1155,11 +1108,10 @@ public class HelpCommandTests
     [Fact]
     public async Task ApiHelp_ExamplesCallRealReadOnlyOperations()
     {
-        // The path is supplied by the caller, so SAFETY states that the effect depends on it
-        // rather than omitting the section.
+        // The path is supplied by the caller, so Help says the effect depends on it.
         var help = await InvokeAsync(["playfab", "api", "--help"]);
         Assert.Equal(0, help.ExitCode);
-        Assert.Contains("Depends on the API path supplied.", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Operations whose names don't start with Get, List, or Search change something", NormalizeWhitespace(help.Stdout), StringComparison.Ordinal);
         Assert.Contains("OUTPUT", help.Stdout, StringComparison.Ordinal);
 
         var api = Program.BuildRootCommand().Subcommands
@@ -1171,8 +1123,8 @@ public class HelpCommandTests
 
         foreach (var example in examples)
         {
-            Assert.Contains($"$ {example}", help.Stdout, StringComparison.Ordinal);
-            var path = example.Split(' ')[3];
+            Assert.Contains($"$ {example.Command}", help.Stdout, StringComparison.Ordinal);
+            var path = example.Command.Split(' ')[3];
             Assert.Contains(PlayFabApiMetadata.AllEndpoints, endpoint => endpoint.Path == path);
             Assert.True(DestructiveOperations.IsReadOnly(path), $"{path} isn't read-only");
         }
@@ -1212,24 +1164,23 @@ public class HelpCommandTests
         var learnMore = narrow.ToString().Split(Environment.NewLine)
             .SkipWhile(line => line != "LEARN MORE")
             .TakeWhile(line => line.Length > 0)
-            .Where(line => !line.Contains(ProjectLinks.Documentation, StringComparison.Ordinal));
+            .Where(line => !line.Contains("Read the documentation at", StringComparison.Ordinal));
         Assert.All(learnMore, line => Assert.True(
             line.Length <= 80,
             $"LEARN MORE line exceeded 80 columns: '{line}'"));
     }
 
     [Fact]
-    public async Task LeafHelp_RendersCuratedScopeExamplesAndOutput()
+    public async Task LeafHelp_RendersCuratedExamplesAndOutput()
     {
         var result = await InvokeAsync(
             ["playfab", "economy", "inventory", "collection", "list", "--help"]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("SCOPE", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("EXAMPLES", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("OUTPUT", result.Stdout, StringComparison.Ordinal);
         Assert.Contains(
-            "Calls the PlayFab API: /Inventory/GetInventoryCollectionIds",
+            "PlayFab API: /Inventory/GetInventoryCollectionIds",
             result.Stdout,
             StringComparison.Ordinal);
     }
@@ -1240,17 +1191,11 @@ public class HelpCommandTests
         var result = await InvokeAsync(["sandbox", "list", "--help"]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("SCOPE", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("SAFETY", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("EXAMPLES", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("OUTPUT", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("TABLE OUTPUT", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("GLOBAL", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--output json writes a JSON object with a sandboxes array", NormalizeWhitespace(result.Stdout), StringComparison.Ordinal);
-        Assert.Contains(
-            "xbox sandbox list --output table",
-            result.Stdout,
-            StringComparison.Ordinal);
+        Assert.Contains("Table columns: SANDBOX, TYPE, GLOBAL.", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("sandboxes array", NormalizeWhitespace(result.Stdout), StringComparison.Ordinal);
+        Assert.Contains("--output table", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("/xboxpartner/", result.Stdout, StringComparison.Ordinal);
     }
 
@@ -1265,7 +1210,7 @@ public class HelpCommandTests
         var result = await InvokeAsync(["test-account", "batch", verb, "--help"]);
 
         Assert.Equal(0, result.ExitCode);
-        foreach (string section in new[] { "SCOPE", "SAFETY", "EXAMPLES", "OUTPUT", "TABLE OUTPUT" })
+        foreach (string section in new[] { "EXAMPLES", "OUTPUT", "Table columns:" })
         {
             Assert.Contains(section, result.Stdout, StringComparison.Ordinal);
         }
@@ -1284,11 +1229,7 @@ public class HelpCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("--include-sandboxes", help, StringComparison.Ordinal);
         Assert.Contains("SANDBOXES", help, StringComparison.Ordinal);
-        Assert.Contains(
-            "without --limit it lists at most the newest 10 matching batches.",
-            help,
-            StringComparison.Ordinal);
-        Assert.Contains("Reads the list a page at a time", help, StringComparison.Ordinal);
+        Assert.Contains("Without --limit, only the newest 10.", help, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1318,6 +1259,33 @@ public class HelpCommandTests
         Assert.DoesNotContain("/xboxpartner/", optionHelp.Stdout, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A command's Help says what it does, how to call it, and what comes back. What doesn't fit
+    /// in 500 words belongs on the command's page of the docs.
+    /// </summary>
+    [Fact]
+    public void LeafHelp_StaysWithin500Words()
+    {
+        var root = Program.BuildRootCommand();
+        var tooLong = Leaves(root)
+            .Select(command =>
+            {
+                using var writer = new StringWriter();
+                CommandHelpWriter.Write(writer, root, command, CliIdentity.CommandName);
+                var words = writer.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                return (Path: string.Join(' ', CommandPath.Resolve(root, command)), Words: words);
+            })
+            .Where(entry => entry.Words > 500)
+            .Select(entry => $"xbox {entry.Path}: {entry.Words} words")
+            .ToArray();
+
+        Assert.Empty(tooLong);
+
+        static IEnumerable<Command> Leaves(Command command) =>
+            command.Subcommands.Where(subcommand => !subcommand.Hidden).SelectMany(subcommand =>
+                subcommand.Subcommands.Any(child => !child.Hidden) ? Leaves(subcommand) : [subcommand]);
+    }
+
     [Fact]
     public async Task LeafHelp_SectionsAppearInTheDocumentedOrder()
     {
@@ -1326,7 +1294,7 @@ public class HelpCommandTests
 
         string[] expectedOrder =
         [
-            "DESCRIPTION", "USAGE", "SCOPE", "OPTIONS", "SAFETY", "EXAMPLES", "OUTPUT", "LEARN MORE",
+            "DESCRIPTION", "USAGE", "OPTIONS", "INHERITED FLAGS", "EXAMPLES", "OUTPUT", "LEARN MORE",
         ];
 
         var lines = result.Stdout.Split(Environment.NewLine);
@@ -1338,6 +1306,40 @@ public class HelpCommandTests
 
         Assert.DoesNotContain(-1, positions);
         Assert.Equal(positions.OrderBy(position => position), positions);
+    }
+
+    /// <summary>
+    /// Exit codes are listed after OUTPUT, one per row, and examples with a caption show it as a
+    /// comment above the command. Asserted against a synthetic command so a real command's codes
+    /// can change without breaking it.
+    /// </summary>
+    [Fact]
+    public void LeafHelp_ListsExitCodesAfterOutputAndCaptionsExamples()
+    {
+        var rootCommand = new RootCommand("Test root");
+        var command = new Command("probe", "Probe something");
+        command.WithMetadata(new CommandMetadata(
+            Details: "Changes nothing.",
+            Output: "The probe's result.",
+            Examples:
+            [
+                new("Probe once", "xbox probe"),
+                new("Probe twice", "xbox probe --twice"),
+            ],
+            ExitCodes: [new(0, "Probed."), new(3, "Sent, but the outcome is unknown.")]));
+        rootCommand.Subcommands.Add(command);
+        using var writer = new StringWriter();
+
+        CommandHelpWriter.Write(writer, rootCommand, command, CliIdentity.CommandName);
+
+        var help = writer.ToString();
+        var nl = Environment.NewLine;
+        Assert.Contains($"DESCRIPTION{nl}  Probe something{nl}{nl}  Changes nothing.{nl}", help, StringComparison.Ordinal);
+        Assert.Contains($"  # Probe once{nl}  $ xbox probe{nl}{nl}  # Probe twice{nl}  $ xbox probe --twice{nl}", help, StringComparison.Ordinal);
+        Assert.Contains($"EXIT CODES{nl}  0  Probed.{nl}  3  Sent, but the outcome is unknown.{nl}", help, StringComparison.Ordinal);
+        Assert.True(
+            help.IndexOf("OUTPUT", StringComparison.Ordinal) < help.IndexOf("EXIT CODES", StringComparison.Ordinal)
+            && help.IndexOf("EXIT CODES", StringComparison.Ordinal) < help.IndexOf("LEARN MORE", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1371,8 +1373,7 @@ public class HelpCommandTests
 
         Assert.DoesNotContain("--data-only", root.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--confirm", root.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--data-only", playFabGroup.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--confirm", playFabGroup.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--data-only", playFabGroup.Stdout, StringComparison.Ordinal);
         Assert.Contains("--data-only", playFabScoped.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--data-only", outsidePlayFab.Stdout, StringComparison.Ordinal);
     }
@@ -1380,15 +1381,15 @@ public class HelpCommandTests
     /// <summary>
     /// An inherited option is listed only where it does something: the title for commands that
     /// call PlayFab for a title, the sign-in overrides for commands that sign in, and
-    /// <c>--profile</c> for commands that use saved context. A group lists what its commands use.
+    /// <c>--profile</c> for commands that use saved context. A group lists none of them.
     /// </summary>
     [Theory]
     [InlineData("xbl config list", "--client-id --profile", "--playfab-title-id")]
-    [InlineData("xbl", "--output", "--client-id --profile --playfab-title-id")]
+    [InlineData("xbl", "", "--output --client-id --profile --playfab-title-id")]
     [InlineData("playfab title-data get", "--client-id --profile --playfab-title-id", "")]
     [InlineData("playfab service-principal list", "--client-id", "--playfab-title-id --profile")]
     [InlineData("auth status", "--client-id --tenant-id --scopes", "--playfab-title-id --profile")]
-    [InlineData("info", "--output", "--client-id --tenant-id --scopes --playfab-title-id --profile")]
+    [InlineData("info", "", "--output --client-id --tenant-id --scopes --playfab-title-id --profile")]
     [InlineData("context get", "--profile", "--playfab-title-id")]
     public async Task Help_ListsInheritedOptionsOnlyWhereTheyApply(string path, string shown, string hidden)
     {

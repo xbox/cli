@@ -17,9 +17,9 @@ The command needs a PlayFab title, except for studio APIs (`/Studio/*`), which a
 scoped to one. See [Context](../context.md).
 
 What the command changes depends on the path. Operations whose names start with `Get`,
-`List`, or `Search` only read. `Delete*` and `Shutdown*` operations ask first in a
-terminal, and need `--confirm` (`--yes`, `-y`) elsewhere. See
-[Safety and destructive operations](../../safety.md).
+`List`, or `Search` only read. `Delete*` and `Shutdown*` operations, and the others listed in
+[What asks first](../../safety.md#what-asks-first), ask first in a terminal, and need
+`--confirm` (`--yes`, `-y`) elsewhere.
 
 ## Arguments and options
 
@@ -53,8 +53,8 @@ This works in every shell. Use it in place of `--body` in
 [Windows PowerShell 5.1](../../playfab-api.md#windows-powershell-51).
 
 Stdin supplies one request body, read to the end of input, not one request per line.
-With `--body-file -`, `Delete*` and `Shutdown*` operations need `--confirm` even in a
-terminal, because stdin can't answer the prompt.
+With `--body-file -`, the operations that ask first need `--confirm` even in a terminal,
+because stdin can't answer the prompt.
 
 ## Running from Git Bash on Windows
 

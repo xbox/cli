@@ -31,6 +31,8 @@ namespace XboxDevCLI.Commands;
 /// </remarks>
 internal static class PcCommandFactory
 {
+    private static readonly string[] RestartedServiceNames = ["XblAuthManager", "GamingServices", "DiagTrack"];
+
     private const string RestartedServices =
         "XBOX services (XblAuthManager, GamingServices, and DiagTrack)";
 
@@ -62,31 +64,15 @@ internal static class PcCommandFactory
         return pc.Requires(CommandRequirement.Configuration).Calls(ServiceEndpoints.None);
     }
 
-    private static string ToolLocationNote =>
-        $"Runs {PcSandbox.ToolFileName}, the PC Sandbox Switcher from the GDK and the XBOX services " +
-        $"development tools, found through {PcSandbox.ToolPathConfigurationKey}, next to the CLI, " +
-        "or on PATH.";
-
     private static Command CreateGetCommand(PcSandboxDependencies dependencies)
     {
         var command = new Command("get", "Get the XBOX sandbox this PC uses");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
-            Scope: "This PC. Windows only.",
-            Output: "The sandbox this PC uses, RETAIL when no development sandbox is set. --output json " +
-                "writes a JSON object with 'sandbox'. Table output has a SANDBOX column.",
+            Output: "The sandbox this PC uses, RETAIL when no development sandbox is set. --output json writes sandbox.",
             Examples:
             [
-                "xbox pc sandbox get",
-                "xbox pc sandbox get --output table",
-            ],
-            LearnMore:
-            [
-                $"Same as '{PcSandbox.ToolFileName} /get'. Asks Gaming Services, the XBOX " +
-                    "component installed from the Microsoft Store, which sandbox is in use. Needs " +
-                    "no sign-in or elevation.",
-                ToolLocationNote,
-                $"Troubleshooting: {PcSandbox.TroubleshootingUrl}",
+                new("Show this PC's sandbox", "xbox pc sandbox get"),
             ],
             Table: SandboxGetTableView,
             Terminal: TerminalView.Rows(context =>
@@ -107,8 +93,8 @@ internal static class PcCommandFactory
     {
         var sandboxArgument = new Argument<string>("sandbox-id")
         {
-            Description = "Sandbox to switch this PC to, such as ABCDEF.1, or RETAIL to switch back. " +
-                "A sandbox number, such as 1, selects that sandbox in the seller's account.",
+            Description = "Sandbox ID, such as ABCDEF.1; RETAIL to switch back; or a sandbox number, " +
+                "such as 1, in the seller's account.",
         };
         sandboxArgument.Validators.Add(result =>
         {
@@ -127,14 +113,14 @@ internal static class PcCommandFactory
         // Only a number needs the seller, sign-in, and the service; a sandbox ID goes straight to the tool.
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption()
             .AsContextValue(ContextEndpoint.XboxPartner, IsNumber);
-        seller.Description = "Partner Center seller whose sandbox a sandbox number selects. Not used with a sandbox ID.";
+        seller.Description = "Seller whose sandbox a sandbox number selects. Not used with a sandbox ID.";
         var confirm = new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm switching this PC's sandbox without prompting.",
+            Description = "Switch without asking first.",
         };
         var noApps = new Option<bool>("--no-apps")
         {
-            Description = "Don't reopen the Microsoft Store and XBOX app. Same as the tool's /noApps.",
+            Description = "Don't reopen the Microsoft Store and XBOX app.",
         };
         var command = new Command("set", "Switch this PC to an XBOX sandbox")
         {
@@ -147,32 +133,19 @@ internal static class PcCommandFactory
             .CallsWhen(IsNumber, ServiceEndpoints.XboxPartner);
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.MachineState,
-            Scope: "This PC, for every user and game. Windows only.",
-            Output: "The sandbox this PC switched to, and the one it used before. --output json writes a " +
-                "JSON object with 'sandbox' and 'previousSandbox'. Steps, the confirmation, and " +
-                $"{PcSandbox.ToolFileName} output go to stderr. Table output has SANDBOX and " +
-                "PREVIOUS SANDBOX columns.",
-            SafetyDetails: $"Restarts {RestartedServices}, reopens the Microsoft Store and XBOX " +
-                "app if they are open, and shows a UAC prompt. Requires --confirm (--yes, -y) or " +
-                "terminal confirmation.",
+            Details: $"Restarts {RestartedServices}, reopens the Microsoft Store and XBOX app if they're " +
+                "open, and shows a User Account Control (UAC) prompt for administrator rights. Affects " +
+                "every user and game on this PC.",
+            Output: "The sandbox this PC switched to, and the one it used before. --output json writes sandbox " +
+                $"and previousSandbox. {PcSandbox.ToolFileName}'s output goes to stderr.",
             Examples:
             [
-                "xbox pc sandbox set ABCDEF.1 --confirm",
-                "xbox pc sandbox set 1 --seller-id 1234567 --confirm",
-                "xbox pc sandbox set RETAIL --confirm",
-                "xbox pc sandbox set ABCDEF.1 --confirm --no-apps",
+                new("Switch this PC to a development sandbox", "xbox pc sandbox set ABCDEF.1"),
+                new("Switch to sandbox number 1 of a seller", "xbox pc sandbox set 1 --seller-id 1234567"),
+                new("Switch back to RETAIL", "xbox pc sandbox set RETAIL"),
+                new("Switch without reopening the Microsoft Store and XBOX app", "xbox pc sandbox set ABCDEF.1 --no-apps"),
             ],
-            LearnMore:
-            [
-                $"Same as '{PcSandbox.ToolFileName} /set <sandbox-id>', or '/retail' for RETAIL. " +
-                    "A sandbox number is resolved to its sandbox ID first.",
-                ToolLocationNote,
-                "A sandbox number from 0 to 999, without a leading zero, is joined to the seller's " +
-                    "account moniker, such as ABCDEF.1 for 1. Only a number needs sign-in and a seller.",
-                "Always switches, even to the current sandbox. Rerun it if sign-in uses the old sandbox.",
-                "Switch to RETAIL to update the XBOX app or Gaming Services from the Microsoft Store.",
-                $"Troubleshooting: {PcSandbox.TroubleshootingUrl}",
-            ],
+            LearnMore: [PcSandbox.TroubleshootingUrl],
             Table: SandboxSetTableView,
             Terminal: TerminalView.Rendered));
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
@@ -194,8 +167,8 @@ internal static class PcCommandFactory
 
     /// <summary>
     /// Joins a sandbox number to the seller's account moniker, as <c>sandbox get</c> does, or
-    /// explains why it couldn't and returns <see langword="null"/>. Writes the sandbox ID, since
-    /// the command changes the PC.
+    /// explains why it couldn't and returns <see langword="null"/>. The command's <c>Sandbox</c> row
+    /// shows the ID it resolved to.
     /// </summary>
     private static async Task<string?> ResolveNumberAsync(
         ParseResult parseResult,
@@ -210,7 +183,7 @@ internal static class PcCommandFactory
             async (client, baseUrl, sellerId) =>
             {
                 id = await SandboxCommandFactory.ResolveSandboxIdAsync(
-                    parseResult, number, forCreate: false, changes: true, client, baseUrl, sellerId, cancellationToken);
+                    parseResult, number, forCreate: false, changes: false, client, baseUrl, sellerId, cancellationToken);
                 return id is null ? 1 : 0;
             },
             cancellationToken,
@@ -226,21 +199,12 @@ internal static class PcCommandFactory
             "Reopen the Microsoft Store and XBOX app in this PC's sandbox");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.MachineState,
-            Scope: "This PC, for the signed-in Windows user. Windows only.",
-            Output: "The apps reopened, and the sandbox they opened in. --output json writes a JSON " +
-                "object with 'sandbox', the sandbox the apps opened in. The sandbox read first and " +
-                $"{PcSandbox.ToolFileName} output go to stderr. Table output has a SANDBOX column.",
-            SafetyDetails: "Closes and reopens the Microsoft Store and XBOX app, which interrupts " +
-                "anything running in them. Needs no elevation.",
+            Details: "Closes and reopens the Microsoft Store and XBOX app, which interrupts anything running in them.",
+            Output: "The apps reopened, and the sandbox they opened in. --output json writes sandbox. " +
+                $"{PcSandbox.ToolFileName}'s output goes to stderr.",
             Examples:
             [
-                "xbox pc sandbox launch-apps",
-            ],
-            LearnMore:
-            [
-                $"Same as '{PcSandbox.ToolFileName} /launchApps'. Use it after " +
-                    "'xbox pc sandbox set --no-apps'.",
-                ToolLocationNote,
+                new("Reopen the apps in this PC's sandbox", "xbox pc sandbox launch-apps"),
             ],
             Table: SandboxGetTableView,
             Terminal: TerminalView.Rendered));
@@ -317,7 +281,6 @@ internal static class PcCommandFactory
             }
 
             var log = StepLog.Start();
-            log.Write(StatusRow.Info("Current", previous, "This PC's sandbox"));
 
             // The resolver reports its own failures, so none reach the local-failure catch below.
             if (isNumber)
@@ -331,10 +294,16 @@ internal static class PcCommandFactory
             }
 
             var again = string.Equals(previous, target, StringComparison.OrdinalIgnoreCase);
-            if (!confirmed)
-            {
-                log.Note(DescribeSwitch(previous, target, again, noApps));
-            }
+            var subject = Line.Plain(target).In(StyleNames.GridValueSubject);
+            log.Write(StatusRow.Done(
+                "Sandbox",
+                again ? subject : Line.Range(previous, subject),
+                Line.Join(
+                [
+                    isNumber ? Line.Plain($"Sandbox number {number}") : null,
+                    again ? Line.Plain("Already in use; switching again can fix sign-in that still uses the previous sandbox") : null,
+                ])));
+            WriteConsequences(log, noApps);
 
             if (!await log.ConfirmAsync(
                     confirmed,
@@ -536,17 +505,16 @@ internal static class PcCommandFactory
         return false;
     }
 
-    private static string DescribeSwitch(string previous, string target, bool again, bool noApps)
+    /// <summary>What switching a PC's sandbox does beyond what its name says.</summary>
+    private static void WriteConsequences(StepLog log, bool noApps)
     {
-        var description = again
-            ? $"This PC already uses {target}. Switching again restarts {RestartedServices}, " +
-                "which can fix sign-in that still uses the previous sandbox."
-            : $"Switching this PC from {previous} to {target} restarts {RestartedServices}.";
-        description += noApps
-            ? " It affects every user and game on this PC."
-            : " It reopens the Microsoft Store and XBOX app if they are open, and affects every " +
-                "user and game on this PC.";
-        return description;
+        log.Write(StatusRow.Warning("Affects", "Every user and game on this PC"));
+        log.Write(StatusRow.Warning(
+            "Restarts", "XBOX services", Line.Join(RestartedServiceNames.Select(name => (Line?)Line.Plain(name)))));
+        if (!noApps)
+        {
+            log.Write(StatusRow.Warning("Reopens", Line.Join([Line.Plain("Microsoft Store"), Line.Plain("XBOX app")]), "If they're open"));
+        }
     }
 
     /// <summary>

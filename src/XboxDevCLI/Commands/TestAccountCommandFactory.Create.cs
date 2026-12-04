@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -57,58 +58,52 @@ internal static partial class TestAccountCommandFactory
 
     private static Command CreateCreateCommand()
     {
-        var sellerOption = new XdtsSellerOption();
+        var sellerOption = new XdtsSellerOption(announcedByCommand: true);
         var emailPrefixOption = CreateTextOption(
             "--email-prefix",
-            "Email prefix for the new accounts: the sandbox group, a hyphen, and a template, for example ABCD-tester.");
+            "The sandbox group, a hyphen, and a template, such as ABCD-tester.");
         emailPrefixOption.Required = true;
         var countOption = new Option<int>("--count")
         {
-            Description = "Number of test accounts to create. The service sets the maximum.",
+            Description = "Number of accounts to create.",
             Required = true,
         };
         countOption.Validators.Add(result => RequireAtLeast(result, "--count", 1));
         var sandboxOption = new Option<string[]>("--sandbox-id")
         {
-            Description = "Required. Sandbox the accounts can access. Repeat for more sandboxes.",
+            Description = "Sandbox the accounts can access. Repeat for more.",
             HelpName = "id",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
-        }.AsContextValue(ContextEndpoint.XboxPartner);
+        }.AsContextValue(ContextEndpoint.XboxPartner, announcedByCommand: true);
         sandboxOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--sandbox-id"));
         var passwordFileOption = new Option<string?>("--password-file")
         {
-            Description =
-                "File holding the account password, or - to read it from piped stdin. Without it, the CLI " +
-                "prompts in a terminal and never echoes the value.",
+            Description = "File holding the password, or - for piped stdin. Default: a prompt that doesn't echo.",
             HelpName = "path",
         };
         var securityAnswerFileOption = new Option<string?>("--security-answer-file")
         {
-            Description =
-                "File holding the security answer, or - to read it from piped stdin. Without it, the CLI " +
-                "prompts in a terminal and never echoes the value.",
+            Description = "File holding the security answer, or - for piped stdin. Default: a prompt that doesn't echo.",
             HelpName = "path",
         };
         var childCountOption = new Option<int?>("--child-count")
         {
-            Description =
-                "Total number of child accounts in the batch, all linked to the first account, not a " +
-                "number per account. The service sets the maximum.",
+            Description = "Child accounts in the whole batch, all linked to the first account.",
         };
         childCountOption.Validators.Add(result => RequireAtLeast(result, "--child-count", 0));
-        var firstNameOption = CreateTextOption("--first-name", "First name for the accounts. Defaults to Test.");
-        var lastNameOption = CreateTextOption("--last-name", "Last name for the accounts. Defaults to Account.");
+        var firstNameOption = CreateTextOption("--first-name", "The accounts' first name. Default: Test.");
+        var lastNameOption = CreateTextOption("--last-name", "The accounts' last name. Default: Account.");
         var securityQuestionOption = CreateTextOption(
             "--security-question",
-            "Security question for the accounts. Without it, a terminal offers a choice unless " +
-                $"--security-answer-file is supplied. Otherwise defaults to \"{DefaultSecurityQuestion}\".");
+            $"The accounts' security question. Default: chosen in a terminal, unless --security-answer-file is " +
+            $"passed; otherwise \"{DefaultSecurityQuestion}\".");
         var alternateEmailOption = CreateTextOption(
             "--alternate-email",
-            "Alternate email for the accounts. Defaults to your developer email.");
+            "The accounts' alternate email. Default: yours.");
         var accessExpirationOption = new Option<string?>("--access-expiration")
         {
-            Description = "Date the accounts' sandbox access expires, such as 2026-12-31. Defaults to three months from now.",
+            Description = "When the accounts' sandbox access expires, such as 2026-12-31. Default: three months from now.",
             HelpName = "date",
         };
         accessExpirationOption.Validators.Add(result =>
@@ -118,16 +113,11 @@ internal static partial class TestAccountCommandFactory
                 result.AddError("--access-expiration must be a date such as 2026-12-31 or an ISO 8601 date and time.");
             }
         });
-        var tagOption = new Option<string[]>("--tag")
-        {
-            Description = "Tag to store on the batch, shown as keywords in JSON output. Repeat for more tags.",
-            AllowMultipleArgumentsPerToken = false,
-        };
-        tagOption.Validators.Add(result => OptionValues.RequireNonBlankValues(result, "--tag"));
-        var localeOption = CreateTextOption("--locale", "Locale for the accounts. Defaults to en-US.");
+        var tagOption = OptionValues.RepeatableOption("--tag", "Tag to store on the batch, shown as keywords. Repeat for more.");
+        var localeOption = CreateTextOption("--locale", "The accounts' locale. Default: en-US.");
         var subscriptionOption = CreateTextOption(
             "--subscription",
-            "Subscription for the accounts: Silver or Gold. Defaults to Gold.");
+            "The accounts' subscription: Silver or Gold. Default: Gold.");
         subscriptionOption.CompletionSources.Add(Subscriptions);
         subscriptionOption.Validators.Add(result =>
         {
@@ -138,52 +128,33 @@ internal static partial class TestAccountCommandFactory
         });
         var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
         {
-            Description = "Confirm creating the test accounts without prompting.",
+            Description = "Create without asking first.",
         };
         var noWaitOption = new Option<bool>("--no-wait")
         {
-            Description = "Return as soon as the service accepts the job, without waiting for it.",
+            Description = "Return once the service accepts the job.",
         };
         var timeoutOption = CreateTimeoutOption();
 
-        var command = new Command("create", "Create a batch of XBOX test accounts and wait for its creation job");
+        var command = new Command("create", "Create a batch of XBOX test accounts, and wait for its creation job");
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Scope:
-                "Creates test accounts for --seller-id, XBOX_SELLER_ID, or the seller saved by 'context set'. " +
-                "With none of them, the service uses your only seller and refuses when you have more than one.",
+            Details: "The accounts count against the seller's test account limit until you delete the batch.",
             Output:
-                "The creation job's state and how many accounts it created, with its batch, job ID, progress, " +
-                "and error. --output json writes the job: batchId, jobId, state, total, succeeded, failed, " +
-                "errorCode, errorMessage, and progress. The job may still be running with --no-wait or when " +
-                "--timeout passes first. " +
-                "stdout is empty when the create was refused or never sent (exit 1), when the outcome is " +
-                "unknown (exit 3), and after Ctrl+C or a failed read while waiting (exit 4). --output table " +
-                "shows one row. Progress, recovery commands, and errors go to stderr.",
-            SafetyDetails:
-                "Creates test accounts that count against the seller's test account limit until the batch " +
-                "is deleted with 'xbox test-account batch delete'. Requires --confirm (--yes, -y) or " +
-                "terminal confirmation. The create is never retried, because it is not idempotent.",
-            LearnMore:
-            [
-                "When --security-question and --security-answer-file are omitted, a terminal offers a " +
-                "numbered choice before confirmation. Enter selects the default question. --confirm " +
-                "skips only confirmation, not the question or secret prompts.",
-                "The password and security answer are read from --password-file, --security-answer-file, " +
-                "piped stdin, or a prompt; never from an option value or an environment variable.",
-                TestAccountSecretReader.PasswordRequirements +
-                " The password and the security answer can't contain each other.",
-                "Waits up to 5 minutes by default, polling as the service's Retry-After asks. Exit codes: 0 " +
-                "succeeded or accepted with --no-wait; 1 nothing was created; 2 the job failed; 3 the " +
-                "outcome is unknown, so check before creating again; 4 the batch exists but the wait ended " +
-                "before the job stopped, so resume with the command on stderr.",
-            ],
+                "The job's state, IDs, progress, and accounts created. --output json writes its batchId, jobId, " +
+                "state, total, succeeded, failed, errorCode, errorMessage, and progress.",
             Examples:
             [
-                "xbox test-account batch create --email-prefix ABCD-tester --count 5 --sandbox-id ABCD.1 " +
-                    "--password-file ./password.txt --security-answer-file ./answer.txt --confirm",
-                "xbox test-account batch create --email-prefix ABCD-smoke --count 2 --sandbox-id ABCD.1 " +
-                    "--subscription Silver --tag smoke --no-wait",
+                new("Create five accounts, entering the password and security answer when asked", "xbox test-account batch create --email-prefix ABCD-tester --count 5 --sandbox-id ABCD.1 --seller-id 1234567"),
+                new("Create two accounts without asking, reading the secrets from files", "xbox test-account batch create --email-prefix ABCD-smoke --count 2 --sandbox-id ABCD.1 --password-file ./password.txt --security-answer-file ./answer.txt --seller-id 1234567 --confirm"),
+            ],
+            ExitCodes:
+            [
+                new(0, "Created, or accepted with --no-wait."),
+                new(1, "Not created: the request was rejected, or nothing was sent."),
+                new(2, "The job failed. Some accounts might exist; stderr gives a command to inspect the batch."),
+                new(3, "Sent, but the outcome is unknown. stderr gives a command to check it."),
+                new(4, "Started, but the wait ended before it finished. stderr gives a command to resume waiting."),
             ],
             Table: XboxPartnerCommandSupport.TestAccountJobView,
             Terminal: TestAccountTerminalViews.Job("Created")));
@@ -303,6 +274,7 @@ internal static partial class TestAccountCommandFactory
                 parseResult.GetValue(noWaitOption),
                 ReadTimeout(parseResult, timeoutOption),
                 dependencies,
+                ContextResolver.GetDeferredOrigin(parseResult, sandboxOption),
                 cancellationToken).ConfigureAwait(false);
         });
         return command;
@@ -359,12 +331,14 @@ internal static partial class TestAccountCommandFactory
         bool noWait,
         TimeSpan timeout,
         TestAccountCommandDependencies dependencies,
+        string? sandboxSource,
         CancellationToken cancellationToken) =>
         InvokeAsync(
             parseResult,
             sellerOption,
             (client, sellerId, token) => CreateAsync(
-                parseResult, client, sellerId, request, readSecrets, confirmed, noWait, timeout, dependencies, token),
+                parseResult, client, sellerId, request, readSecrets, confirmed, noWait, timeout, dependencies,
+                (sellerOption.GetSource(parseResult), sandboxSource), token),
             cancellationToken);
 
     private static async Task<int> CreateAsync(
@@ -377,6 +351,7 @@ internal static partial class TestAccountCommandFactory
         bool noWait,
         TimeSpan timeout,
         TestAccountCommandDependencies dependencies,
+        (string? Seller, string? Sandboxes) sources,
         CancellationToken cancellationToken)
     {
         var output = OutputOptions.From(parseResult);
@@ -386,7 +361,7 @@ internal static partial class TestAccountCommandFactory
         string emailPrefix = request.EmailPrefix;
         request.SellerId = sellerId;
         var log = Steps(stderr);
-        if (!await ConfirmCreateAsync(confirmed, dependencies, request, stderr, cancellationToken).ConfigureAwait(false))
+        if (!await ConfirmCreateAsync(confirmed, dependencies, request, stderr, cancellationToken, sources).ConfigureAwait(false))
         {
             return 1;
         }
@@ -409,6 +384,9 @@ internal static partial class TestAccountCommandFactory
         var recovery = new RecoveryCommands(parseResult, sellerId);
         DateTimeOffset requestStarted = dependencies.GetUtcNow();
         Program.WriteVerbose(verbose, () => "Creating a test account batch using the signed in Entra ID token");
+        var creating = Stopwatch.StartNew();
+        bool showsJob = XboxPartnerCommandSupport.ShowsJob(parseResult, noWait, stderr);
+        StatusRow? submitted = null;
         string? sentCorrelationId = null;
         TestAccountJobResult accepted;
         try
@@ -419,16 +397,21 @@ internal static partial class TestAccountCommandFactory
                 "Submit",
                 "Submitting test account creation job",
                 () => client.CreateTestAccountBatchAsync(request, cancellationToken, correlationId => sentCorrelationId = correlationId),
-                result => StatusRow.Done(
-                    "Submit",
-                    FormattableString.Invariant($"Batch {result.Job.BatchId}"),
-                    Line.Join(
-                    [
-                        Line.Plain($"Job {Clean(result.Job.JobId)}"),
-                        string.IsNullOrWhiteSpace(result.CorrelationId)
-                            ? null
-                            : Line.Plain($"Correlation ID {Clean(result.CorrelationId)}"),
-                    ])),
+                result =>
+                {
+                    submitted = StatusRow.Done(
+                        "Submit",
+                        FormattableString.Invariant($"Batch {result.Job.BatchId}"),
+                        Line.Join(
+                        [
+                            Line.Plain($"Job {Clean(result.Job.JobId)}"),
+                            string.IsNullOrWhiteSpace(result.CorrelationId)
+                                ? null
+                                : Line.Plain($"Correlation ID {Clean(result.CorrelationId)}"),
+                        ]));
+                    // A job that failed at once ends without the result of a create that succeeded.
+                    return showsJob || (!result.Job.IsRunning && !result.Job.IsSucceeded) ? submitted : null;
+                },
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception)).ConfigureAwait(false);
         }
         catch (Exception exception) when (sentCorrelationId is null)
@@ -493,12 +476,14 @@ internal static partial class TestAccountCommandFactory
         TestAccountJob job = accepted.Job;
         if (noWait || !job.IsRunning)
         {
-            return Finish(accepted, recovery, output, stdout, stderr, runningNote: null, afterSteps: true);
+            return Finish(
+                accepted, recovery, output, stdout, stderr, runningNote: null, afterSteps: true,
+                elapsed: job.IsRunning ? null : creating.Elapsed);
         }
 
         return await WaitAndFinishAsync(
             client, accepted, sellerId, timeout, recovery, output, verbose, dependencies, stdout, stderr,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, showsJob ? null : submitted, creating).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -555,53 +540,50 @@ internal static partial class TestAccountCommandFactory
         TestAccountCommandDependencies dependencies,
         CreateTestAccountBatchRequest request,
         TextWriter stderr,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (string? Seller, string? Sandboxes) sources = default)
     {
-        if (confirmed)
+        var log = Steps(stderr);
+        void Setting(string label, string? given, string serviceDefault, string? detail = null) =>
+            log.Write(given is null
+                ? StatusRow.Done(label, serviceDefault, Line.Join([Line.Plain(detail), Line.Plain("Service default")]))
+                : StatusRow.Done(label, given, detail is null ? null : Line.Plain(detail)));
+
+        log.Write(SellerRow(request.SellerId, sources.Seller));
+        log.Write(StatusRow.Done(
+            "Sandboxes",
+            Line.Join(request.Sandboxes.Select(sandbox => (Line?)Line.Plain(sandbox))),
+            sources.Sandboxes is { } source ? Line.Plain(source) : null));
+        log.Write(StatusRow.Done("Accounts", TerminalValues.Count(request.Count, "account"), $"Email prefix {request.EmailPrefix}"));
+        if (request.ChildCount is > 0 and int children)
         {
-            return true;
+            log.Write(StatusRow.Done("Children", TerminalValues.Count(children, "child account"), "Linked to the first account"));
         }
 
-        string children = request.ChildCount is > 0
-            ? FormattableString.Invariant($", plus {request.ChildCount} child accounts linked to the first one,")
-            : string.Empty;
-        string seller = request.SellerId is { } id
-            ? $"seller {id.ToString(CultureInfo.InvariantCulture)}"
-            : "your only seller (no seller was given, so the service uses your only one and refuses if " +
-                "you have several; pass --seller-id to choose)";
-        var log = Steps(stderr);
-        log.Write(StatusRow.Info("Change", FormattableString.Invariant(
-            $"This creates {request.Count} test accounts{children} with email prefix {request.EmailPrefix} ") +
-            $"in sandboxes {string.Join(", ", request.Sandboxes)} for {seller}. They count against " +
-            "the seller's test account limit until the batch is deleted."));
-        List<string> details =
-        [
-            $"Security question: {request.SecurityQuestion}",
-            $"First name: {request.FirstName ?? "Test (service default)"}",
-            $"Last name: {request.LastName ?? "Account (service default)"}",
-            $"Subscription: {request.Subscription ?? "Gold (service default)"}",
-            $"Locale: {request.Locale ?? "en-US (service default)"}",
-            $"Alternate email: {request.AlternateEmail ?? "your developer email (service default)"}",
-            "Access expires: " + (request.AccessExpirationDate is { } expires
-                ? expires.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                : "three months from now (service default)"),
-        ];
+        log.Write(StatusRow.Done("Question", request.SecurityQuestion));
+        Setting("First name", request.FirstName, "Test");
+        Setting("Last name", request.LastName, "Account");
+        Setting("Subscription", request.Subscription, "Gold");
+        Setting("Locale", request.Locale, "en-US");
+        Setting("Alternate email", request.AlternateEmail, "Your developer email");
+        Setting(
+            "Expires",
+            request.AccessExpirationDate is { } expiry ? TerminalValues.Time(expiry).ToPlainText() : null,
+            "In three months",
+            "Sandbox access");
         if (request.Keywords is { Count: > 0 } keywords)
         {
-            details.Add($"Tags: {string.Join(", ", keywords)}");
+            log.Write(StatusRow.Done("Tags", Line.Join(keywords.Select(tag => (Line?)Line.Plain(tag)))));
         }
 
-        foreach (var detail in details)
-        {
-            log.Write(StatusRow.Field(string.Empty, detail));
-        }
+        log.Write(StatusRow.Warning("Limit", "Seller's test account limit", "Counted until the batch is deleted"));
 
         return await log.ConfirmAsync(
-            confirmed: false,
+            confirmed,
             dependencies.Prompt,
-            "Create these test accounts?",
+            $"Create batch \"{request.EmailPrefix}\"?",
             cancellationToken,
-            "Nothing was created").ConfigureAwait(false);
+            "Nothing was created.").ConfigureAwait(false);
     }
 
     private static string? Trim(string? value) => value?.Trim();
@@ -631,7 +613,7 @@ internal static partial class TestAccountCommandFactory
     {
         var option = new Option<string?>("--timeout")
         {
-            Description = $"How long to wait for {subject}, such as 90s, 10m, 2h, or 1d. Defaults to 5m; at most 7d.",
+            Description = $"How long to wait for {subject}, such as 10m or 2h. Default: 5m. At most 7d.",
             HelpName = "duration",
         };
         option.Validators.Add(result =>

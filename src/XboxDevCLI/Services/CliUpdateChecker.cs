@@ -4,11 +4,17 @@
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using NuGet.Versioning;
 
 namespace XboxDevCLI.Services;
 
-internal sealed class CliUpdateChecker(HttpClient client)
+/// <param name="client">Reads the latest release from GitHub.</param>
+/// <param name="installation">
+/// The package manager that installed the running CLI, whose update the instructions describe, or
+/// null for the steps to update by hand.
+/// </param>
+internal sealed class CliUpdateChecker(HttpClient client, PackageInstallation? installation = null)
 {
     internal const int MaximumMetadataBytes = 1024 * 1024;
     internal static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
@@ -69,22 +75,32 @@ internal sealed class CliUpdateChecker(HttpClient client)
             UpdateAvailable: updateAvailable,
             ReleaseNotesUrl: releaseUrl,
             Message: updateAvailable
-                ? "A newer stable XBOX CLI release is available. Update manually using the instructions below."
+                ? "A newer stable XBOX CLI release is available. Update using the instructions below."
                 : "The running CLI version is equal to or newer than the latest stable release.",
-            Instructions: updateAvailable
-                ? [
-                    $"Open {releaseUrl} and review the release notes and installation instructions.",
-                    "If you installed with WinGet on Windows, run 'winget upgrade XBOX.cli' instead of the manual steps below. WinGet might get a release a few hours after GitHub.",
-                    $"For a portable install, download the ZIP for your operating system and CPU architecture and extract the whole archive into a new directory. Installation and PATH steps: {ProjectLinks.InstallationGuide}",
-                    "Keep a backup of the old installation. Close running CLI processes before replacing it, especially on Windows.",
-                    "Keep any XBOX_ environment variables you set. Settings come from them, command options, and the new release's built-in defaults, not from a settings file.",
-                    "Leave existing user-local state in place (%LOCALAPPDATA%\\XboxDevCLI on Windows). Saved seller selections and authentication cache are automatically reused for the same OS user; seller lookup still uses the signed-in identity. No import or seller reset is needed.",
-                    "If you keep the same installation path, PATH needs no change. Otherwise replace the old PATH entry with the directory containing the new executable, not the executable filename. On Windows edit your user Path environment variable; on Linux/macOS update PATH in your shell startup file.",
-                    "Open a new terminal. Inspect 'Get-Command xbox -All' in PowerShell or 'type -a xbox' in Bash/Zsh to ensure an old copy or alias is not selected, then run 'xbox --version' and compare it with the downloaded release.",
-                    "For a source build or other package-managed install, use its original build or installation mechanism instead of manually overwriting managed files. A package channel may lag the GitHub release."
-                ]
-                : []);
+            Instructions: !updateAvailable ? []
+                : installation is null ? ManualInstructions(releaseUrl)
+                : [
+                    $"Open {releaseUrl} and review the release notes.",
+                    $"Run 'xbox upgrade --install' to update through {installation.Manager}, or run '{installation.ManualCommand}'. {installation.Manager} can get a release hours after GitHub.",
+                ],
+            PackageManager: installation?.Manager);
     }
+
+    /// <summary>Whether <paramref name="candidate"/> is a newer release than <paramref name="current"/>.</summary>
+    internal static bool IsNewer(string candidate, string current) =>
+        VersionComparer.VersionRelease.Compare(ParseVersion(candidate), ParseVersion(current)) > 0;
+
+    private static string[] ManualInstructions(string releaseUrl) =>
+    [
+        $"Open {releaseUrl} and review the release notes and installation instructions.",
+        $"For a portable install, download the ZIP for your operating system and CPU architecture and extract the whole archive into a new directory. Installation and PATH steps: {ProjectLinks.InstallationGuide}",
+        "Keep a backup of the old installation. Close running CLI processes before replacing it, especially on Windows.",
+        "Keep any XBOX_ environment variables you set. Settings come from them, command options, and the new release's built-in defaults, not from a settings file.",
+        "Leave existing user-local state in place (%LOCALAPPDATA%\\XboxDevCLI on Windows). Saved seller selections and authentication cache are automatically reused for the same OS user; seller lookup still uses the signed-in identity. No import or seller reset is needed.",
+        "If you keep the same installation path, PATH needs no change. Otherwise replace the old PATH entry with the directory containing the new executable, not the executable filename. On Windows edit your user Path environment variable; on Linux/macOS update PATH in your shell startup file.",
+        "Open a new terminal. Inspect 'Get-Command xbox -All' in PowerShell or 'type -a xbox' in Bash/Zsh to ensure an old copy or alias is not selected, then run 'xbox --version' and compare it with the downloaded release.",
+        "For a source build or other package-managed install, use its original build or installation mechanism instead of manually overwriting managed files. A package channel may lag the GitHub release."
+    ];
 
     private static NuGetVersion ParseVersion(string value)
     {
@@ -95,6 +111,15 @@ internal sealed class CliUpdateChecker(HttpClient client)
     }
 }
 
+/// <summary>
+/// The check's result. <c>PackageManager</c> is the package manager that installed the running CLI,
+/// or null if none did, and <c>Install</c> is what <c>--install</c> did, left out without it.
+/// </summary>
 internal sealed record CliUpdateResult(
     int SchemaVersion, string CurrentVersion, string LatestVersion, bool UpdateAvailable,
-    string ReleaseNotesUrl, string Message, string[] Instructions);
+    string ReleaseNotesUrl, string Message, string[] Instructions, string? PackageManager = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CliInstallResult? Install = null);
+
+/// <param name="Command">The command that updates the CLI, which <c>--install</c> ran or started.</param>
+/// <param name="Status"><c>upToDate</c>, <c>started</c>, or <c>updated</c>.</param>
+internal sealed record CliInstallResult(string Command, string Status);

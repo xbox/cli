@@ -29,12 +29,12 @@ or be removed. See [Experimental commands](../../cli-command-lifecycle.md).
 > [!WARNING]
 > Keep a certificate's private key secret. Whoever has it can call XBOX services as the web
 > service until the certificate expires, about 18 months after it's created, even if you delete
-> the web service. Neither the CLI nor Partner Center can revoke a certificate: if its key leaks,
+> the web service. Neither the CLI nor Partner Center can list or revoke a certificate: if its key leaks,
 > ask your developer account manager (DAM) to have XBOX revoke it. That takes about 20 minutes,
 > and tokens already issued with the certificate keep working for up to two weeks.
 
-`create` makes the web service for the seller's default business partner. For another business
-partner, create the web service and its certificates in Partner Center.
+`create` makes the web service for the seller's default business partner, or for the one
+`--business-partner-id` names. A web service's business partner can't be changed later.
 
 A delete can't be undone, and it takes away none of the web service's access: certificates created
 for it keep working, with that access, until they expire. To stop using a web service, keep it:
@@ -52,6 +52,7 @@ web service fails its next configuration validation until you remove it from the
 | `--name <name>` | `create`, `update` | For `create` | The web service's name, 1 to 100 characters, such as the host your service runs on. It can't contain `<`, `>`, `&`, `'`, or `"`. |
 | `--telemetry-access` | `create`, `update` | No | Let the web service read telemetry for every game of the seller. For `update`, pass `true` or `false`; without it, the access stays as it is. |
 | `--app-channels-access` | `create`, `update` | No | Let the web service publish app channels to consoles, as a media provider. For `update`, pass `true` or `false`. |
+| `--business-partner-id <id>` | `create` | No | The business partner the web service acts for, a GUID that [`business-partner list`](business-partner.md) shows. Defaults to the seller's default business partner. |
 | `--web-service-id <id>` | `certificate create` | Yes | The ID of the web service the certificate is for. |
 | `--dest <file>` | `certificate create` | Yes | The new file to save the certificate in. See [Creating a certificate](#creating-a-certificate). |
 | `--sandbox-id <id>` | `certificate create` | No | Limit the certificate to one sandbox, such as `XDKS.1`, `RETAIL`, `CERT`, or `CERT.DEBUG`. Defaults to every sandbox: `XBOX_SANDBOX_ID` and the sandbox saved with `context set` aren't used. |
@@ -73,6 +74,12 @@ Create a web service that can read the seller's game telemetry:
 
 ```bash
 xbox xbl web-service create --name "Nod Arena stats" --telemetry-access --seller-id 1234567
+```
+
+Create a web service for another of the seller's business partners:
+
+```bash
+xbox xbl web-service create --name "Nod Rally matchmaker" --business-partner-id 33333333-4444-5555-6666-777777777777 --seller-id 1234567
 ```
 
 Turn off its telemetry access:
@@ -104,9 +111,12 @@ The CLI never replaces a file, so `--dest` must be a new file, and its folders c
 links or junctions. Each run creates another certificate, and several can be in use at once, so
 to renew one, create another before it expires.
 
-If the web service's business partner is in the seller account's draft but not published, the
-certificate can't sign in to XBOX services: requests for XBOX services security tokens (XSTS
-tokens) with it fail with `business_partner_required`. When you see that error, run
+If the web service's business partner hasn't gone live yet, the certificate can't sign in to XBOX
+services until you publish the seller account's configuration: requests for XBOX
+services security tokens (XSTS tokens) with it fail with `business_partner_required`. When you see
+that error, run [`xbl business-partner list`](business-partner.md). If it returns none, the account
+has no business partner yet, so create its first relying party with
+[`xbl relying-party create`](relying-party.md), which adds the default business partner. Then run
 `xbl config status --scope account`. If it shows `hasChanges` as `true`, review the draft with
 `xbl config diff --scope account --lines`, because a publish makes every change in it live, then
 publish it with [`xbl config publish --scope account`](../xbl.md#account-publishing).
@@ -153,8 +163,7 @@ show its name, ID, business partner, and access; the changes first say what they
 ```
 
 `businessPartnerId` is the business partner the web service acts for. The seller account's own ID
-there means the seller's default business partner, which `create` always uses; `certificate create`
-refuses a web service with any other (`business_partner_not_supported`). `get`, `create`, and
+there means the seller's default business partner. `get`, `create`, and
 `update` write one web service the same way, and `delete` writes it as it was. The table shows
 `WEB SERVICE ID`, `NAME`, `BUSINESS PARTNER`, `TELEMETRY`, and `APP CHANNELS`.
 
@@ -192,7 +201,7 @@ describes. These are the ones you're most likely to see:
 | `code` | Cause |
 | --- | --- |
 | `web_service_not_found` | The seller has no web service with that ID. |
-| `business_partner_not_supported` | The web service acts for a business partner other than the seller's default one. Create its certificates in Partner Center. |
+| `business_partner_not_found` | `--business-partner-id` isn't one of the seller's business partners; see [`business-partner list`](business-partner.md). |
 | `sandbox_not_found` | `--sandbox-id` isn't `RETAIL`, `CERT`, `CERT.DEBUG`, or one of the seller's sandboxes. No certificate was created. |
 | `xbox_permission_denied` | You don't have the Partner Center permissions the command needs. The error's detail names them. |
 | `xbox_access_denied` | You don't have permission to read the seller's web services. |

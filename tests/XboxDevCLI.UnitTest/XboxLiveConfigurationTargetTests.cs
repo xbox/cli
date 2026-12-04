@@ -10,6 +10,7 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -92,7 +93,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         if (action is "save" or "publish")
         {
             Assert.Contains("XBOX_TITLE_ID", result.Stderr);
-            Assert.Contains("only authorized seller", result.Stderr);
+            Assert.Contains("only authorized seller", result.Stdout);
         }
         else
         {
@@ -130,7 +131,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         if (action is "save" or "publish")
         {
             Assert.Contains("XBOX_SELLER_ID", result.Stderr);
-            Assert.DoesNotContain("only authorized seller", result.Stderr);
+            Assert.DoesNotContain("only authorized seller", result.Stdout);
         }
     }
 
@@ -285,7 +286,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         var handler = new XboxPartnerHttpMessageHandler(response);
         var result = await InvokeAsync(handler, [.. Arguments("config", "publish"), "--title-id", "42"]);
 
-        Assert.Equal(PublishCommandFactory.OutcomeUnknownExitCode, result.ExitCode);
+        Assert.Equal(XboxPartnerCommandSupport.OutcomeUnknownExitCode, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Single(handler.Requests);
         Assert.Contains("bad-target", result.Stderr);
@@ -468,7 +469,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         Assert.Equal("<ServiceNsal />", System.Text.Encoding.UTF8.GetString(
             body.RootElement.GetProperty("documents")[0].GetProperty("content").GetBytesFromBase64()));
         Assert.Contains(validateOnly ? "Validate" : "Save", result.Stderr);
-        Assert.Contains("primary title 00000043", result.Stderr);
+        Assert.Contains("primary title 00000043", result.Stdout);
         Assert.Equal("\"etag\"", await File.ReadAllTextAsync(etagPath));
     }
 
@@ -658,8 +659,6 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
         var result = await InvokeAsync(handler, "xbl", family, action, "--help");
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("--title-id", result.Stdout);
-        Assert.Contains("bound title",
-            string.Join(" ", result.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
         Assert.Empty(handler.Requests);
     }
 
@@ -785,6 +784,93 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
             Assert.Contains("Nothing was changed.", result.Stderr);
             Assert.Equal(ConflictCorrelationId, TestAccountCommandTests.Row(result.Stderr, "Correlation ID"));
         }
+    }
+
+    [Theory]
+    [InlineData("config", "publish")]
+    [InlineData("config", "save")]
+    public async Task Mutations_AfterTheSharedConfigurationPrompt_NameTheTargetInTheResult(string family, string action)
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            Target(SharedConfigurationConflict()), Target(Operation(family, action)));
+        var prompt = new TerminalPrompt(
+            () => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var result = await InvokeWithPromptAsync(handler, prompt,
+            [.. Arguments(family, action)[1..], "--title-id", "00000042", "--seller-id", "1234567",
+                .. action == "publish" ? new[] { "--yes" } : []]);
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.DoesNotContain("Target", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains(
+            $"Target | SCID {Scid} | seller 1234567 · title 00000042",
+            StepRowText.Flat(result.Stdout),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Save_AfterTheSharedConfigurationPrompt_LinesUpItsResultWithTheSteps()
+    {
+        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        var handler = new XboxPartnerHttpMessageHandler(
+            Target(SharedConfigurationConflict()), Target(Operation("config", "save")));
+        var prompt = new TerminalPrompt(
+            () => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var result = await InvokeWithPromptAsync(handler, prompt,
+            [.. Arguments("config", "save")[1..], "--title-id", "00000042", "--seller-id", "1234567"]);
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        Assert.Equal(
+            string.Concat(new[]
+            {
+                "● Saved       1 document                  to the XDKS.1 draft",
+                "  Draft       XDKS.1",
+                $"  Target      SCID {Scid}  seller 1234567 · title 00000042",
+                $"  ETag file   {Path.Combine(_directory, "XDKS.1.etag")}",
+            }.Select(line => line + Environment.NewLine)),
+            result.Stdout);
+    }
+
+    [Theory]
+    [InlineData("config", "publish")]
+    [InlineData("config", "save")]
+    public async Task Mutations_AfterTheSharedConfigurationPrompt_WithJson_KeepTheTargetOnStderr(string family, string action)
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            Target(SharedConfigurationConflict()), Target(Operation(family, action)));
+        var prompt = new TerminalPrompt(
+            () => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var result = await InvokeWithPromptAsync(handler, prompt,
+            [.. Arguments(family, action)[1..], "--title-id", "00000042", "--seller-id", "1234567", "--output", "json",
+                .. action == "publish" ? new[] { "--yes" } : []]);
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        Assert.Contains(
+            $"· Target | SCID {Scid} | seller 1234567 · title 00000042",
+            StepRowText.Flat(result.Stderr),
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Target", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Save_AfterTheSharedConfigurationPrompt_WhenTheAnswerCantBeRead_KeepsTheTargetOnStderr()
+    {
+        var unreadable = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("not json") };
+        var handler = new XboxPartnerHttpMessageHandler(Target(SharedConfigurationConflict()), Target(unreadable));
+        var prompt = new TerminalPrompt(
+            () => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+        var result = await InvokeWithPromptAsync(handler, prompt,
+            [.. Arguments("config", "save")[1..], "--title-id", "00000042", "--seller-id", "1234567"]);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(
+            $"· Target | SCID {Scid} | seller 1234567 · title 00000042",
+            StepRowText.Flat(result.Stderr),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1015,7 +1101,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
     /// <summary>A sent write that fails without a definite refusal leaves its outcome unknown.</summary>
     private static int WriteFailureExitCode(string family, string action) => (family, action) switch
     {
-        ("config", "publish") => PublishCommandFactory.OutcomeUnknownExitCode,
+        ("config", "publish") => XboxPartnerCommandSupport.OutcomeUnknownExitCode,
         ("config", "save") => XboxPartnerCommandSupport.OutcomeUnknownExitCode,
         _ => 1,
     };

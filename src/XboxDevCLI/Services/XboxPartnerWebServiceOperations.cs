@@ -42,7 +42,10 @@ internal sealed partial class XboxPartnerClient
         PostAccountAsync<XboxLiveWebService>(
             "web-services/get", new XboxLiveWebServiceRequest(sellerId, webServiceId), "web service", cancellationToken);
 
-    /// <summary>Creates a web service under the account's default business partner.</summary>
+    /// <summary>
+    /// Creates a web service that acts for <paramref name="businessPartnerId"/>, one of the account's business
+    /// partners, or for its default business partner when that's null.
+    /// </summary>
     /// <remarks>
     /// The request is sent once and never retried. <paramref name="onSending"/> is called immediately
     /// before the request is handed to the network.
@@ -52,12 +55,13 @@ internal sealed partial class XboxPartnerClient
         string name,
         bool telemetryAccess,
         bool appChannelsAccess,
+        Guid? businessPartnerId,
         string correlationId,
         CancellationToken cancellationToken,
         Action? onSending = null) =>
         PostAccountAsync<XboxLiveWebService>(
             "web-services/create",
-            new XboxLiveCreateWebServiceRequest(sellerId, name, telemetryAccess, appChannelsAccess),
+            new XboxLiveCreateWebServiceRequest(sellerId, name, telemetryAccess, appChannelsAccess, businessPartnerId),
             "web service",
             cancellationToken,
             correlationId,
@@ -134,7 +138,8 @@ internal sealed record XboxLiveCreateWebServiceRequest(
     long? SellerId,
     string Name,
     bool TelemetryAccess,
-    bool AppChannelsAccess);
+    bool AppChannelsAccess,
+    Guid? BusinessPartnerId);
 
 internal sealed record XboxLiveUpdateWebServiceRequest(
     long? SellerId,

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -63,6 +64,9 @@ internal sealed partial class TerminalStream
     private const int RedirectedWidth = 4096;
 
     private static readonly AsyncLocal<(TerminalCapabilities Stdout, TerminalCapabilities Stderr)?> Simulated = new();
+
+    // The writers a stream has written to, so a result can tell whether steps came before it.
+    private static readonly ConditionalWeakTable<TextWriter, object> Written = new();
 
     /// <summary>
     /// Whether what's rendered with <paramref name="options"/> goes to a terminal whose width is
@@ -155,11 +159,21 @@ internal sealed partial class TerminalStream
     }
 
     /// <summary>Writes <paramref name="renderable"/>, ending with a line break.</summary>
-    internal void Write(IRenderable renderable)
+    internal void Write(IRenderable renderable) => Write(Render(renderable));
+
+    /// <summary>Writes <paramref name="text"/> as it is, such as a question the answer is typed after.</summary>
+    internal void Write(string text)
     {
-        Writer.Write(Render(renderable));
+        Writer.Write(text);
         Writer.Flush();
+        Written.AddOrUpdate(Writer, Writer);
     }
+
+    /// <summary>
+    /// Whether a stream has written anything to <paramref name="writer"/>, such as a step, a warning,
+    /// or a question. A spinner, which erases itself, doesn't count.
+    /// </summary>
+    internal static bool HasWritten(TextWriter writer) => Written.TryGetValue(writer, out _);
 
     /// <summary>
     /// <paramref name="renderable"/> as this stream would show it, ending with a line break.
@@ -208,11 +222,7 @@ internal sealed partial class TerminalStream
     internal void WriteLine(Line line) => Write(line.ToRenderable(Unicode).AsLine());
 
     /// <summary>Writes a blank line.</summary>
-    internal void WriteLine()
-    {
-        Writer.WriteLine();
-        Writer.Flush();
-    }
+    internal void WriteLine() => Write(Environment.NewLine);
 
     // A console on a legacy code page, such as 437, can't show glyphs such as ✓.
     /// <summary>
@@ -224,7 +234,7 @@ internal sealed partial class TerminalStream
     private static bool UnicodeSupported(TextWriter writer, bool isConsole)
     {
         var encoding = isConsole ? ConsoleEncoding() : writer.Encoding;
-        return encoding.GetString(encoding.GetBytes("✓·→●✗⠋")) == "✓·→●✗⠋";
+        return encoding.GetString(encoding.GetBytes("✓·→●↓↑✗⠋")) == "✓·→●↓↑✗⠋";
     }
 
     private sealed class Restore(Action restore) : IDisposable

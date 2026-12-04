@@ -28,7 +28,7 @@ public class PlayFabCommandActionTests
     [InlineData("Request failed: boom", "playfab", "mps", "build", "list")]
     [InlineData("Request failed: boom", "playfab", "title-data", "get")]
     [InlineData("Request failed: boom", "playfab", "title-data", "set", "--key", "level", "--value", "5")]
-    [InlineData("Request failed: boom", "playfab", "title-data", "delete", "--key", "level")]
+    [InlineData("Request failed: boom", "playfab", "title-data", "delete", "--key", "level", "--confirm")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "get")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "create", "--file", "main.js")]
     [InlineData("Request failed: boom", "playfab", "cloudscript", "classic", "revision", "publish", "--version", "1", "--revision", "2")]
@@ -38,7 +38,7 @@ public class PlayFabCommandActionTests
         "Request failed: boom",
         "playfab", "cloudscript", "function", "register", "--type", "http", "--name", "MatchWebhook",
         "--url", "https://nodpublishers.azurewebsites.net/api/MatchWebhook")]
-    [InlineData("Request failed: boom", "playfab", "cloudscript", "function", "unregister", "--name", "MatchWebhook")]
+    [InlineData("Request failed: boom", "playfab", "cloudscript", "function", "unregister", "--name", "MatchWebhook", "--confirm")]
     [InlineData(
         "Request failed: boom",
         "playfab", "file", "list", "--entity-id", "TITLEPLAYER123", "--entity-type", "title_player_account")]
@@ -62,7 +62,41 @@ public class PlayFabCommandActionTests
 
         Assert.Equal(1, exitCode);
         Assert.Equal(string.Empty, stdout);
-        Assert.Equal($"✗ Error       {expectedError}{Environment.NewLine}", stderr);
+        Assert.EndsWith($"✗ Error       {expectedError}{Environment.NewLine}", stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A data delete asks by the keys it removes, sends only when confirmed, and sets its result
+    /// apart from the rows above it.
+    /// </summary>
+    [Theory]
+    [InlineData(
+        "/Admin/SetTitleData", "Delete 2 keys on ABC123?",
+        "playfab", "title-data", "delete", "--key", "level", "--key", "legacyFlag", "--playfab-title-id", "ABC123")]
+    [InlineData(
+        "/Admin/UpdateUserData", "Delete key \"level\" of player PLAYER123 on ABC123?",
+        "playfab", "player-data", "delete", "--playfab-id", "PLAYER123", "--key", "level", "--playfab-title-id", "ABC123")]
+    public async Task ADataDelete_AsksByItsKeysAndSendsOnlyWhenConfirmed(string apiPath, string question, params string[] args)
+    {
+        var refused = new MockHttpMessageHandler(Ok());
+        var (refusedExit, refusedStdout, refusedStderr) = await InvokeAsync(_ => PlayFabTestClient.Create(refused), args);
+
+        Assert.Equal(1, refusedExit);
+        Assert.Equal(string.Empty, refusedStdout);
+        Assert.Contains($"✗ Confirm     {question}", refusedStderr, StringComparison.Ordinal);
+        Assert.Contains("--confirm", refusedStderr, StringComparison.Ordinal);
+        Assert.Null(refused.LastRequestUri);
+
+        var confirmed = new MockHttpMessageHandler(Ok());
+        var (confirmedExit, _, confirmedStderr) = await InvokeAsync(_ => PlayFabTestClient.Create(confirmed), [.. args, "--confirm"]);
+
+        Assert.Equal(0, confirmedExit);
+        Assert.Contains($"✓ Confirm     {question}", confirmedStderr, StringComparison.Ordinal);
+        Assert.EndsWith($"--confirm{Environment.NewLine}{Environment.NewLine}", confirmedStderr, StringComparison.Ordinal);
+        Assert.Contains(apiPath, confirmed.LastRequestUri, StringComparison.Ordinal);
+
+        static HttpResponseMessage Ok() =>
+            new(HttpStatusCode.OK) { Content = new StringContent("""{"code":200,"status":"OK","data":{}}""") };
     }
 
     [Fact]

@@ -39,7 +39,7 @@ internal static class LoginCommandFactory
             var result = await authService.LoginAsync(cancellationToken);
             StatusCommandFactory.WriteRows(
             [
-                StatusRow.Done("Signed in", Line.Plain(result.Account.Username).In(StyleNames.GridValueSubject)),
+                StatusRow.Outcome("Signed in", Line.Plain(result.Account.Username)),
                 StatusRow.Field("Expires", StatusCommandFactory.Expires(result.ExpiresOn)),
             ]);
             return 0;
@@ -48,8 +48,10 @@ internal static class LoginCommandFactory
         return command
             .FormatsErrors((_, message) => $"Login failed: {message}")
             .WithMetadata(new CommandMetadata(
-                Output: "The account you signed in as, and when its token expires. --output doesn't change it.",
-                Examples: ["xbox auth login"],
+                Details: "Opens your browser to sign in, and replaces any account already signed in.",
+                Output: "The account signed in, and when its token expires.",
+                WritesText: true,
+                Examples: [new("Sign in", "xbox auth login")],
                 Terminal: TerminalView.Rendered));
     }
 }
