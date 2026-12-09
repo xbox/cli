@@ -11,9 +11,10 @@ namespace XboxDevCLI.Terminal;
 /// </summary>
 internal static class CursorGuard
 {
-    private const string ShowCursor = "\u001b[?25h";
+    internal const string HideCursor = "\u001b[?25l";
+    internal const string ShowCursor = "\u001b[?25h";
 
-    private static readonly PosixSignal[] TerminatingSignals =
+    internal static readonly PosixSignal[] TerminatingSignals =
         [PosixSignal.SIGINT, PosixSignal.SIGQUIT, PosixSignal.SIGTERM, PosixSignal.SIGHUP];
 
     private static PosixSignalRegistration[]? registrations;

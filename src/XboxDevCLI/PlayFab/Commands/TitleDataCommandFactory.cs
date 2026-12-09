@@ -523,7 +523,7 @@ internal static class TitleDataCommandFactory
     private static TerminalView MutationView(string change, Option<bool> internalOption) =>
         TerminalView.Outcome(context => StatusRow.Outcome(
             change,
-            context.Field("applied") is { } applied ? TerminalValues.Text(applied) : TerminalValues.Missing,
+            TerminalValues.Text(context.Payload, "applied"),
             context.ParseResult?.GetValue(internalOption) == true ? "Internal title data" : "Title data"));
 
     /// <summary>
@@ -558,7 +558,7 @@ internal static class TitleDataCommandFactory
             PlayFabCallOutcome.NoResponse or PlayFabCallOutcome.Inconclusive => StatusRow.Warning("Unknown", failedKey, "might have changed"),
             _ => StatusRow.Failed("Not sent", failedKey),
         });
-        ResultWriter.WriteTerminal(new StatusGrid(rows).ToRenderable(ResultWriter.Unicode(stderr)), stderr);
+        ErrorWriter.WriteRows(rows, stderr);
 
         if (apiException is not null && apiException.Outcome != PlayFabCallOutcome.NotSent)
         {

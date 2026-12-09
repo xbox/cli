@@ -212,7 +212,8 @@ internal static class AccountPublish
         TextWriter stderr,
         CancellationToken cancellationToken)
     {
-        new StepLog(TerminalStream.For(stderr)).Write(StatusRow.Info(
+        var log = new StepLog(TerminalStream.For(stderr));
+        log.Write(StatusRow.Info(
             "Publish",
             "Account configuration",
             Line.Join([
@@ -221,8 +222,8 @@ internal static class AccountPublish
             ])));
         ErrorWriter.WriteWarning(
             "The account's configuration applies to the whole seller account, in every sandbox, RETAIL included.", stderr);
-        return PublishCommandFactory.AskAsync(
-            "Publish the account configuration?", prompt, stderr, cancellationToken);
+        return log.ConfirmAsync(
+            confirmed: false, prompt, "Publish the account configuration?", cancellationToken, "Nothing was published");
     }
 
     /// <summary>

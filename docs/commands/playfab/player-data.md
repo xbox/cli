@@ -22,7 +22,8 @@ Every `player-data` command takes these:
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--playfab-id` | Yes | The player's PlayFab ID (master player account ID). |
+| `--playfab-id` | Yes, or `--player` | The player's PlayFab ID (master player account ID). |
+| `--player` | Yes, or `--playfab-id` | The player, by PlayFab ID, title player account, or platform ID, such as `xbox/2533274900000001`. See [`--player`](player.md#name-a-player-with---player). |
 | `--visibility` | No | Data tier: `client` (default), `read-only`, or `internal`. |
 | `--publisher` | No | Use the player's publisher data instead of their title data. |
 
@@ -61,6 +62,13 @@ Print the value of a player's `level` key:
 xbox playfab player-data get --playfab-id PLAYER123 --key level --value-only --playfab-title-id ABC123
 ```
 
+Print it for the player with a title player account ID, such as one from an inventory or file
+response:
+
+```bash
+xbox playfab player-data get --player title/TITLEPLAYER123 --key level --value-only --playfab-title-id ABC123
+```
+
 Set `level` in the player's read-only data, so other players can read it too:
 
 ```bash
@@ -78,4 +86,12 @@ Remove the player's `level` and `legacyFlag` keys. `delete` asks first, as in
 
 ```bash
 xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123
+```
+
+With a platform `--player`, such as `--player steam/76561190000000001`, `delete` looks the
+player up in the title, so you must name the title with `--playfab-title-id`; see
+[Values that don't come from the command line](../context.md#values-that-dont-come-from-the-command-line).
+
+```bash
+xbox playfab player-data delete --player steam/76561190000000001 --key level --playfab-title-id ABC123
 ```

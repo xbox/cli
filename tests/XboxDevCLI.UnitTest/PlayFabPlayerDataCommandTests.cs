@@ -6,7 +6,6 @@ using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.PlayFab.Generated.Admin;
 using XboxDevCLI.Output;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -20,12 +19,6 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class PlayFabPlayerDataCommandTests
 {
-    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
-    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
-
-    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
-
     [Fact]
     public async Task Get_ShowsEachKeyWithItsPermissionAndWhenItChanged()
     {
@@ -36,14 +29,14 @@ public class PlayFabPlayerDataCommandTests
             """));
         using var client = PlayFabTestClient.Create(handler);
         var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(TerminalAt100);
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var exit = await PlayerDataCommandFactory.RunGetAsync(
             client, "PLAYER123", visibility: null, publisher: false, keys: [], valueOnly: false, ifChanged: null,
-            TerminalOptions("playfab", "player-data", "get", "--playfab-id", "PLAYER123"), stdout, new StringWriter(), CancellationToken.None);
+            TestEnvironment.TerminalOptions("playfab", "player-data", "get", "--playfab-id", "PLAYER123"), stdout, new StringWriter(), CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Equal(Lines("level   5   Public · updated Dec 4, 2026 14:30 UTC"), stdout.ToString());
+        Assert.Equal(StepRowText.Lines("level   5   Public · updated Dec 4, 2026 14:30 UTC"), stdout.ToString());
     }
 
     private static readonly JsonSerializerOptions IgnoreNulls = new()

@@ -50,12 +50,13 @@ internal static class PrivacyCommandFactory
         {
             playFabIdOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            playerOptions.WithClientAsync(parseResult, cancellationToken, (client, playFabId, output, stdout, stderr, cancellationToken) =>
                 RunExportAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption)!,
+                    playFabId,
                     output, stdout, stderr,
                     cancellationToken)));
 
@@ -70,8 +71,8 @@ internal static class PrivacyCommandFactory
                 context => StatusRow.Outcome(
                     "Queued",
                     "Export",
-                    context.ParseResult?.GetValue(playFabIdOption) is { } playFabId ? $"player {playFabId}" : null),
-                context => [StatusRow.Field("Job receipt", context.Field(nameof(ExportMasterPlayerDataResult.JobReceiptId)) is { } id ? TerminalValues.Text(id) : TerminalValues.Missing)]),
+                    context.ParseResult is { } parseResult && playerOptions.PlayFabId(parseResult) is { } playFabId ? $"player {playFabId}" : null),
+                context => [StatusRow.Field("Job receipt", TerminalValues.Text(context.Payload, nameof(ExportMasterPlayerDataResult.JobReceiptId)))]),
             Examples:
             [
                 new("Queue an export of a player's data", "xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123"),
@@ -115,12 +116,13 @@ internal static class PrivacyCommandFactory
         {
             playFabIdOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            playerOptions.WithClientAsync(parseResult, cancellationToken, (client, playFabId, output, stdout, stderr, cancellationToken) =>
                 RunPlayedTitlesAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption)!,
+                    playFabId,
                     output, stdout, stderr,
                     cancellationToken)));
 
@@ -134,6 +136,7 @@ internal static class PrivacyCommandFactory
             Examples:
             [
                 new("List the titles a player has played", "xbox playfab privacy played-titles --playfab-id PLAYER123"),
+                new("List the titles played by the player with a Nintendo Service Account ID", "xbox playfab privacy played-titles --player nintendo/0123456789abcdef"),
             ]));
     }
 

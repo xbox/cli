@@ -40,6 +40,12 @@ PlayFab and Partner Center services. By default, commands show output designed f
   open.
 - A code comment explains the code in terms of the code, the product, or a public spec,
   not an internal incident, conversation, or system.
+- Help, output, prompts, errors, the skill, and the docs say how the CLI works, not how to
+  behave. Don't tell the reader or their agent to keep something secret, be careful, or get
+  approval; write the fact that makes the risk clear, such as "LogDownloadUrl is a
+  pre-authenticated URL that grants access to the logs." Saying how to use the CLI, such
+  as the command that fixes an error, is fine. This holds when an issue or a reviewer asks
+  for a warning.
 
 ## Production safety
 
@@ -108,9 +114,15 @@ maintained.
 
   Mark a test that sends any other write `[LiveWriteFact]`, which runs it only with
   `XBOXDEVCLI_E2E_WRITE=true`. Never create anything that can't be deleted, such as a game,
-  sandbox, or test account, never publish a playtest or configuration, and never let a test bind or
-  unbind a game for real. The test files are the record of what runs, so `Cli.cs` has no allowlist
-  of commands: don't add one or any other guard, and don't ask for one in a review. See
+  sandbox, or test account, never publish a playtest, and never let a test bind or unbind a game
+  for real. Publish configuration only as `ConfigPublish_OfAnUnchangedSandbox_PublishesNothing`
+  does: to a sandbox nobody else publishes to, only after its last publish succeeded and a
+  validation right before shows nothing changed, and fail as soon as a publish starts a job. The
+  checks narrow the risk to another publish landing between the validation and the publish; they
+  don't rule it out. That test relies on nothing else changing the XBOX services configuration of
+  the game the tests use, so the game needs to be one nobody changes by hand. The test files are
+  the record of what runs, so `Cli.cs` has no allowlist of commands: don't add one or any other
+  guard, and don't ask for one in a review. See
   [Testing and coverage](docs/contributing/testing.md#end-to-end-tests-with-your-own-account).
 - Measure coverage with
   `dotnet test --collect:"XPlat Code Coverage" --settings coverage.runsettings`. Checked-in
@@ -337,12 +349,16 @@ placeholder identifiers, never values copied from a real title, account, or resp
   | PlayFab GUID ID, such as a build, session, experiment, or catalog item ID | `11111111-2222-3333-4444-555555555555`, counting up (`22222222-3333-4444-5555-666666666666`) when an example needs more than one |
   | Economy operation token | `OPERATIONTOKEN123` |
   | Seller ID | `1234567`, or `<SELLER_ID>` where the reader saves their own seller |
-  | Audience ID | `1152921504606846976` |
+  | Playtest audience ID | `11111111-2222-3333-4444-555555555555` |
   | XBOX title ID | `1234ABCD` |
   | SCID | `aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee` |
   | Store ID | `9N0000000000` |
   | Product ID | `00000000000000000042` |
   | Microsoft account (MSA) app ID | `0000000040ABCDEF` |
+  | XBOX user ID (XUID) | `2533274900000001` |
+  | PlayStation Network (PSN) account ID | `1000000000000000001` |
+  | SteamID | `76561190000000001` |
+  | Nintendo Service Account ID | `0123456789abcdef` |
   | Sandbox | `XDKS.1`, `ABCDEF.1`, `TESTSB.42`, or `RETAIL` |
 
 Readers copy examples, so an example that only reads leaves out `--seller-id` and uses the

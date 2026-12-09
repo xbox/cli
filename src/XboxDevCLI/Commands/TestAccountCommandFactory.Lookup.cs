@@ -161,7 +161,6 @@ internal static partial class TestAccountCommandFactory
             _ => null,
             output,
             stdout,
-            stderr,
-            cancellationToken).ConfigureAwait(false);
+            stderr).ConfigureAwait(false);
     }
 }

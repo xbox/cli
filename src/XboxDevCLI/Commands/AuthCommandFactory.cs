@@ -10,7 +10,7 @@ internal static class AuthCommandFactory
 {
     internal static Command Create()
     {
-        var command = new Command("auth", "Authenticate with Microsoft Entra ID");
+        var command = new Command("auth", "Sign in with Microsoft Entra ID");
         command.Subcommands.Add(LoginCommandFactory.Create());
         command.Subcommands.Add(LogoutCommandFactory.Create());
         command.Subcommands.Add(StatusCommandFactory.Create());

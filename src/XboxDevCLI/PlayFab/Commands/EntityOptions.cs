@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Runtime.CompilerServices;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
 using XboxDevCLI.Terminal;
@@ -47,14 +48,19 @@ internal sealed class EntityOptions
     internal const string BlankPairError =
         "--entity-type and --entity-id must not be blank. Or pass --entity type/id.";
     internal const string RequiredError =
-        "Pass the entity with --entity type/id, such as title_player_account/TITLEPLAYER123, or with --entity-type and --entity-id.";
+        "Pass the entity with --entity type/id, such as title_player_account/TITLEPLAYER123, with --entity-type and --entity-id, or pass a player with --player.";
 
+    // The entity a --player value resolved to, for the command's terminal view after it ran.
+    private static readonly ConditionalWeakTable<ParseResult, StrongBox<EntityRef?>> ResolvedPlayers = new();
+
+    private readonly Option<string?> _player;
     private readonly Option<string?> _entity;
     private readonly Option<string?> _type;
     private readonly Option<string?> _id;
 
-    private EntityOptions(Option<string?> entity, Option<string?> type, Option<string?> id)
+    private EntityOptions(Option<string?> player, Option<string?> entity, Option<string?> type, Option<string?> id)
     {
+        _player = player;
         _entity = entity;
         _type = type;
         _id = id;
@@ -72,10 +78,12 @@ internal sealed class EntityOptions
     {
         var suffix = requirement switch
         {
-            EntityRequirement.Required => " Required, or pass --entity-type and --entity-id.",
+            EntityRequirement.Required => " Required, or pass --entity-type and --entity-id, or --player.",
             _ => " Default: the title.",
         };
 
+        var player = PlayerOptions.Create(
+            "Player whose title player account is the entity, " + PlayerReference.Summary + ".");
         var entity = new Option<string?>(Name)
         {
             Description = $"{purpose}, such as title_player_account/TITLEPLAYER123{(titleTarget ? ", or title for this title" : "")}.{suffix}",
@@ -94,23 +102,38 @@ internal sealed class EntityOptions
         command.Options.Insert(0, entity);
         command.Options.Insert(1, type);
         command.Options.Insert(2, id);
+        command.Options.Insert(3, player);
         command.Validators.Add(result =>
         {
             // Read the tokens rather than GetValue, which throws for a missing value. The parser
             // reports a missing value itself.
-            Option<string?>[] options = [entity, type, id];
+            Option<string?>[] options = [player, entity, type, id];
             if (options.Any(option => result.GetResult(option) is { Tokens.Count: 0 }))
             {
                 return;
             }
 
-            if (Validate(Token(result, entity), Token(result, type), Token(result, id), requirement) is { } error)
+            if (Token(result, player) is { } playerValue)
             {
-                result.AddError(error);
+                var conflict = new[] { entity, type, id }.FirstOrDefault(option => result.GetResult(option) is not null);
+                var error = conflict is not null
+                    ? PlayerOptions.ConflictError(conflict.Name)
+                    : PlayerReference.Validate(playerValue);
+                if (error is not null)
+                {
+                    result.AddError(error);
+                }
+
+                return;
+            }
+
+            if (Validate(Token(result, entity), Token(result, type), Token(result, id), requirement) is { } entityError)
+            {
+                result.AddError(entityError);
             }
         });
 
-        return new EntityOptions(entity, type, id);
+        return new EntityOptions(player, entity, type, id);
     }
 
     /// <summary>
@@ -121,14 +144,39 @@ internal sealed class EntityOptions
         ParseResult parseResult,
         CancellationToken cancellationToken,
         Func<PlayFabApiClient, EntityRef?, OutputOptions, TextWriter, TextWriter, CancellationToken, Task<int>> run) =>
-        PlayFabCommandHelper.WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
-            TryResolve(parseResult, stderr, out var entity)
-                ? run(client, entity, output, stdout, stderr, cancellationToken)
-                : Task.FromResult(1));
+        PlayFabCommandHelper.WithClientAsync(parseResult, cancellationToken, async (client, output, stdout, stderr, cancellationToken) =>
+            await TryResolveAsync(parseResult, client, stderr, cancellationToken) is (true, var entity)
+                ? await run(client, entity, output, stdout, stderr, cancellationToken)
+                : 1);
 
     /// <summary>
-    /// Resolves the entity this invocation names. On failure, writes the reason to
+    /// Resolves the entity this invocation names, looking up the title player account of a
+    /// <c>--player</c> with <paramref name="client"/>. On failure, writes the reason to
     /// <paramref name="stderr"/> and returns <c>false</c>.
+    /// </summary>
+    internal async Task<(bool Resolved, EntityRef? Entity)> TryResolveAsync(
+        ParseResult parseResult, PlayFabApiClient client, TextWriter stderr, CancellationToken cancellationToken)
+    {
+        if (parseResult.GetValue(_player) is not { } value)
+        {
+            return TryResolve(parseResult, stderr, out var entity) ? (true, entity) : (false, null);
+        }
+
+        var player = PlayerReference.Parse(value, out _)!;
+        if (await PlayerResolver.TryResolveTitlePlayerAsync(parseResult, client, player, stderr, cancellationToken) is not { } id)
+        {
+            return (false, null);
+        }
+
+        var resolved = new EntityRef(PlayerResolver.TitlePlayerAccountType, id);
+        ResolvedPlayers.AddOrUpdate(parseResult, new StrongBox<EntityRef?>(resolved));
+        return (true, resolved);
+    }
+
+    /// <summary>
+    /// Resolves the entity this invocation names without a client. On failure, writes the reason
+    /// to <paramref name="stderr"/> and returns <c>false</c>. A <c>--player</c> needs
+    /// <see cref="TryResolveAsync"/>.
     /// </summary>
     internal bool TryResolve(ParseResult parseResult, TextWriter stderr, out EntityRef? entity)
     {
@@ -154,7 +202,9 @@ internal sealed class EntityOptions
     /// such as for a command's terminal view after it ran.
     /// </summary>
     internal EntityRef? Named(ParseResult parseResult) =>
-        Resolve(
+        parseResult.GetValue(_player) is not null
+            ? ResolvedPlayers.TryGetValue(parseResult, out var resolved) ? resolved.Value : null
+            : Resolve(
             parseResult.GetValue(_entity),
             parseResult.GetValue(_type),
             parseResult.GetValue(_id),

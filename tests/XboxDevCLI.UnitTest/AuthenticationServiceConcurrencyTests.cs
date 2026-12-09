@@ -13,8 +13,6 @@ namespace XboxDevCLI.UnitTest;
 /// empties its in-memory cache to reload it before every call, so a lookup that overlaps another
 /// call finds no account.
 /// </summary>
-// Registering the real token cache warns on stderr when Linux has no keyring.
-[Collection("ConsoleRedirect")]
 public class AuthenticationServiceConcurrencyTests
 {
     [Fact]

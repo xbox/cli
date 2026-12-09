@@ -277,7 +277,7 @@ internal static class ApiPolicyCommandFactory
     {
         yield return StatusRow.Field(
             "Version",
-            Text(policy, nameof(GetPolicyResponse.PolicyVersion)).In(StyleNames.GridValueSubject),
+            TerminalValues.Text(policy, nameof(GetPolicyResponse.PolicyVersion)).In(StyleNames.GridValueSubject),
             TerminalValues.Read(policy, nameof(GetPolicyResponse.LastUpdated)) is { ValueKind: JsonValueKind.String } updated
                 ? Line.Plain("updated ").Then(TerminalValues.Time(updated))
                 : null);
@@ -316,7 +316,7 @@ internal static class ApiPolicyCommandFactory
         {
             yield return StatusRow.Field(
                 TerminalValues.Read(statement, nameof(PermissionStatement.Effect))?.ToString() ?? "-",
-                Text(statement, nameof(PermissionStatement.Resource)),
+                TerminalValues.Text(statement, nameof(PermissionStatement.Resource)),
                 Line.Join([
                     Labeled("action", statement, nameof(PermissionStatement.Action)),
                     Labeled("principal", statement, nameof(PermissionStatement.Principal)),
@@ -334,11 +334,6 @@ internal static class ApiPolicyCommandFactory
         TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value
             ? Line.Plain(label + " ").Then(TerminalValues.Text(value))
             : null;
-
-    private static Line Text(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
-            ? TerminalValues.Text(value)
-            : TerminalValues.Missing;
 
     #endregion
 

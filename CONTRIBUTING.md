@@ -41,16 +41,13 @@ When running from source, prefix commands with `dotnet run --project src/XboxDev
 dotnet run --project src/XboxDevCLI -- auth login
 ```
 
-The installed executable name is defined once by `CliCommandName` in
-`Directory.Build.props`. Runtime help and examples must use
-`CliIdentity.CommandName`; release packaging resolves the same MSBuild property.
-Keep the executable name independent from the `XboxDevCLI` identifier used in
-namespaces, project paths, the configuration prefix, telemetry identity, and the
-token cache, so changing the command doesn't break existing user state.
+`CliCommandName` in `Directory.Build.props` sets the installed executable name. Runtime help
+and examples must use `CliIdentity.CommandName`. Keep the executable name separate from the
+`XboxDevCLI` identifier used in namespaces, project paths, the configuration prefix, telemetry
+identity, and the token cache, so renaming the command doesn't break existing user state.
 
-Use **XBOX** in all authored prose; never use "Xbox" as standalone brand copy.
-Don't change established identifiers or generated PlayFab source to enforce
-this copy convention.
+Write the brand as **XBOX** in prose, never "Xbox". Don't change established identifiers or
+generated PlayFab source to follow this rule.
 
 ### Testing
 
@@ -79,11 +76,10 @@ large entrypoint.
   CloudScript, and so on). `CloudScriptCommandFactory` in turn composes the `classic` and
   `function` sub-groups.
 
-The shape is deliberate: each family keeps its parsing, validation, and help text together;
-contributors usually touch one file instead of competing over a central one; tests can target a
-single factory surface; and the cross-cutting behavior that must stay consistent — auth,
-configuration, output formatting, and the destructive gate — stays centralized in one invocation
-path.
+Each family keeps its parsing, validation, and help text in its own factory, so a change usually
+touches one file, and tests can target that factory alone. Behavior that must be the same for
+every command — authentication, configuration, output formatting, and confirmation of destructive
+operations — stays in one shared invocation path.
 
 When adding a command:
 
@@ -91,10 +87,11 @@ When adding a command:
 2. Wire it at one composition point — `Program.cs` for a top-level command, or
    `PlayFabCommandFactory.cs` for a `playfab` subgroup.
 3. Route PlayFab calls through `Program.InvokeApiAsync` or a shared helper rather than
-   constructing a client directly, so output formatting and the destructive gate still apply.
-4. Verify the API path exists in
-   [`PlayFabApiMetadata.cs`](src/XboxDevCLI/PlayFab/Generated/PlayFabApiMetadata.cs). Don't
-   invent endpoints — a hallucinated path fails only at runtime, against a real title.
+   constructing a client directly, so shared output formatting and destructive-operation
+   confirmation still apply.
+4. Use only API paths listed in
+   [`PlayFabApiMetadata.cs`](src/XboxDevCLI/PlayFab/Generated/PlayFabApiMetadata.cs). A path
+   that isn't there still builds, but fails at runtime against a real title.
 5. Add or update tests under [`tests/XboxDevCLI.UnitTest`](tests/XboxDevCLI.UnitTest).
 6. Update the docs, as described below.
 
@@ -141,7 +138,7 @@ Changes keep coverage at or above these levels:
 | Overall project line coverage  | 70%     |
 | Coverage of changed lines      | 80%     |
 
-New code should ship with tests that keep coverage of the changed lines above the floor.
+Add tests with new code so coverage of the changed lines stays at or above 80%.
 [Testing and coverage](docs/contributing/testing.md) shows how to check it locally.
 
 ### Fuzz testing
@@ -189,11 +186,13 @@ modify the generator itself.
 | `include` | API groups to include (empty = all) |
 | `exclude.groups` | API groups to exclude |
 | `exclude.apis` | Per-group operation exclusions (`{ "GroupName": ["OpId1"] }`) |
+| `includeOperations` | Per-group operations to generate from a group that isn't otherwise generated (`{ "GroupName": ["OpId1"] }`) |
 | `preferences.nullableReferenceTypes` | Emit `#nullable enable` and nullable annotations |
 | `preferences.generateXmlDocs` | Emit XML doc comments from the spec descriptions |
 
 Note that `exclude.groups` currently omits `Client`, `Server`, and `Matchmaker`, so those paths
-are absent from the metadata and the generated models.
+are absent from the metadata and the generated models. `includeOperations` adds the three `Server`
+lookups that find a player's PlayFab ID from a PSN, Steam, or Nintendo ID, which `--player` uses.
 
 To work against a local checkout of the specs:
 
@@ -233,10 +232,9 @@ dotnet run --project tools/UnicodeWidthCodeGen -- --unicode-version 18.0.0
 dotnet run --project tools/UnicodeWidthCodeGen -- --input ./EastAsianWidth.txt
 ```
 
-Everything else about a character's width — whether it is a combining mark, a spacing mark, a
-joiner, or a grapheme cluster boundary — comes from .NET's own Unicode data at runtime, so this
-table is the only thing that has to be regenerated. That data tracks the runtime's Unicode
-version rather than this table's, and is usually a release or two behind it. The two are pinned
-separately on purpose: East Asian Width is the one property .NET doesn't expose, and a character
-assigned since the runtime's release is better measured from newer width data than left to
-default to narrow.
+Everything else about a character's width — whether it's a combining mark, a spacing mark, a
+joiner, or a grapheme cluster boundary — comes from .NET's Unicode data at runtime, so this
+table is the only thing to regenerate. The runtime's Unicode version is usually a release or two
+behind the table's. The table is pinned separately because .NET doesn't expose East Asian Width,
+and a character added since the runtime's release is measured more accurately from newer width
+data than by defaulting to narrow.

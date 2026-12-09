@@ -8,6 +8,7 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.PlayFab.Generated.Multiplayer;
+using XboxDevCLI.Safety;
 using XboxDevCLI.Services;
 using XboxDevCLI.Telemetry;
 using XboxDevCLI.Terminal;
@@ -27,7 +28,7 @@ namespace XboxDevCLI.PlayFab.Commands;
 /// The commands whose request body carries a credential (see <see cref="SecretBodies"/>) take it
 /// only from <c>--body-file</c>.
 /// </summary>
-internal static class MpsCommandFactory
+internal static partial class MpsCommandFactory
 {
     /// <summary>
     /// Describes a single MPS leaf command: its command path under <c>mps</c>
@@ -137,12 +138,12 @@ internal static class MpsCommandFactory
             "Get a URL to download a stopped server's logs from",
             [new("Get a stopped server's logs", "xbox playfab mps server get-logs --server-id SERVER123")],
             Output: "That the logs have a download URL, which shows as ********. --output json writes the URL as "
-                + "LogDownloadUrl."),
+                + "LogDownloadUrl, a pre-authenticated URL that grants access to the logs."),
         new(["server", "get-session-logs"], "/MultiplayerServer/GetMultiplayerSessionLogsBySessionId",
             "Get a URL to download a stopped server's logs from, by session ID",
             [new("Get the logs of a session's stopped server", "xbox playfab mps server get-session-logs --session-id 11111111-2222-3333-4444-555555555555")],
             Output: "That the logs have a download URL, which shows as ********. --output json writes the URL as "
-                + "LogDownloadUrl."),
+                + "LogDownloadUrl, a pre-authenticated URL that grants access to the logs."),
 
         // asset
         new(["asset", "list"], "/MultiplayerServer/ListAssetSummaries",
@@ -155,12 +156,14 @@ internal static class MpsCommandFactory
             "Get a URL to upload a multiplayer server asset to",
             [new("Get a URL to upload gameserver.zip to", "xbox playfab mps asset get-upload-url --asset-name gameserver.zip")],
             Output: "The asset's file name. The upload URL shows as ********, as it does with --output table. "
-                + "--output json writes it as AssetUploadUrl."),
+                + "--output json writes it as AssetUploadUrl, a pre-authenticated URL that "
+                + "grants upload access."),
         new(["asset", "get-download-url"], "/MultiplayerServer/GetAssetDownloadUrl",
             "Get a URL to download a multiplayer server asset from",
             [new("Get a URL to download gameserver.zip from", "xbox playfab mps asset get-download-url --asset-name gameserver.zip")],
             Output: "The asset's file name. The download URL shows as ********, as it does with --output table. "
-                + "--output json writes it as AssetDownloadUrl."),
+                + "--output json writes it as AssetDownloadUrl, a pre-authenticated URL that "
+                + "grants download access."),
 
         // certificate
         new(["certificate", "list"], "/MultiplayerServer/ListCertificateSummaries",
@@ -247,8 +250,9 @@ internal static class MpsCommandFactory
         new(["remote-user", "create"], "/MultiplayerServer/CreateRemoteUser",
             "Create a user for signing in to a build's VM remotely",
             [new("Create the user in remote-user.json on a VM", "xbox playfab mps remote-user create --build 11111111-2222-3333-4444-555555555555 --region EastUs --vm-id VM123 --body-file remote-user.json --playfab-title-id ABC123")],
-            Output: "The remote user's name, its password, and when it expires. The service returns the password "
-                + "only once, so save it now. --output json writes Username, Password, and ExpirationTime."),
+            Output: "The remote user's name, its password, and when it expires. The password can't be retrieved "
+                + "later. --output json writes Username, Password, and ExpirationTime. The user expires after one day "
+                + "unless the request sets ExpirationTime."),
         new(["remote-user", "delete"], "/MultiplayerServer/DeleteRemoteUser",
             "Delete a user for signing in to a build's VM remotely",
             [new("Delete the user in remote-user.json from a VM", "xbox playfab mps remote-user delete --build 11111111-2222-3333-4444-555555555555 --region EastUs --vm-id VM123 --body-file remote-user.json --playfab-title-id ABC123")]),
@@ -609,10 +613,10 @@ internal static class MpsCommandFactory
     internal sealed record NamedField(string Option, string Field, string HelpName, string Description);
 
     private static NamedField Build(string field) =>
-        new("--build", field, "id", $"Build ID. Sets {field}.");
+        new("--build", field, "build", $"Build ID or name. Sets {field}.");
 
     private static NamedField Alias(string field) =>
-        new("--alias", field, "id", $"Build alias ID. Sets {field}.");
+        new("--alias", field, "alias", $"Build alias ID or name. Sets {field}.");
 
     private static NamedField Region(string field) =>
         new("--region", field, "region", $"Azure region, such as EastUs. Sets {field}.");
@@ -632,7 +636,9 @@ internal static class MpsCommandFactory
     /// <summary>
     /// The named options each MPS command takes, keyed by API path. Each sets a field of the
     /// request body; <c>--body</c> or <c>--body-file</c> supplies the rest, and setting the same
-    /// field both ways is an error. Every value is used as given.
+    /// field both ways is an error. <c>--build</c> and <c>--alias</c> also take a name, and
+    /// <c>--region</c> defaults to the build's only region; see <see cref="ResolveNamedFieldsAsync"/>.
+    /// Every other value is used as given.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, NamedField[]> NamedFields =
         new Dictionary<string, NamedField[]>(StringComparer.Ordinal)
@@ -761,6 +767,12 @@ internal static class MpsCommandFactory
                 };
                 if (field.Option == "--region")
                 {
+                    // A destructive command gets no default region, because the region names what it removes.
+                    if (!DestructiveOperations.IsDestructive(apiPath))
+                    {
+                        option.Description += " Default: with --build, the build's region when it runs in only one.";
+                    }
+
                     // Suggests regions without checking them: PlayFab adds regions before the
                     // generated enum has them, and it refuses a misspelled one itself.
                     option.CompletionSources.Add(Enum.GetNames<AzureRegion>());
@@ -781,7 +793,11 @@ internal static class MpsCommandFactory
                         .Select(n => (n.Field, Value: parseResult.GetValue(n.Option)))
                         .Where(n => n.Value is not null)
                         .Select(n => new Program.RequestField(n.Field.Option, n.Field.Field, n.Value!))
-                        .ToList()));
+                        .ToList(),
+                    namedOptions.Any(n => n.Field.Option is "--build" or "--alias")
+                        ? (client, body, fields, ct) => ResolveNamedFieldsAsync(
+                            client, apiPath, body, fields, PlayFabCommandHelper.RecoveryOptions(parseResult), ct)
+                        : null));
         }
         else
         {

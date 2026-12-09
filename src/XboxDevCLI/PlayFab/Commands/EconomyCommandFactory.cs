@@ -13,8 +13,9 @@ using static XboxDevCLI.PlayFab.Commands.PlayFabCommandHelper;
 namespace XboxDevCLI.PlayFab.Commands;
 
 /// <summary>
-/// Creates the <c>playfab economy inventory</c> command group: reading and mutating an entity's
-/// PlayFab Economy v2 inventory. The verbs wrap the <c>/Inventory/*</c> endpoints:
+/// Creates the <c>playfab economy</c> command group. The <c>catalog</c> subgroup is built by
+/// <see cref="EconomyCatalogCommandFactory"/>. The <c>inventory</c> subgroup reads and mutates an
+/// entity's PlayFab Economy v2 inventory. Its verbs wrap the <c>/Inventory/*</c> endpoints:
 /// <list type="bullet">
 ///   <item><c>list</c> — <c>GetInventoryItems</c> (paged, optional OData <c>--filter</c>).</item>
 ///   <item><c>collection list</c> — <c>GetInventoryCollectionIds</c> (paged).</item>
@@ -56,8 +57,10 @@ internal static class EconomyCommandFactory
 
     public static Command Create()
     {
-        var economy = new Command("economy", "Manage Economy v2 inventory");
+        var economy = new Command("economy", "Read the Economy v2 catalog and manage inventory");
         economy.Subcommands.Add(CreateInventoryCommand());
+
+        economy.Subcommands.Add(PlayFabCommandFactory.Experimental(EconomyCatalogCommandFactory.Create()));
         return economy;
     }
 
@@ -93,13 +96,13 @@ internal static class EconomyCommandFactory
     private static Option<string?> CollectionIdOption() =>
         OptionalOption("--collection-id", "Inventory collection ID. Default: default.");
 
-    private static Option<int?> CountOption() =>
+    internal static Option<int?> CountOption() =>
         new("--limit")
         {
             Description = $"Page size. Default: {DefaultCount}.",
         };
 
-    private static Option<string?> ContinuationTokenOption() =>
+    internal static Option<string?> ContinuationTokenOption() =>
         OptionalOption("--continuation-token", "ContinuationToken from the previous page, to get the next.");
 
     #endregion
@@ -156,6 +159,7 @@ internal static class EconomyCommandFactory
             Examples: [
                 new("List a player's inventory", "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123"),
                 new("List up to 50 items", "xbox playfab economy inventory list --entity title_player_account/TITLEPLAYER123 --limit 50"),
+                new("List the inventory of the player with a PlayFab ID", "xbox playfab economy inventory list --player PLAYER123"),
             ]));
     }
 
@@ -294,12 +298,7 @@ internal static class EconomyCommandFactory
             Terminal: TerminalView.Collection(
                 nameof(GetTransactionHistoryResponse.Transactions),
                 "transaction",
-                new TerminalColumn(
-                    "TIME",
-                    transaction => TerminalValues.Read(transaction, nameof(Transaction.Timestamp)) is { } time
-                        ? TerminalValues.Time(time)
-                        : TerminalValues.Missing,
-                    24),
+                new TerminalColumn("TIME", transaction => TerminalValues.Time(transaction, nameof(Transaction.Timestamp)), 24),
                 TerminalColumn.Of("API", nameof(Transaction.ApiName), 28),
                 TerminalColumn.Of("OPERATION", nameof(Transaction.OperationType), 16),
                 TerminalColumn.Of("TRANSACTION ID", nameof(Transaction.TransactionId), 36)),
@@ -399,6 +398,7 @@ internal static class EconomyCommandFactory
                 context => TransactionRows(context.Payload)),
             Examples: [
                 new("Add one of an item to a player's inventory", "xbox playfab economy inventory add --entity title_player_account/TITLEPLAYER123 --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --playfab-title-id ABC123"),
+                new("Add one of an item to the inventory of the player with a Steam ID", "xbox playfab economy inventory add --player steam/76561190000000001 --item-id 11111111-2222-3333-4444-555555555555 --amount 1 --playfab-title-id ABC123"),
             ]));
     }
 
@@ -451,25 +451,48 @@ internal static class EconomyCommandFactory
         };
         var entityOptions = EntityOptions.AddTo(command, EntityPurpose, EntityRequirement.Required, titleTarget: false);
 
-        command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
+        command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+        {
+            // The batch is read before the player is looked up, so a batch that deletes can be
+            // refused before anything is sent. For a player looked up in the title, such a batch
+            // acts on the title too, so, as for file delete, the title must be on the command line.
+            var operations = await ReadOperationsAsync(
+                parseResult.GetValue(operationsOption),
+                parseResult.GetValue(operationsFileOption),
+                Console.Error,
+                cancellationToken);
+            if (operations is null)
+            {
+                return 1;
+            }
+
+            if (operations.Any(operation => operation.Delete != null)
+                && PlayerReference.Read(parseResult) is (var player, not PlayerIdKind.Title)
+                && ContextResolver.RefuseImplicitTitle(
+                    parseResult, ExecuteInventoryOperationsPath, $"{PlayerReference.OptionName} {player} and a Delete operation"))
+            {
+                return 1;
+            }
+
+            return await entityOptions.WithClientAsync(parseResult, cancellationToken, (client, entity, output, stdout, stderr, cancellationToken) =>
                 RunOpsAsync(
                     client,
                     entity!.Value,
                     parseResult.GetValue(collectionIdOption),
-                    parseResult.GetValue(operationsOption),
-                    parseResult.GetValue(operationsFileOption),
+                    operations,
                     parseResult.GetValue(idempotencyIdOption),
                     output, stdout, stderr,
                     cancellationToken,
-                    parseResult.GetValue(Program.ConfirmOption))));
+                    parseResult.GetValue(Program.ConfirmOption)));
+        });
 
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: [ExecuteInventoryOperationsPath],
             Confirms: true,
             Details:
                 "A batch with a Delete operation, which permanently removes item stacks, runs only with " +
-                "--confirm, even in a terminal.",
+                "--confirm, even in a terminal. With a --player other than title/<id>, such a batch also needs " +
+                "--playfab-title-id on the command line.",
             Output: "That the batch was applied, and the transactions it recorded. --output json writes ETag, " +
                 "IdempotencyId, and TransactionIds, not each operation's result or the changed inventory.",
             Terminal: TerminalView.Outcome(
@@ -485,15 +508,11 @@ internal static class EconomyCommandFactory
     }
 
     /// <summary>
-    /// Action for <c>economy inventory operation execute</c>: runs a transactional batch of operations, read
-    /// either inline via <c>--operations</c> or from <c>--operations-file</c> (exactly one).
+    /// The operations given inline with <c>--operations</c> or in <c>--operations-file</c>
+    /// (exactly one), or <c>null</c> after writing why they can't be read to <paramref name="stderr"/>.
     /// </summary>
-    internal static async Task<int> RunOpsAsync(
-        PlayFabApiClient client, EntityRef entity, string? collectionId,
-        string? operationsJson, string? operationsFile, string? idempotencyId,
-        OutputOptions output, TextWriter stdout, TextWriter stderr,
-        CancellationToken cancellationToken,
-        bool confirmed = false)
+    internal static async Task<List<InventoryOperation>?> ReadOperationsAsync(
+        string? operationsJson, string? operationsFile, TextWriter stderr, CancellationToken cancellationToken)
     {
         var hasInline = !string.IsNullOrWhiteSpace(operationsJson);
         var hasFile = !string.IsNullOrWhiteSpace(operationsFile);
@@ -501,7 +520,7 @@ internal static class EconomyCommandFactory
         if (hasInline == hasFile)
         {
             ErrorWriter.WriteMessage("Provide exactly one of --operations or --operations-file.", stderr);
-            return 1;
+            return null;
         }
 
         string operationsPayload;
@@ -514,7 +533,7 @@ internal static class EconomyCommandFactory
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 ErrorWriter.WriteMessage($"Could not read --operations-file '{operationsFile}': {ex.Message}", stderr);
-                return 1;
+                return null;
             }
         }
         else
@@ -525,9 +544,22 @@ internal static class EconomyCommandFactory
         if (!TryParseOperations(operationsPayload, out var operations, out var opsError))
         {
             ErrorWriter.WriteMessage(opsError!, stderr);
-            return 1;
+            return null;
         }
 
+        return operations;
+    }
+
+    /// <summary>
+    /// Action for <c>economy inventory operation execute</c>: runs a transactional batch of operations.
+    /// </summary>
+    internal static async Task<int> RunOpsAsync(
+        PlayFabApiClient client, EntityRef entity, string? collectionId,
+        List<InventoryOperation> operations, string? idempotencyId,
+        OutputOptions output, TextWriter stdout, TextWriter stderr,
+        CancellationToken cancellationToken,
+        bool confirmed)
+    {
         // An operations batch can contain Delete operations, which permanently remove item stacks.
         // The name-based guard in PlayFabApiClient only fires on Delete*/Shutdown* *paths*, and
         // this path is ExecuteInventoryOperations, so it would not catch them. Re-apply the
@@ -620,16 +652,12 @@ internal static class EconomyCommandFactory
 
     #region Terminal views
 
-    private static CommandPaging Paging(string pageSize, string token) =>
+    internal static CommandPaging Paging(string pageSize, string token) =>
         new(pageSize, token, PageSizeOption: "--limit", TokenOption: "--continuation-token");
 
     /// <summary>The transactions a write recorded, which 'inventory transaction list' shows.</summary>
     private static IEnumerable<StatusRow> TransactionRows(JsonElement response) =>
-        [StatusRow.Field(
-            "Transactions",
-            TerminalValues.Read(response, nameof(AddInventoryItemsResponse.TransactionIds)) is { } ids
-                ? TerminalValues.Text(ids)
-                : TerminalValues.Missing)];
+        [StatusRow.Field("Transactions", TerminalValues.Text(response, nameof(AddInventoryItemsResponse.TransactionIds)))];
 
     #endregion
 
@@ -761,7 +789,7 @@ internal static class EconomyCommandFactory
     }
 
     /// <summary>Trims a string option value, returning <c>null</c> when it is absent or blank.</summary>
-    private static string? Normalize(string? value) =>
+    internal static string? Normalize(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     #endregion

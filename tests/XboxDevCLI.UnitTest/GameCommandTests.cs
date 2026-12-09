@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.Identity.Client;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
+using XboxDevCLI.Telemetry;
 using XboxDevCLI.Terminal;
 using Xunit;
 
@@ -572,16 +573,109 @@ public class GameCommandTests
         Assert.Empty(client.Requests);
     }
 
-    [Fact]
-    public async Task GameGet_RequiresAtLeastOneSelector()
+    /// <summary>
+    /// With no title from anywhere, signed out the fix is to sign in; signed in, it's every way
+    /// to name one. Either way no request is made.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "Not signed in. Run 'xbox auth login' first.")]
+    [InlineData(true, "At least one of title-id, --store-id, or --keyword is required. To use a default title, set XBOX_TITLE_ID or run 'xbox context set title-id <id>'.")]
+    public async Task GameGet_WithoutASelectorSaysHowToNameOne(bool signedIn, string expected)
     {
         var client = new FakeXboxPartnerClient();
+        var recorded = TelemetryRecorder.Start();
+        try
+        {
+            var result = await InvokeWithSavedSellerAsync(client, ["game", "get"], signedIn: signedIn);
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains(expected, result.Stderr, StringComparison.Ordinal);
+            Assert.Empty(client.Requests);
+            Assert.Equal(signedIn ? null : TelemetryErrorTypes.Auth, recorded.ErrorType);
+        }
+        finally
+        {
+            TelemetryRecorder.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task GameGet_UnderAServicePrincipalSuggestsOnlyTheVariable()
+    {
+        var client = new FakeXboxPartnerClient();
+        using var mode = TestEnvironment.UseAuthenticationMode("managedidentity");
 
         var result = await InvokeAsync(client, "game", "get");
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("At least one", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("To use a default title, set XBOX_TITLE_ID.", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("context set", result.Stderr, StringComparison.Ordinal);
         Assert.Empty(client.Requests);
+    }
+
+    [Fact]
+    public async Task GameGet_SuggestsSavingTheTitleInTheSelectedProfile()
+    {
+        var client = new FakeXboxPartnerClient();
+
+        var result = await InvokeWithSavedSellerAsync(client, ["game", "get", "--profile", "test"], profile: "test");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("'xbox context set title-id <id> --profile test'", result.Stderr, StringComparison.Ordinal);
+        Assert.Empty(client.Requests);
+    }
+
+    [Fact]
+    public async Task GameGet_UsesTheSavedTitleWithoutASelector()
+    {
+        var client = new FakeXboxPartnerClient();
+
+        var result = await InvokeWithTitleVariableAsync(client, "game", "get");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("1234ABCD", client.LastTitleId);
+        Assert.Single(client.Requests);
+    }
+
+    [Theory]
+    [InlineData("--store-id", "9N0000000042")]
+    [InlineData("--keyword", "Nod")]
+    public async Task GameGet_ASelectorReplacesTheSavedTitle(string option, string value)
+    {
+        var client = new FakeXboxPartnerClient();
+
+        var result = await InvokeWithTitleVariableAsync(client, "game", "get", option, value);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(client.LastTitleId);
+    }
+
+    [Fact]
+    public async Task GameGet_RefusesTheTitleTwice()
+    {
+        var client = new FakeXboxPartnerClient();
+
+        var result = await InvokeAsync(client, "game", "get", "1234ABCD", "--title-id", "5678ABCD");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Pass the title ID once", result.Stderr, StringComparison.Ordinal);
+        Assert.Empty(client.Requests);
+    }
+
+    private static async Task<CapturedInvocation> InvokeWithTitleVariableAsync(
+        IXboxPartnerClient client,
+        params string[] commandArgs)
+    {
+        var previous = Environment.GetEnvironmentVariable("XBOX_TITLE_ID");
+        try
+        {
+            Environment.SetEnvironmentVariable("XBOX_TITLE_ID", "1234ABCD");
+            return await InvokeAsync(client, commandArgs);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XBOX_TITLE_ID", previous);
+        }
     }
 
     [Fact]
@@ -851,7 +945,8 @@ public class GameCommandTests
         string[] commandArgs,
         string? environmentSeller = null,
         SignedInIdentity? identity = null,
-        bool signedIn = true)
+        bool signedIn = true,
+        string profile = ContextProfiles.Default)
     {
         string[] variables = ["XBOX_SELLER_ID", ContextProfiles.EnvironmentVariable];
         var previous = variables.ToDictionary(name => name, name => Environment.GetEnvironmentVariable(name));
@@ -864,7 +959,8 @@ public class GameCommandTests
             ContextStore.DefaultDirectory = () => directory;
             await new ContextStore().UpdateAsync(
                 new SignedInIdentity("tenant", "user"),
-                [new ContextChange("seller-id", "http://localhost:54848", "7654321")]);
+                [new ContextChange("seller-id", "http://localhost:54848", "7654321")],
+                profile);
             ContextResolver.ReadIdentityAsync = _ =>
             {
                 identityReads++;

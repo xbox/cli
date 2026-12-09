@@ -4,7 +4,6 @@
 using System.Net;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -34,7 +33,7 @@ public sealed class StoreListingCommandTests
     [Fact]
     public async Task Get_ShowsTheListingAFeatureALine()
     {
-        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var (_, result) = await InvokeAsync(
             RoutingHttpHandler.Json(
@@ -43,7 +42,7 @@ public sealed class StoreListingCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "Title         Nod Arena",
                 "Language      en-us",
                 "Store ID      9N0000000000",
@@ -53,9 +52,6 @@ public sealed class StoreListingCommandTests
                 "              Weekly events"),
             result.Stdout);
     }
-
-    private static string Lines(params string[] lines) =>
-        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task Get_NamesTheTextThatIsNotSet()

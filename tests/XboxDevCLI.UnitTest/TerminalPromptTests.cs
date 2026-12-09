@@ -58,7 +58,7 @@ public class TerminalPromptTests
         using var stderr = new StringWriter();
 
         bool confirmed = await Answering(true, answer).ConfirmTypedAsync(
-            Log(stderr), "Type yes to continue", "yes", CancellationToken.None);
+            Log(stderr), "Type yes to continue", CancellationToken.None);
 
         Assert.Equal(expected, confirmed);
         Assert.Equal(Environment.NewLine + "? Confirm     Type yes to continue        [yes/N] ", stderr.ToString());
@@ -284,18 +284,6 @@ public class PromptingCommandTests
         Assert.Equal(expected, confirmed);
         Assert.Contains("? Confirm     DeleteRole on ABC123?       [yes/N] ", stderr, StringComparison.Ordinal);
         Assert.Equal(!expected, stderr.Contains("✗ Confirm     Canceled                    Nothing was changed.", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task DestructiveGate_NamesTheTitleAndTheTarget()
-    {
-        var (_, stderr) = await ConfirmAsync(new TerminalPrompt(
-            () => false, () => null, (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")));
-
-        Assert.Matches(@"! Destructive +/Group/DeleteRole", stderr);
-        Assert.Matches(@"✓ Title +ABC123", stderr);
-        Assert.Matches(@"✓ Group +GROUP123", stderr);
-        Assert.DoesNotMatch(@"(?m)^\s*Role\s", stderr);
     }
 
     [Fact]

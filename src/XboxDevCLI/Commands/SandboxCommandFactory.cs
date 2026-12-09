@@ -235,6 +235,8 @@ internal static class SandboxCommandFactory
     /// </summary>
     private static string Advice(Exception exception, string sellerId, string instead) => exception switch
     {
+        // The refusal's own rows say where to start, so access to the seller isn't the fix.
+        XboxPartnerApiException apiException when XboxPartnerErrorGuidance.IsNoSeller(apiException) => string.Empty,
         // A refused sign-in or seller isn't something to route around with other input.
         XboxPartnerApiException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } =>
             $" Check that you're signed in and have access to seller {sellerId}.",

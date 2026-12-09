@@ -412,7 +412,7 @@ internal sealed partial class XboxPartnerClient : IXboxPartnerClient
                 + "Microsoft Entra access token.");
         }
 
-        return new Uri($"{baseUrl.TrimEnd('/')}/{relativePath}", UriKind.Absolute);
+        return new Uri($"{baseUri.AbsoluteUri.TrimEnd('/')}/{relativePath}", UriKind.Absolute);
     }
 
     /// <summary>
@@ -461,8 +461,7 @@ internal sealed partial class XboxPartnerClient : IXboxPartnerClient
         if (string.IsNullOrWhiteSpace(accessToken))
         {
             TelemetryRecorder.RecordError(TelemetryErrorTypes.Auth);
-            throw new InvalidOperationException(
-                $"No cached authentication token. Run '{CliIdentity.CommandName} auth login' first.");
+            throw new InvalidOperationException(AuthenticationService.NotSignedInMessage);
         }
 
         return accessToken;

@@ -32,6 +32,16 @@ doesn't create or change anything in Azure.
 | `playfab cloudscript function register` | `/CloudScript/RegisterHttpFunction` | `--type http`, `--name`, and `--url` (all required); optional `--key-file`. `http` is the only type you can register. |
 | `playfab cloudscript function unregister` | `/CloudScript/UnregisterFunction` | `--name` (required). |
 
+### Credentials in list output
+
+`function list --output json` can contain credentials. Without `--type`, each function's
+[`FunctionAddress`](https://learn.microsoft.com/rest/api/playfab/cloudscript/server-side-cloud-script/list-functions)
+can contain a function key. With `--type`, JSON can contain
+[HTTP function URLs](https://learn.microsoft.com/rest/api/playfab/cloudscript/server-side-cloud-script/list-http-functions)
+with function keys, [queue connection strings](https://learn.microsoft.com/rest/api/playfab/cloudscript/server-side-cloud-script/list-queued-functions),
+or [event hub connection strings](https://learn.microsoft.com/rest/api/playfab/cloudscript/server-side-cloud-script/list-event-hub-functions).
+The default output shows a URL without its query, and table output shows only function names.
+
 ### Function keys
 
 An HTTP-triggered Azure Function with function-level authorization, Azure's default, needs

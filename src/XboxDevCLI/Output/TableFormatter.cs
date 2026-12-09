@@ -31,7 +31,7 @@ internal static class TableFormatter
     // Its own instance, so IsMissing can tell it from a value that is the text "-".
     private static readonly string NullCell = new('-', 1);
 
-    /// <summary>Whether <paramref name="cell"/>, from <see cref="ExtractRows(JsonElement, TableView)"/>, stands for a missing value.</summary>
+    /// <summary>Whether <paramref name="cell"/>, from <see cref="ExtractRows"/>, stands for a missing value.</summary>
     internal static bool IsMissing(string cell) => ReferenceEquals(cell, NullCell);
 
     /// <summary>What a truncated cell ends with, and how many cells that costs.</summary>
@@ -68,7 +68,7 @@ internal static class TableFormatter
     /// </exception>
     internal static string Format(JsonElement payload, TableView view)
     {
-        var rows = ExtractRows(payload, view);
+        var rows = ExtractRows(payload, view, out _);
         return rows.Count == 0
             ? EmptyNotice
             : Render(view.Columns, rows);
@@ -79,10 +79,6 @@ internal static class TableFormatter
     /// or per item of an expanded list, with transforms and redaction applied: the rows a table
     /// shows, for another layout to show them.
     /// </summary>
-    internal static IReadOnlyList<string[]> ExtractRows(JsonElement payload, TableView view) =>
-        ExtractRows(payload, view, out _);
-
-    /// <inheritdoc cref="ExtractRows(JsonElement, TableView)"/>
     /// <param name="payload">The response payload.</param>
     /// <param name="view">The declared collection and columns.</param>
     /// <param name="expandedItems">
@@ -125,19 +121,13 @@ internal static class TableFormatter
         return rows;
     }
 
-    /// <summary>The cells <paramref name="view"/> reads from a bare collection, such as a gateway's JSON array.</summary>
-    internal static IReadOnlyList<string[]> ExtractCollectionRows(JsonElement collection, TableView view)
+    /// <summary>Renders a collection, including a gateway response that is a bare JSON array.</summary>
+    internal static string FormatCollection(JsonElement collection, TableView view)
     {
         ArgumentNullException.ThrowIfNull(view);
         ValidateColumns(view);
         var expandedItems = 0;
-        return ReadRows(collection, view.Collection, view, label: null, ref expandedItems);
-    }
-
-    /// <summary>Renders a collection, including a gateway response that is a bare JSON array.</summary>
-    internal static string FormatCollection(JsonElement collection, TableView view)
-    {
-        var rows = ExtractCollectionRows(collection, view);
+        var rows = ReadRows(collection, view.Collection, view, label: null, ref expandedItems);
         return rows.Count == 0
             ? EmptyNotice
             : Render(view.Columns, rows);

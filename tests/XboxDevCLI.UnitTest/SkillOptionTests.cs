@@ -15,11 +15,11 @@ public class SkillOptionTests
         // A service-principal mode with none of its settings fails anything that prepares sign-in.
         using var automation = TestEnvironment.UseAuthenticationMode("clientsecret");
 
-        var (exitCode, stdout, stderr) = await MainAsync(["--skill"]);
+        var (exitCode, stdout, stderr) = await TestEnvironment.MainAsync(["--skill"]);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stderr);
-        Assert.Equal(File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "XboxDevCLI", "Resources", "SKILL.md")), stdout);
+        Assert.Equal(File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot(), "src", "XboxDevCLI", "Resources", "SKILL.md")), stdout);
     }
 
     /// <summary>
@@ -29,7 +29,7 @@ public class SkillOptionTests
     [Fact]
     public void FrontMatter_IsANameAndAQuotedDescription()
     {
-        var lines = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "XboxDevCLI", "Resources", "SKILL.md"))
+        var lines = File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot(), "src", "XboxDevCLI", "Resources", "SKILL.md"))
             .ReplaceLineEndings("\n").Split('\n');
 
         Assert.Equal("---", lines[0]);
@@ -45,16 +45,8 @@ public class SkillOptionTests
     [Fact]
     public void GuideLinks_NameAPublishedPage()
     {
-        var root = RepositoryRoot();
-        var skill = File.ReadAllText(Path.Combine(root, "src", "XboxDevCLI", "Resources", "SKILL.md"));
-
-        // The development repository keeps the user docs in docs/public, and the released source
-        // keeps them in docs.
-        var docs = Path.Combine(root, "docs", "public");
-        if (!Directory.Exists(docs))
-        {
-            docs = Path.Combine(root, "docs");
-        }
+        var skill = File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot(), "src", "XboxDevCLI", "Resources", "SKILL.md"));
+        var docs = TestEnvironment.UserDocs();
 
         var pages = Regex.Matches(skill, @"https://docs\.xbox\.com/tools/xbox-cli/(\S+?\.md)")
             .Select(match => match.Groups[1].Value)
@@ -69,41 +61,9 @@ public class SkillOptionTests
     [Fact]
     public async Task RootHelp_PointsAgentsToTheSkill()
     {
-        var (exitCode, stdout, _) = await MainAsync(["--help"]);
+        var (exitCode, stdout, _) = await TestEnvironment.MainAsync(["--help"]);
 
         Assert.Equal(0, exitCode);
         Assert.Contains("Run `xbox --skill`", stdout, StringComparison.Ordinal);
-    }
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "XboxDevCLI.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
-        return directory!.FullName;
-    }
-
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> MainAsync(string[] args)
-    {
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-        try
-        {
-            var exitCode = await Program.Main(args);
-            return (exitCode, stdout.ToString(), stderr.ToString());
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
     }
 }

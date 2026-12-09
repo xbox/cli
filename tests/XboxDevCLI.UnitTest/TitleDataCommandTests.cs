@@ -16,26 +16,20 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class TitleDataCommandTests
 {
-    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
-    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
-
-    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
-
     [Fact]
     public async Task Get_EveryKey_ShowsARowForEachKey()
     {
         var handler = new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{"Data":{"MOTD":"Welcome back","Limits":"{\"max\":5}"}}}"""));
         using var client = PlayFabTestClient.Create(handler);
         var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(TerminalAt100);
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var exit = await TitleDataCommandFactory.RunGetAsync(
             client, internalTier: false, positionalKey: null, keyOptions: [], explicitStructuredOutput: false,
-            TerminalOptions("playfab", "title-data", "get"), stdout, new StringWriter(), CancellationToken.None);
+            TestEnvironment.TerminalOptions("playfab", "title-data", "get"), stdout, new StringWriter(), CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Equal(Lines("MOTD     Welcome back", "Limits   {\"max\":5}"), stdout.ToString());
+        Assert.Equal(StepRowText.Lines("MOTD     Welcome back", "Limits   {\"max\":5}"), stdout.ToString());
     }
 
     [Fact]
@@ -44,21 +38,21 @@ public class TitleDataCommandTests
         var handler = new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{}}"""));
         using var client = PlayFabTestClient.Create(handler);
         var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(TerminalAt100);
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var exit = await TitleDataCommandFactory.RunSetAsync(
             client, internalTier: true, key: null, value: null, dataJson: """{"MOTD":"Hi","Limits":"5"}""",
-            TerminalOptions("playfab", "title-data", "set", "--internal", "--data", "{}"), stdout, new StringWriter(), CancellationToken.None);
+            TestEnvironment.TerminalOptions("playfab", "title-data", "set", "--internal", "--data", "{}"), stdout, new StringWriter(), CancellationToken.None);
 
         Assert.Equal(0, exit);
-        Assert.Equal(Lines("● Saved       MOTD · Limits               Internal title data"), stdout.ToString());
+        Assert.Equal(StepRowText.Lines("● Saved       MOTD · Limits               Internal title data"), stdout.ToString());
     }
 
     [Fact]
     public async Task Set_WhenAKeyIsRejected_NamesTheKeysSavedAndTheOneThatFailed()
     {
         var calls = 0;
-        var handler = new RoutingHandler(_ => ++calls == 1
+        var handler = new RoutingHttpHandler(_ => ++calls == 1
             ? Ok("""{"code":200,"status":"OK","data":{}}""")
             : new HttpResponseMessage(HttpStatusCode.BadRequest)
             {
@@ -67,26 +61,20 @@ public class TitleDataCommandTests
         using var client = PlayFabTestClient.Create(handler);
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        using var _ = TerminalStream.Simulate(TerminalAt100);
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var exit = await TitleDataCommandFactory.RunSetAsync(
             client, internalTier: false, key: null, value: null, dataJson: """{"MOTD":"Hi","Bad Key":"5"}""",
-            TerminalOptions("playfab", "title-data", "set", "--data", "{}"), stdout, stderr, CancellationToken.None);
+            TestEnvironment.TerminalOptions("playfab", "title-data", "set", "--data", "{}"), stdout, stderr, CancellationToken.None);
 
         Assert.Equal(1, exit);
         Assert.Empty(stdout.ToString());
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "✓ Saved       MOTD",
                 "✗ Not saved   Bad Key",
                 "✗ InvalidParams  Invalid key                 HTTP 400 · code 1000"),
             stderr.ToString());
-    }
-
-    private sealed class RoutingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(respond(request));
     }
 
     private static HttpResponseMessage Ok(string json) =>

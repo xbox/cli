@@ -30,7 +30,8 @@ public class PrivacyCommandTests
             var sub = privacy.Subcommands.First(c => c.Name == name);
             var option = sub.Options.FirstOrDefault(o => o.Name == "--playfab-id");
             Assert.NotNull(option);
-            Assert.True(option!.Required);
+            Assert.Contains(sub.Options, o => o.Name == "--player");
+            Assert.Contains(sub.Parse([]).Errors, e => e.Message == PlayerOptions.RequiredError);
         }
     }
 

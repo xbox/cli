@@ -213,7 +213,7 @@ internal static class StatusCommandFactory
 
     /// <summary>Writes <paramref name="rows"/> to stdout as a grid, for the auth commands' results.</summary>
     internal static void WriteRows(IEnumerable<StatusRow> rows) =>
-        ResultWriter.WriteTerminal(new StatusGrid(rows).ToRenderable(ResultWriter.Unicode(Console.Out)), Console.Out);
+        ResultWriter.WriteRows(rows, Console.Out, layout: null);
 
     /// <summary>When a token expires, in UTC, as terminal output shows times.</summary>
     internal static Line Expires(DateTimeOffset expiresOn) =>

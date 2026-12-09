@@ -135,14 +135,6 @@ internal sealed class StepLog
         return result;
     }
 
-    /// <summary>Runs <paramref name="work"/> as a step that settles as <paramref name="settled"/>.</summary>
-    internal Task RunAsync(string label, string activity, Func<Task> work, StatusRow settled) =>
-        RunAsync<bool>(label, activity, async () =>
-        {
-            await work().ConfigureAwait(false);
-            return true;
-        }, _ => settled);
-
     /// <summary>
     /// Asks <paramref name="question"/> as a row, such as
     /// <c>? Confirm   Publish "First Look"?   [y/N]</c>, and returns whether the answer was yes.
@@ -152,7 +144,7 @@ internal sealed class StepLog
     /// <param name="question">The question, naming what will change.</param>
     /// <param name="cancellationToken">Stops waiting for the answer.</param>
     /// <param name="canceled">What didn't happen when the answer is no, such as <c>Game 9N0000000000 wasn't bound</c>.</param>
-    /// <param name="word">A word to type to go ahead, such as <c>yes</c>, for a change that can't be undone; <c>y</c> doesn't count.</param>
+    /// <param name="typed">Whether going ahead takes a typed <c>yes</c>, for a change that can't be undone; <c>y</c> doesn't count.</param>
     /// <returns>
     /// <c>true</c> to go ahead. Without <c>--confirm</c>, with <c>--no-input</c>, or without a
     /// terminal to ask at, nothing is asked and the answer is no, with a row saying how to confirm.
@@ -163,7 +155,7 @@ internal sealed class StepLog
         Line question,
         CancellationToken cancellationToken,
         Line? canceled = null,
-        string? word = null)
+        bool typed = false)
     {
         const string Label = "Confirm";
         if (confirmed)
@@ -183,9 +175,9 @@ internal sealed class StepLog
             return false;
         }
 
-        if (await (word is null
-                ? prompt.ConfirmAsync(this, question, cancellationToken)
-                : prompt.ConfirmTypedAsync(this, question, word, cancellationToken)).ConfigureAwait(false))
+        if (await (typed
+                ? prompt.ConfirmTypedAsync(this, question, cancellationToken)
+                : prompt.ConfirmAsync(this, question, cancellationToken)).ConfigureAwait(false))
         {
             return true;
         }

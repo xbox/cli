@@ -172,25 +172,40 @@ internal sealed class XboxLiveConfigurationTarget
     }
 
     /// <summary>
-    /// Explains that the write changes configuration other titles share and asks whether to go ahead. Returns
-    /// true only when the user says yes at a terminal. Without one it writes the service's error, which says how
-    /// to opt in, and returns false.
+    /// Sends with <paramref name="send"/>, passing whether to allow shared configuration. When XBOX services refuse
+    /// because other titles share the configuration, it calls <paramref name="onRefused"/>, explains, and asks
+    /// whether to send again allowing it; without a terminal it writes the service's error, which says how to opt in.
+    /// Returns null, having written why, when it doesn't send again.
     /// </summary>
-    public static async Task<bool> ConfirmSharedConfigurationAsync(
-        SharedConfiguration shared,
-        XboxPartnerApiException refusal,
+    public static async Task<T?> SendConfirmingSharedConfigurationAsync<T>(
+        bool allowShared,
+        Func<bool, Task<T>> send,
         bool validateOnly,
         TerminalPrompt? prompt,
         TextWriter stderr,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action? onRefused = null)
+        where T : class
     {
+        XboxPartnerApiException refusal;
+        SharedConfiguration shared;
+        try
+        {
+            return await send(allowShared).ConfigureAwait(false);
+        }
+        catch (XboxPartnerApiException ex) when (!allowShared && ReadSharedConfiguration(ex) is { } found)
+        {
+            (refusal, shared) = (ex, found);
+        }
+
+        onRefused?.Invoke();
         Terminal.ErrorWriter.WriteWarning(SharedConfigurationMessage(shared, validateOnly), stderr);
         if (prompt is null || !prompt.IsInteractive)
         {
             XboxPartnerCommandSupport.WriteProblem(
                 XboxPartnerCommandErrorFormatter.Format(refusal, compact: true), stderr);
             TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
+            return null;
         }
 
         var log = new Terminal.StepLog(Terminal.TerminalStream.For(stderr));
@@ -210,7 +225,7 @@ internal sealed class XboxLiveConfigurationTarget
 
         if (confirmed)
         {
-            return true;
+            return await send(true).ConfigureAwait(false);
         }
 
         log.Write(Terminal.StatusRow.Failed(
@@ -219,7 +234,7 @@ internal sealed class XboxLiveConfigurationTarget
             validateOnly ? "Nothing was validated." : "Nothing was changed."));
         XboxPartnerCommandSupport.WriteCorrelationRow(refusal.CorrelationId, stderr);
         TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-        return false;
+        return null;
     }
 
     /// <summary>A configuration other titles are bound to: its SCID, the title that owns it, and theirs.</summary>

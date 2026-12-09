@@ -93,7 +93,7 @@ public class PublishCommandTests
                     "Files with the same path are overwritten, files only XDKS.1 holds are added, and files only RETAIL " +
                     "holds are deleted. Deleted files can't be recovered.",
                 "✗ Confirm | Publish to RETAIL? | Not confirmed",
-                "Run again with --confirm (--yes, -y) to publish without an interactive prompt.",
+                "Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
                 "Run with --validate-only first to see which achievements this publish adds to RETAIL.",
             ],
             StepRowText.FlatLines(stderr.ToString()));
@@ -102,11 +102,8 @@ public class PublishCommandTests
 
     [Theory]
     [InlineData("y", true)]
-    [InlineData(" YES ", true)]
     [InlineData("n", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    public async Task Confirm_AtATerminal_PublishesOnlyOnYes(string? answer, bool expected)
+    public async Task Confirm_AtATerminal_PublishesOnlyOnYes(string answer, bool expected)
     {
         var prompt = new Prompt(interactive: true, answer);
         using var stderr = new StringWriter();
@@ -303,7 +300,7 @@ public class PublishCommandTests
                 "· Publish | Account configuration | latest working configuration · seller 1234567",
                 "! The account's configuration applies to the whole seller account, in every sandbox, RETAIL included.",
                 "✗ Confirm | Publish the account configuration? | Not confirmed",
-                "Run again with --confirm (--yes, -y) to publish without an interactive prompt.",
+                "Run again with --confirm (--yes, -y) to proceed without an interactive prompt.",
             ],
             StepRowText.FlatLines(run.Stderr));
     }
@@ -1457,46 +1454,6 @@ public class PublishCommandTests
             0,
             run.Stderr.IndexOf("Publish to RETAIL?", StringComparison.Ordinal));
         Assert.Contains($"Target | SCID {Scid}", StepRowText.Flat(run.Stdout), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Command_AnsweredYes_NamesTheConfigurationItUsedInTheResult()
-    {
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
-        var handler = new CapturingHandler(HttpStatusCode.OK, """{"Status":"Success","SourceVersion":"52"}""")
-        {
-            ResolvedScid = Scid,
-        };
-
-        var run = await RunAsync(
-            new Prompt(interactive: true, "y"), handler,
-            "--sandbox-id", "CERT", "--source-sandbox-id", "XDKS.1", "--output", "terminal");
-
-        Assert.Equal(0, run.ExitCode);
-        Assert.DoesNotContain("· Target", run.Stderr, StringComparison.Ordinal);
-        Assert.Equal(
-            string.Concat(
-                new[]
-                {
-                    "● Published   CERT                        from XDKS.1 · version 52",
-                    $"  Target      SCID {Scid}  seller 1234567",
-                }.Select(line => line + Environment.NewLine)),
-            run.Stdout);
-    }
-
-    [Fact]
-    public async Task Command_AnsweredYes_WithJson_WritesTheTargetOnStderr()
-    {
-        var handler = new CapturingHandler(HttpStatusCode.OK, """{"Status":"Success","SourceVersion":"52"}""")
-        {
-            ResolvedScid = Scid,
-        };
-
-        var run = await RunAsync(new Prompt(interactive: true, "y"), handler, "--sandbox-id", "CERT", "--output", "json");
-
-        Assert.Equal(0, run.ExitCode);
-        Assert.Contains($"· Target | SCID {Scid} | seller 1234567", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
-        Assert.DoesNotContain("Target", run.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

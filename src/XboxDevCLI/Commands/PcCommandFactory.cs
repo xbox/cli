@@ -114,10 +114,7 @@ internal static class PcCommandFactory
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption()
             .AsContextValue(ContextEndpoint.XboxPartner, IsNumber);
         seller.Description = "Seller whose sandbox a sandbox number selects. Not used with a sandbox ID.";
-        var confirm = new Option<bool>("--confirm", "--yes", "-y")
-        {
-            Description = "Switch without asking first.",
-        };
+        var confirm = XboxLiveCommandSupport.CreateConfirmOption("Switch without asking first.");
         var noApps = new Option<bool>("--no-apps")
         {
             Description = "Don't reopen the Microsoft Store and XBOX app.",
@@ -149,19 +146,14 @@ internal static class PcCommandFactory
             Table: SandboxSetTableView,
             Terminal: TerminalView.Rendered));
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-        {
-            var confirmed = parseResult.GetResult(confirm) is { Implicit: false }
-                ? parseResult.GetValue(confirm)
-                : parseResult.GetValue(Program.ConfirmOption);
-            return SetAsync(
+            SetAsync(
                 parseResult,
                 parseResult.GetValue(sandboxArgument)!,
-                confirmed,
+                XboxLiveCommandSupport.IsConfirmed(parseResult, confirm),
                 parseResult.GetValue(noApps),
                 dependencies,
                 number => ResolveNumberAsync(parseResult, number, seller, clientFactory, cancellationToken),
-                cancellationToken);
-        });
+                cancellationToken));
         return command;
     }
 
@@ -525,28 +517,14 @@ internal static class PcCommandFactory
     {
         var json = JsonSerializer.Serialize(result);
         var output = OutputOptions.From(parseResult);
-        if (output.TableView is { } view)
+        if (rows is not null && output.IsTerminal)
         {
-            using var document = JsonDocument.Parse(json);
-            Console.WriteLine(TableFormatter.Format(document.RootElement, view));
-            return;
+            ResultWriter.WriteAfterSteps(json, output, rows, Console.Out, Console.Error, envelope: false);
         }
-
-        if (output.IsTerminal)
+        else
         {
-            if (rows is null)
-            {
-                ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
-            }
-            else
-            {
-                ResultWriter.WriteAfterSteps(json, output, rows, Console.Out, Console.Error, envelope: false);
-            }
-
-            return;
+            ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
         }
-
-        Console.WriteLine(PlayFabApiClient.FormatJson(json, output.IsCompact));
     }
 
     private static string? Sandbox(JsonElement result) =>

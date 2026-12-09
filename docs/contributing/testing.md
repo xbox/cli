@@ -29,11 +29,48 @@ Tests that redirect `Console.Out` or `Console.Error` must join the
 `[Collection("ConsoleRedirect")]` xUnit collection, because console streams are shared by the
 whole process and these tests can't run in parallel.
 
+The unit tests never use your own CLI state. A module initializer in
+`tests/XboxDevCLI.UnitTest/TestEnvironment.cs` points the state folder at a temporary folder
+and keeps the token cache in memory, so no test reads or writes your saved context, token
+cache, keyring, or Keychain. A test that changes either for itself must join
+`[Collection(nameof(CliStateEnvironmentCollection))]` and call `TestEnvironment.Reset()` when
+it's done.
+
+A built `xbox` that you run for testing uses your own state folder: `xbox context set` changes
+your saved context, and `xbox auth login` and `xbox auth logout` change your sign-in. On Windows,
+give it a scratch profile folder first, which moves both the state folder and the token cache:
+
+```powershell
+$env:USERPROFILE = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP (New-Guid))).FullName
+```
+
+This works only when your local application data folder follows your profile folder, so check
+that a new process sees the scratch folder:
+
+```powershell
+powershell -NoProfile -Command "[Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')"
+```
+
+If it prints your usual folder, such as when your organization redirects it, the CLI still uses
+your own state, and you should test as a separate Windows user instead.
+
+On Linux, a scratch `XDG_DATA_HOME` moves the state folder and saved context:
+
+```bash
+export XDG_DATA_HOME="$(mktemp -d)"
+```
+
+When a keyring is available, the token cache stays in it, so `xbox auth login` and
+`xbox auth logout` still change your own sign-in. On macOS, the token cache is always in your
+Keychain.
+
 ## Live end-to-end tests
 
-The end-to-end harness runs a published CLI executable as a service principal against real
-services. Its live tests skip unless `E2E_GITHUB_ENVIRONMENT` is set, and they're meant to run
-in a GitHub Actions job bound to an environment that supplies these variables:
+The end-to-end harness in `tests/XboxDevCLI.EndToEndTests/` is the test code that runs a published
+CLI executable as a service principal against real services. It's separate from the
+[tests that run as your own account](#end-to-end-tests-with-your-own-account). Its live tests skip
+unless `E2E_GITHUB_ENVIRONMENT` is set, and they're meant to run in a GitHub Actions job bound to
+an environment that supplies these variables:
 
 | Variable | Meaning |
 |----------|---------|
@@ -50,13 +87,18 @@ in a GitHub Actions job bound to an environment that supplies these variables:
 | `E2E_XBOX_PARTNER_BASE_URL` | The HTTPS origin for commands such as `xbox game` and `xbox seller`, which the `XboxPartner:BaseUrl` setting holds. |
 | `E2E_SELLER_ID` | The seller for the game-list scenario. |
 
-In `githuboidc` mode, live jobs need the `id-token: write` permission. In `azurecli` mode,
-`AZURE_CONFIG_DIR` must name the signed-in Azure CLI's configuration directory, because the
-harness gives the CLI a temporary home directory; `auth status` must still report the
-configured client and tenant IDs. When the live tests are opted in, missing or
-inconsistent configuration fails the run rather than skipping it. The harness checks the
-variables before it signs in, and passes them to the CLI as `XBOX_` variables; it doesn't pass
-on other `XBOX_*` or `E2E_*` variables from your environment, and it turns off telemetry.
+Each authentication mode has its own requirements:
+
+- In `githuboidc` mode, live jobs need the `id-token: write` permission.
+- In `azurecli` mode, `AZURE_CONFIG_DIR` must name the signed-in Azure CLI's configuration
+  directory, because the harness gives the CLI a temporary home directory. `auth status` must
+  still report the configured client and tenant IDs.
+
+The harness checks the variables before it signs in. When the live tests are opted in, missing
+or inconsistent configuration fails the run rather than skipping it.
+
+The harness passes the variables to the CLI as `XBOX_` variables. It doesn't pass on other
+`XBOX_*` or `E2E_*` variables from your environment, and it turns off telemetry.
 
 Two PlayFab scenarios run, `xbox playfab api /Admin/GetTitleData` and
 `xbox playfab title-data get foo`. Both read `E2E_PLAYFAB_TITLE_ID`, so before a run, that title
@@ -132,7 +174,8 @@ To run them with your own account:
    `tests/XboxDevCLI.E2ETest/E2ESettings.cs` lists. They name the account you signed in with; a
    seller, game, development sandbox, achievement image, playtest of the game, audience with
    members, and test account batch that the tests read, so each must already exist; and a keyword
-   that, among the seller's games, only that game's name contains.
+   that the game's name contains. The seller must also have a
+   [relying party](../commands/xbl/relying-party.md).
 3. Run the tests:
 
    ```bash
@@ -155,14 +198,21 @@ dotnet test tests/XboxDevCLI.E2ETest --filter 'FullyQualifiedName!~MsaTests'
 ### Tests that write
 
 Some tests write to production. They run only when you also set
-`XBOXDEVCLI_E2E_WRITE=true`, and the account needs permission to change the game's playtests and
-XBOX services configuration, and the seller's test accounts:
+`XBOXDEVCLI_E2E_WRITE=true`, and the account needs permission to change the game's playtests, to
+change and publish its XBOX services configuration, and to change the seller's test accounts:
 
 - One downloads the sandbox's documents and saves them unchanged. XBOX services store nothing for a
   save that changes nothing, and the test checks that.
-- One creates a draft playtest of the game, changes its description, and deletes it. The
-  playtest is named `XboxDevCLI e2e lifecycle` and the UTC time it was made, has no audiences, and
-  is never published. Before it creates one, the test deletes the game's drafts with that name that
+- One publishes the sandbox to itself, but only once `xbox xbl config status` shows that the
+  sandbox's last publish succeeded, and then `--validate-only` shows that nothing changed since.
+  XBOX services then publish nothing, and the test checks that. The checks narrow the risk rather
+  than rule it out: a newer publish that lands between the validation and the publish is undone,
+  and a title-wide change saved in that time goes live with it. Use a game whose XBOX services
+  configuration nobody else changes while the tests run. If the publish starts a job, the test
+  fails and says how to check it and publish the newer version again.
+- One creates a draft playtest of the game for the audience, changes its description, and deletes
+  it. The playtest is named `XboxDevCLI e2e lifecycle` and the UTC time it was made, and is never
+  published. Before it creates one, the test deletes the game's drafts with that name that
   are more than an hour old, which a run that stopped early can leave, and fails if it can't delete
   one. If the test fails and can't delete its own playtest, its output says so; delete the playtest
   with [`xbox playtest delete`](../commands/playtest.md#deleting-a-playtest).

@@ -95,11 +95,12 @@ public class CommandSurfaceTests
     /// </summary>
     [Theory]
     [InlineData("product", "list")]
+    [InlineData("pricing", "get", "--store-id", "9N0000000000")]
     [InlineData("playfab", "raw-api", "/Admin/GetTitleData")]
     [InlineData("xbl", "config", "commit")]
     public async Task RetiredPath_FailsClosed(params string[] args)
     {
-        var result = await InvokeAsync(args);
+        var result = await TestEnvironment.MainAsync(args);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Equal(string.Empty, result.Stdout);
@@ -121,7 +122,7 @@ public class CommandSurfaceTests
         Assert.True(TryResolveRegisteredPath(root, ["playfab", "api"], out var api));
         Assert.Empty(api!.Subcommands);
 
-        var result = await InvokeAsync(args);
+        var result = await TestEnvironment.MainAsync(args);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains($"Unrecognized command or argument '{args[^1]}'", result.Stderr, StringComparison.Ordinal);
@@ -141,7 +142,7 @@ public class CommandSurfaceTests
         var parsed = Program.BuildRootCommand().Parse(["playfab", "api", path], Program.NoResponseFileConfig);
         Assert.Contains(parsed.Errors, error => error.Message.Contains("must start with '/'", StringComparison.Ordinal));
 
-        var result = await InvokeAsync(["playfab", "api", path]);
+        var result = await TestEnvironment.MainAsync(["playfab", "api", path]);
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("must start with '/'", result.Stderr, StringComparison.Ordinal);
     }
@@ -196,7 +197,7 @@ public class CommandSurfaceTests
                 []);
             var converted = root.Replace('\\', '/') + "/Catalog/GetCatalogConfig";
 
-            var result = await InvokeAsync(["playfab", "api", converted, "--playfab-title-id", "ABC123"]);
+            var result = await TestEnvironment.MainAsync(["playfab", "api", converted, "--playfab-title-id", "ABC123"]);
 
             Assert.Equal(1, result.ExitCode);
             Assert.Contains(
@@ -472,27 +473,4 @@ public class CommandSurfaceTests
         command = current;
         return true;
     }
-
-    private static async Task<CapturedInvocation> InvokeAsync(string[] args)
-    {
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-
-        try
-        {
-            var exitCode = await Program.Main(args);
-            return new CapturedInvocation(exitCode, stdout.ToString(), stderr.ToString());
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
-    }
-
-    private sealed record CapturedInvocation(int ExitCode, string Stdout, string Stderr);
 }

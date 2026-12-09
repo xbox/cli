@@ -6,7 +6,6 @@ using System.CommandLine.Parsing;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Text.Json.Nodes;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
@@ -61,10 +60,7 @@ internal static partial class TestAccountCommandFactory
         {
             Description = "Allow changing a batch another developer created. Your permissions might still refuse it.",
         };
-        var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
-        {
-            Description = "Update without asking first.",
-        };
+        var confirmOption = XboxLiveCommandSupport.CreateConfirmOption("Update without asking first.");
         var noWaitOption = new Option<bool>("--no-wait")
         {
             Description = "Return once the service accepts the update.",
@@ -170,9 +166,7 @@ internal static partial class TestAccountCommandFactory
                 ReplaceKeywords = clearTags || parseResult.GetValue(replaceTagsOption) ? true : null,
             };
             bool allowNotMine = parseResult.GetValue(allowNotMineOption);
-            bool confirmed = parseResult.GetResult(confirmOption) is { Implicit: false }
-                ? parseResult.GetValue(confirmOption)
-                : parseResult.GetValue(Program.ConfirmOption);
+            bool confirmed = XboxLiveCommandSupport.IsConfirmed(parseResult, confirmOption);
             bool noWait = parseResult.GetValue(noWaitOption);
             TimeSpan timeout = ReadTimeout(parseResult, timeoutOption);
             return InvokeAsync(
@@ -251,7 +245,8 @@ internal static partial class TestAccountCommandFactory
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception))
                 .ConfigureAwait(false);
         }
-        catch (Exception exception) when (sentCorrelationId is null)
+        catch (Exception exception) when (sentCorrelationId is null
+            && (exception is OperationCanceledException || CommandErrorBoundary.IsExpected(exception)))
         {
             if (exception is OperationCanceledException)
             {
@@ -298,7 +293,7 @@ internal static partial class TestAccountCommandFactory
             WriteFailure(stderr, $"Request failed: {exception.Message} The request did not reach the service.");
             return 1;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (sentCorrelationId is not null)
         {
             WriteFailure(stderr, exception switch
             {
@@ -314,9 +309,14 @@ internal static partial class TestAccountCommandFactory
         }
 
         TestAccountBatchUpdate update = accepted.Update;
+        void WriteUpdate(string? state = null, TimeSpan? elapsed = null) => WriteChangeAfterSteps(
+            accepted.RawResponse, update.BatchId, state, "Updated",
+            () => XboxPartnerTableFormatter.FormatTestAccountBatchUpdate(update with { State = state ?? update.State }),
+            output, stdout, stderr, elapsed);
+
         if (update.IsUnchanged)
         {
-            WriteUpdateAfterSteps(accepted, state: null, output, stdout, stderr);
+            WriteUpdate();
             return 0;
         }
 
@@ -325,7 +325,7 @@ internal static partial class TestAccountCommandFactory
         const string StillUpdating = "The update may still be running on the service.";
         if (noWait)
         {
-            WriteUpdateAfterSteps(accepted, state: null, output, stdout, stderr);
+            WriteUpdate();
             log.Note("The update continues on the service. The batch's jobId clears once the update completes.");
             log.Write(StatusRow.Info("Next", getBatch));
             return 0;
@@ -390,12 +390,12 @@ internal static partial class TestAccountCommandFactory
                     return JobFailedExitCode;
                 }
 
-                WriteUpdateAfterSteps(accepted, UpdatedState, output, stdout, stderr, updating.Elapsed);
+                WriteUpdate(UpdatedState, updating.Elapsed);
                 return 0;
             }
 
             log.Note(DescribeNotYetUpdated(id, jobId, timeout, wait.LastBatch));
-            WriteUpdateAfterSteps(accepted, state: null, output, stdout, stderr);
+            WriteUpdate();
             log.Note($"{StillUpdating} {checkBatch}");
             return JobNotFinishedExitCode;
         }
@@ -421,30 +421,6 @@ internal static partial class TestAccountCommandFactory
         }
 
         return JobNotFinishedExitCode;
-    }
-
-    /// <summary>
-    /// Writes the update answer after the steps: set apart by a blank line in the terminal format,
-    /// whose result says whether the batch is updated, and after a row saying so in the others.
-    /// </summary>
-    private static void WriteUpdateAfterSteps(
-        TestAccountBatchUpdateResult result,
-        string? state,
-        OutputOptions output,
-        TextWriter stdout,
-        TextWriter stderr,
-        TimeSpan? elapsed = null)
-    {
-        if (output.IsTerminal)
-        {
-            ResultWriter.SetApart(stderr);
-        }
-        else if (state == UpdatedState)
-        {
-            Steps(stderr).Write(StatusRow.Outcome("Updated", FormattableString.Invariant($"Batch {result.Update.BatchId}")));
-        }
-
-        WriteUpdate(result, state, output, stdout, stderr, elapsed);
     }
 
     /// <summary>
@@ -489,7 +465,7 @@ internal static partial class TestAccountCommandFactory
             log.Note("Canceled. Nothing was changed.");
             return false;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (ConfigStatusCommandFactory.IsReadFailure(exception, cancellationToken))
         {
             WriteJobReadError(exception, output, stderr, TestAccountRequest.Get);
             log.Note($"Could not read batch {id}, so nothing was changed.");
@@ -594,47 +570,6 @@ internal static partial class TestAccountCommandFactory
             "  jobId null and the batch shows the new values: the update is done.",
             "  jobId null and the old values: the update did not happen. Sending it again is safe, " +
                 "since tags the batch already has are skipped and the other changes set values."));
-    }
-
-    /// <summary>
-    /// Writes the update answer, with <paramref name="state"/> in place of the service's when the
-    /// CLI knows more than the answer did. Other fields pass through as the service sent them.
-    /// </summary>
-    private static void WriteUpdate(
-        TestAccountBatchUpdateResult result,
-        string? state,
-        OutputOptions output,
-        TextWriter stdout,
-        TextWriter stderr,
-        TimeSpan? elapsed)
-    {
-        if (output.TableView is not null)
-        {
-            var table = XboxPartnerTableFormatter.FormatTestAccountBatchUpdate(
-                state is null ? result.Update : result.Update with { State = state });
-            stdout.WriteLine(table.Text);
-            foreach (string note in table.Notes)
-            {
-                stderr.WriteLine(note);
-            }
-
-            return;
-        }
-
-        string body = result.RawResponse;
-        if (state is not null && JsonNode.Parse(body) is JsonObject json)
-        {
-            json["state"] = state;
-            body = json.ToJsonString();
-        }
-
-        if (output.IsJson)
-        {
-            stdout.WriteLine(PlayFabApiClient.FormatJson(body, output.IsCompact));
-            return;
-        }
-
-        ResultWriter.Write(body, output, stdout, stderr, envelope: false, elapsed: elapsed);
     }
 
     /// <summary>Hints for update failures, keyed on the problem <c>code</c> only, never the detail.</summary>

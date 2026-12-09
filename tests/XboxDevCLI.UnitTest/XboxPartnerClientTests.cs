@@ -144,7 +144,7 @@ public class XboxPartnerClientTests
         using var client = CreateClient(http);
 
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.CreateAudienceAsync(
-            "http://localhost:54848", "1234567", "Testers", [], "caller-correlation"));
+            "http://localhost:54848", "1234567", "Testers", "Nod Arena", null, [], "key-1", "caller-correlation"));
 
         Assert.Equal("caller-correlation", Assert.Single(handler.Requests).Header("x-ms-correlation-id"));
         Assert.Equal("caller-correlation", XboxPartnerClient.TransportCorrelationId(error));
@@ -807,6 +807,7 @@ public class XboxPartnerClientTests
     [InlineData("https://localhost:54847")]
     [InlineData("http://127.0.0.1:8080")]
     [InlineData("https://gateway.example")]
+    [InlineData("https://gateway.example ")]
     public void BuildRequestUri_AllowsHttpsAndLoopbackDevelopmentUrls(string baseUrl)
     {
         var uri = XboxPartnerClient.BuildRequestUri(baseUrl, "xboxpartner/v1/sellers");

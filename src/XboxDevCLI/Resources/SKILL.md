@@ -49,11 +49,13 @@ documentation:
 - Otherwise, start from its index at https://docs.xbox.com/llms.txt, and fetch any page as
   Markdown by adding `.md` to its URL.
 
-For a command's syntax and output, follow its Help, which matches the installed CLI. For how a
-service behaves, follow the documentation, and name the page you used.
+## Changes
 
-## Proposing a change
+A command that changes something acts on the seller, title, and sandbox its options name. An
+option left out takes the default its Help gives. For some, that's the option's `XBOX_`
+variable, then the value saved with `xbox context set`, which `xbox context get` shows. As it
+runs, the command writes each value it took from a variable or saved context, and where the
+value came from, to stderr.
 
-Say what the command changes and on which title or seller. A few changes can't be undone, such
-as creating a game, a sandbox, a business partner, or a relying party, or publishing
-achievements to RETAIL; check the documentation before you propose one.
+A few changes can't be undone, such as creating a game, a sandbox, a business partner, or a
+relying party, or publishing achievements to RETAIL.

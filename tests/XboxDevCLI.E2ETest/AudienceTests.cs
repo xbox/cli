@@ -5,9 +5,6 @@ using System.Text.Json;
 
 namespace XboxDevCLI.E2ETest;
 
-/// <remarks>
-/// No test lists audiences: listing a seller with many audiences can time out.
-/// </remarks>
 public class AudienceTests
 {
     private static E2ESettings Settings => E2ESettings.Current;

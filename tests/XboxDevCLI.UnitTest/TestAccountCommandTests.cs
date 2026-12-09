@@ -351,6 +351,38 @@ public class TestAccountCommandTests
         Assert.DoesNotContain("batch ID", detail, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("terminal", """{"title":"This account isn't set up in Partner Center.","status":403,"code":"partner_center_user_not_found"}""")]
+    [InlineData("json", """{"title":"This account isn't set up in Partner Center.","status":403,"code":"partner_center_user_not_found"}""")]
+    [InlineData("terminal", """{"title":"Forbidden","status":403,"detail":"The authenticated developer is not authorized for an XBOX seller account.","code":"xbox_seller_not_authorized"}""")]
+    public async Task BatchList_NoSeller_ShowsWhereToStartInsteadOfTheSellerHint(string format, string body)
+    {
+        var handler = Respond(HttpStatusCode.Forbidden, body);
+
+        Invocation result = await InvokeAsync(
+            ["test-account", "batch", "list", "--seller-id", "1234567", "--output", format],
+            handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.DoesNotContain("not a member of this seller", result.Stderr, StringComparison.Ordinal);
+        if (format == "json")
+        {
+            using JsonDocument error = JsonDocument.Parse(result.Stderr);
+            Assert.Contains(
+                "https://developer.microsoft.com/games/partner/signup",
+                error.RootElement.GetProperty("hint").GetString(),
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.StartsWith(
+                "✗ Seller          Your account doesn't belong to a Partner Center seller.",
+                result.Stderr,
+                StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task BatchList_InvalidResponseBodyFailsClearly()
     {
@@ -585,6 +617,30 @@ public class TestAccountCommandTests
         }
     }
 
+    [Theory]
+    [InlineData("batch list")]
+    [InlineData("batch get 42")]
+    [InlineData("get ABCD-tester00007@xboxtest.com")]
+    [InlineData("job get job1 --batch-id 42")]
+    [InlineData("job wait job1 --batch-id 42")]
+    public async Task ReadCommands_ReportATimeoutAsATimeout(string command)
+    {
+        var handler = new XboxPartnerHttpMessageHandler(() => throw new OperationCanceledException());
+
+        Invocation result = await InvokeAsync(
+            ["test-account", .. command.Split(' '), "--seller-id", "1234567"],
+            handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Equal(
+            [
+                "✗ Error           Request timed out.",
+                $"  Correlation ID  {Assert.Single(Assert.Single(handler.Requests).Headers["x-ms-correlation-id"])}",
+            ],
+            result.Stderr.TrimEnd().Split(Environment.NewLine));
+    }
+
     [Fact]
     public async Task BatchList_OverriddenEndpointWarningOmitsTheDefaultUrl()
     {
@@ -609,6 +665,22 @@ public class TestAccountCommandTests
         Assert.Contains("XBOX_XBOXPARTNER__BASEURL", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(EndpointOverrideWarning.DefaultXboxPartnerBaseUrl, result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("default gateway", result.Stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A bug, such as using a disposed object, isn't reported as a failed request: it reaches the error boundary,
+    /// which leaves it to System.CommandLine to report with its stack trace. Every read ends in the same catch.
+    /// </summary>
+    [Fact]
+    public async Task BatchList_ABugIsReportedWithItsStackTrace()
+    {
+        var handler = new RoutingHttpHandler(_ => throw new ObjectDisposedException("client"));
+
+        Invocation result = await InvokeAsync(["test-account", "batch", "list", "--seller-id", "1234567"], handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.StartsWith("Unhandled exception: System.ObjectDisposedException", result.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]

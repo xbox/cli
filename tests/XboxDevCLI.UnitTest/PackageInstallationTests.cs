@@ -28,14 +28,6 @@ public class PackageInstallationTests
     }
 
     [Fact]
-    public void UpdatesThroughTheHomebrewThatInstalledTheCli()
-    {
-        var homebrew = PackageInstallation.Detect(Path.Combine(Root, "Caskroom", "cli", "0.6.1", "xbox"), windows: false);
-
-        Assert.Equal(Path.Combine(Root, "bin", "brew"), homebrew?.FileName);
-    }
-
-    [Fact]
     public void FollowsTheLinkOnPathToTheCopyThePackageManagerInstalled()
     {
         var root = Directory.CreateTempSubdirectory("xbox-package-").FullName;

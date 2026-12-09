@@ -163,11 +163,13 @@ If it shows an older version, another copy of `xbox` comes first on your `PATH`.
 xbox upgrade
 ```
 
-To update a WinGet or Homebrew installation, run `xbox upgrade --install`, which has WinGet or
-Homebrew install the newer release, or run `winget upgrade XBOX.cli`, or `brew update` and then
-`brew upgrade xbox/tap/cli`, yourself. To update a script installation, run the
-[install script](#linux-and-macos-install-with-a-script) again. To update a ZIP installation,
-follow the next section.
+How you update depends on how you installed the CLI:
+
+- **WinGet or Homebrew:** run `xbox upgrade --install`, which has WinGet or Homebrew install the
+  newer release. To run the package manager yourself instead, run `winget upgrade XBOX.cli`, or
+  `brew update` and then `brew upgrade xbox/tap/cli`.
+- **Install script:** run the [install script](#linux-and-macos-install-with-a-script) again.
+- **ZIP:** follow [Update a ZIP installation](#update-a-zip-installation).
 
 ## Update a ZIP installation
 

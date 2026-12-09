@@ -5,7 +5,6 @@ using System.Net;
 using System.Text.Json;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Services;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -60,13 +59,13 @@ public sealed class PackageCommandTests : IDisposable
             : request.Path.EndsWith("/p2", StringComparison.Ordinal)
                 ? RoutingHttpHandler.Json("""{"id":"p2","version":"1.0.0.1","platform":"PC","processingState":"Processed","isAvailableForPlaytest":true,"validationItems":[{"severity":"Error"}]}""")
                 : null;
-        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var (_, result) = await InvokeAsync(["package", "list", "--store-id", StoreId]);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "PLATFORM  VERSION  STATE      PLAYTEST  PACKAGE ID",
                 "PC        1.0.0.0  Processed  Ready     p1",
                 "PC        1.0.0.1  Processed  1 error   p2",
@@ -74,9 +73,6 @@ public sealed class PackageCommandTests : IDisposable
                 "2 packages"),
             result.Stdout);
     }
-
-    private static string Lines(params string[] lines) =>
-        string.Concat(lines.Select(line => line + Environment.NewLine));
 
     [Fact]
     public async Task List_ReadsEveryPackageOnMain()
@@ -327,6 +323,7 @@ public sealed class PackageCommandTests : IDisposable
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "package_permission_denied", "Packages Read permission on this game for this seller")]
     [InlineData(HttpStatusCode.Forbidden, "identity_override_not_authorized", "Your account can't use seller")]
+    [InlineData(HttpStatusCode.Forbidden, "partner_center_user_not_found", "Your account doesn't belong to a Partner Center seller.")]
     [InlineData(HttpStatusCode.BadRequest, "seller_selection_required", "Pass --seller-id")]
     [InlineData(HttpStatusCode.Forbidden, null, "names a game of this seller")]
     [InlineData(HttpStatusCode.Unauthorized, null, "Run 'xbox auth login' and retry")]

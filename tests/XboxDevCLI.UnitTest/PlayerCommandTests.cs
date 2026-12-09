@@ -69,8 +69,9 @@ public class PlayerCommandTests
     {
         var getAccount = GetAccountCommand();
 
-        var option = Assert.Single(getAccount.Options, o => o.Name == "--playfab-id");
-        Assert.True(option.Required);
+        Assert.Contains(getAccount.Options, o => o.Name == "--player");
+        var result = getAccount.Parse([]);
+        Assert.Contains(result.Errors, e => e.Message == PlayerOptions.RequiredError);
     }
 
     [Theory]

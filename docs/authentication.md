@@ -58,6 +58,12 @@ settings or token cache.
 Saved defaults, such as the seller or PlayFab title, are separate from sign-in. See
 [Context](commands/context.md).
 
+### If your account doesn't belong to a seller
+
+If a command fails with `Your account doesn't belong to a Partner Center seller.`, or
+`xbox seller list` is empty, see
+[How commands use saved values](commands/context.md#how-commands-use-saved-values).
+
 ## Sign out
 
 ```bash
@@ -117,9 +123,9 @@ See [Configuration](configuration.md) for all settings.
 > A service principal can sign in, and `auth status` reports a valid token, but its calls fail
 > with an authorization error until the service accepts it. PlayFab accepts it after a person
 > grants it access with
-> [`xbox playfab service-principal set`](commands/playfab/service-principal.md). Other
-> commands that call an online service, such as `xbox game` and `xbox xbl`, don't accept
-> service principals yet; see
+> [`xbox playfab service-principal set`](commands/playfab/service-principal.md).
+> Other commands that call an online service, such as `xbox game` and
+> `xbox xbl`, don't accept service principals yet; see
 > [Known issues](known-issues.md#xbox-game-xbox-xbl-and-similar-commands-dont-accept-service-principals-yet).
 
 Continuous integration (CI) pipelines and other unattended jobs can't complete a browser sign-in.

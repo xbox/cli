@@ -135,16 +135,16 @@ internal static class GroupTerminalViews
     /// </summary>
     /// <param name="change">The past-tense verb, such as <c>Added</c>.</param>
     /// <param name="groupId">The group's option.</param>
-    /// <param name="memberIds">The members' options.</param>
+    /// <param name="memberIds">The members' option.</param>
     /// <param name="role">The role row, or <c>null</c> to leave it out.</param>
     private static TerminalView MembersChanged(
         string change,
         Option<string> groupId,
-        GroupCommandFactory.MemberIdOptions memberIds,
+        Option<string[]> memberIds,
         Func<TerminalContext, Line?> role) => TerminalView.Outcome(
         context =>
         {
-            var ids = context.ParseResult is { } parseResult ? memberIds.Ids(parseResult) : [];
+            var ids = context.ParseResult is { } parseResult ? GroupCommandFactory.MemberIds(parseResult, memberIds) : [];
             return StatusRow.Outcome(change, TerminalValues.Count(ids.Count, "member"));
         },
         context => MemberRows(context, groupId, memberIds, role(context)));
@@ -152,21 +152,21 @@ internal static class GroupTerminalViews
     /// <summary>Members added to a group, to the role named or the group's member role.</summary>
     internal static TerminalView MembersAdded(
         Option<string> groupId,
-        GroupCommandFactory.MemberIdOptions memberIds,
+        Option<string[]> memberIds,
         Option<string?> roleId) =>
         MembersChanged("Added", groupId, memberIds, context => Line.Plain(context.Option(roleId) ?? "Member role"));
 
     /// <summary>Members removed from a group, or from the role named.</summary>
     internal static TerminalView MembersRemoved(
         Option<string> groupId,
-        GroupCommandFactory.MemberIdOptions memberIds,
+        Option<string[]> memberIds,
         Option<string?> roleId) =>
         MembersChanged("Removed", groupId, memberIds, context => context.Option(roleId) is { } role ? Line.Plain(role) : null);
 
     /// <summary>Members moved from one role to another.</summary>
     internal static TerminalView MembersMoved(
         Option<string> groupId,
-        GroupCommandFactory.MemberIdOptions memberIds,
+        Option<string[]> memberIds,
         Option<string> originRoleId,
         Option<string> destinationRoleId) =>
         MembersChanged("Moved", groupId, memberIds, context => Line.Range(Value(context, originRoleId), Value(context, destinationRoleId)));
@@ -238,7 +238,7 @@ internal static class GroupTerminalViews
     private static IEnumerable<StatusRow> MemberRows(
         TerminalContext context,
         Option<string> groupId,
-        GroupCommandFactory.MemberIdOptions memberIds,
+        Option<string[]> memberIds,
         Line? role)
     {
         yield return StatusRow.Field("Group", Value(context, groupId));
@@ -247,7 +247,7 @@ internal static class GroupTerminalViews
             yield return StatusRow.Field("Role", role);
         }
 
-        var ids = context.ParseResult is { } parseResult ? memberIds.Ids(parseResult) : [];
+        var ids = context.ParseResult is { } parseResult ? GroupCommandFactory.MemberIds(parseResult, memberIds) : [];
         yield return StatusRow.Field("Members", Line.Join(ids.Select(id => (Line?)Line.Plain(id))));
     }
 

@@ -220,12 +220,8 @@ public class SharedInvokePathTableTests
     [Fact]
     public void DocumentedRefusalMatchesTheOneThatShips()
     {
-        // The development repository keeps the user docs in docs/public, and the released
-        // source keeps them in docs.
-        var docs = Path.Combine(RepositoryRoot(), "docs");
-        var reference = new[] { Path.Combine(docs, "public", "commands.md"), Path.Combine(docs, "commands.md") }
-            .FirstOrDefault(File.Exists);
-        Assert.True(reference is not null, $"Command reference not found under '{docs}'.");
+        var reference = Path.Combine(TestEnvironment.UserDocs(), "commands.md");
+        Assert.True(File.Exists(reference), $"Command reference not found at '{reference}'.");
 
         // The docs hard-wrap the message, so compare on collapsed whitespace.
         static string Collapse(string value) =>
@@ -235,19 +231,6 @@ public class SharedInvokePathTableTests
             Collapse(Program.TableUnavailableMessage),
             Collapse(File.ReadAllText(reference)),
             StringComparison.Ordinal);
-    }
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null
-            && !Directory.Exists(Path.Combine(directory.FullName, "docs")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
-        return directory!.FullName;
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Safety;
 using XboxDevCLI.Telemetry;
 
@@ -55,7 +56,7 @@ internal static class ContextResolver
     /// Options whose inline value is a request body or part of one, which a suggested command
     /// doesn't repeat.
     /// </summary>
-    private static readonly string[] InlineBodyOptions = ["--body", "--statements"];
+    private static readonly string[] InlineBodyOptions = ["--body", "--statements", "--operations"];
 
 
     /// <summary>Reads the signed-in account. A test seam; <see cref="ReadCachedIdentityAsync"/> by default.</summary>
@@ -78,7 +79,7 @@ internal static class ContextResolver
     /// <paramref name="endpoint"/>. So the command only reads the option.
     /// An optional <paramref name="applies"/> condition suppresses lookup for alternative selectors.
     /// Set <paramref name="announcedByCommand"/> when the command's own step row announces the
-    /// resolved value and its origin (via <see cref="GetContextSource"/>) before making any change.
+    /// resolved value and its origin (via <see cref="GetContextSource(ParseResult, Option)"/>) before making any change.
     /// </summary>
     internal static TOption AsContextValue<TOption>(
         this TOption option,
@@ -150,7 +151,7 @@ internal static class ContextResolver
 
         if (await ReadIdentityAsync(parseResult) is null)
         {
-            return $"Not signed in. Run '{CliIdentity.CommandName} auth login' first.";
+            return AuthenticationService.NotSignedInMessage;
         }
 
         var profile = ContextProfiles.From(parseResult);
@@ -480,27 +481,38 @@ internal static class ContextResolver
             : CommandMetadataRegistry.GetMetadata(original.CommandResult.Command).ApiPaths ?? [];
         foreach (var apiPath in paths)
         {
-            if (DestructiveOperations.GetContextTarget(apiPath) is not { } rule
-                || !IsInMode(original, rule.Mode)
-                || values.FirstOrDefault(value => value.Option.Name == rule.Option) is not { } target)
+            foreach (var rule in DestructiveOperations.GetContextTargets(apiPath))
             {
-                continue;
-            }
+                if (ModeWritten(original, rule.Mode) is not { } mode
+                    || values.FirstOrDefault(value => value.Option.Name == rule.Option) is not { } target)
+                {
+                    continue;
+                }
 
-            throw new InvalidOperationException(DescribeImplicitTarget(original, target, apiPath, rule.Mode));
+                throw new InvalidOperationException(
+                    DescribeImplicitTarget(original, target, apiPath, mode.Length == 0 ? null : mode));
+            }
         }
     }
 
     /// <summary>
-    /// The refusal for a destructive operation in <paramref name="mode"/> whose target,
-    /// <paramref name="option"/>, was filled in from context, as <see cref="ResolveAsync"/> words it,
-    /// or <c>null</c> when the option came from the command line. For a mode only the request body
-    /// shows, which is read after the resolver has run.
+    /// Refuses, as <see cref="ResolveAsync"/> does, a destructive operation in <paramref name="mode"/>
+    /// on a PlayFab title filled in from context, for a mode the command sees only once it runs, such
+    /// as a request body that overwrites a policy. Writes the refusal to stderr and returns
+    /// <c>true</c>, or returns <c>false</c> when the title came from the command line.
     /// </summary>
-    internal static string? DescribeImplicitTarget(ParseResult parseResult, Option option, string apiPath, string mode) =>
-        ResolvedValues.TryGetValue(parseResult, out var map) && map.TryGetValue(option, out var target)
-            ? DescribeImplicitTarget(parseResult, target, apiPath, mode)
-            : null;
+    internal static bool RefuseImplicitTitle(ParseResult parseResult, string apiPath, string mode)
+    {
+        if (!ResolvedValues.TryGetValue(parseResult, out var map)
+            || map.Values.FirstOrDefault(value => value.Option.Name == Program.PlayFabTitleIdOption.Name) is not { } title)
+        {
+            return false;
+        }
+
+        Terminal.ErrorWriter.WriteMessage(DescribeImplicitTarget(parseResult, title, apiPath, mode), Console.Error);
+        TelemetryRecorder.RecordError(TelemetryErrorTypes.Context);
+        return true;
+    }
 
     private static string DescribeImplicitTarget(ParseResult parseResult, ContextValue target, string apiPath, string? mode)
     {
@@ -520,23 +532,27 @@ internal static class ContextResolver
     }
 
     /// <summary>
-    /// Whether the invocation selected <paramref name="mode"/>: a flag of its command, or an option
-    /// and the value it was given, such as <c>--entity title</c>; always, when there's no mode.
+    /// How the invocation selected <paramref name="mode"/>, or <c>null</c> when it didn't: a flag of
+    /// its command; an option and the value it was given, such as <c>--entity title</c>; or
+    /// <c>--player</c> and its value, when the player has to be looked up in the title, so any form
+    /// but <c>title/</c>. Empty when there's no mode, which always applies.
     /// </summary>
-    private static bool IsInMode(ParseResult parseResult, string? mode)
+    private static string? ModeWritten(ParseResult parseResult, string? mode)
     {
         if (mode is null)
         {
-            return true;
+            return string.Empty;
         }
 
         var parts = mode.Split(' ', 2);
         return parseResult.CommandResult.Command.Options.FirstOrDefault(option => option.Name == parts[0]) switch
         {
-            Option<bool> flag when parts.Length == 1 => parseResult.GetValue(flag),
+            Option<bool> flag when parts.Length == 1 => parseResult.GetValue(flag) ? mode : null,
             Option<string> option when parts.Length == 2 =>
-                string.Equals(parseResult.GetValue(option)?.Trim(), parts[1], StringComparison.OrdinalIgnoreCase),
-            _ => false,
+                string.Equals(parseResult.GetValue(option)?.Trim(), parts[1], StringComparison.OrdinalIgnoreCase) ? mode : null,
+            _ when parts[0] == PlayerReference.OptionName
+                && PlayerReference.Read(parseResult) is (var player, not PlayerIdKind.Title) => $"{mode} {player}",
+            _ => null,
         };
     }
 

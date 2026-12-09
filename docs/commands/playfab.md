@@ -28,7 +28,8 @@ a default with `xbox context set playfab-title-id <id>`; see [Context](context.m
 | [`cloudscript`](playfab/cloudscript.md) | Manage scripts and function registrations (Experimental). |
 | [`group`](playfab/group.md) | Manage groups and membership (Experimental). |
 | [`player-data`](playfab/player-data.md) | Manage title- or publisher-scoped player data. |
-| [`economy`](playfab/economy.md) | Manage Economy v2 inventory. |
+| [`economy`](playfab/economy.md) | Read the Economy v2 catalog, and manage inventory. |
+| [`matchmaking`](playfab/matchmaking.md) | Read matchmaking queues (Experimental). |
 | [`experiment`](playfab/experiment.md) | Read a title's A/B experiments, scorecards, treatment assignments, and exclusion groups (Experimental). |
 | [`player`](playfab/player.md) | Look up player accounts (Experimental). |
 | [`privacy`](playfab/privacy.md) | Export a player's data, and list the titles they've played (Experimental). |

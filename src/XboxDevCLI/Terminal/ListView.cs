@@ -166,28 +166,9 @@ internal sealed record ListView(
         protected override IEnumerable<Segment> Render(RenderOptions options, int maxWidth)
         {
             IReadOnlyList<Line> headings = [.. list.Columns.Select(column => Line.Styled(column.Header, StyleNames.TableHeader))];
-            foreach (var cells in list.Rows.Prepend(headings))
-            {
-                for (var index = 0; index < cells.Count; index++)
-                {
-                    var segments = ((IRenderable)cells[index].ToRenderable(unicode))
-                        .Render(options, int.MaxValue)
-                        .Where(segment => !segment.IsLineBreak)
-                        .ToList();
-                    foreach (var segment in segments)
-                    {
-                        yield return segment;
-                    }
-
-                    var padding = index == cells.Count - 1 ? 0 : widths[index] + ColumnGap - Segment.CellCount(segments);
-                    if (padding > 0)
-                    {
-                        yield return new Segment(new string(' ', padding));
-                    }
-                }
-
-                yield return Segment.LineBreak;
-            }
+            return list.Rows.Prepend(headings).SelectMany(cells => cells
+                .SelectMany((cell, index) => cell.PadRight(options, unicode, index == cells.Count - 1 ? 0 : widths[index] + ColumnGap))
+                .Append(Segment.LineBreak));
         }
     }
 

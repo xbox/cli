@@ -1,17 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.CommandLine;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.Configuration;
-using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
-using XboxDevCLI.Services;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -344,7 +339,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         var handler = new RoutingHttpHandler(_ => byTitle
             ? Resolved(primaryTitleId: "1234ABCD")
             : throw new InvalidOperationException("No request is expected."));
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
 
         var run = await InvokeAsync(
             handler,
@@ -375,7 +370,7 @@ public sealed class GlobalStorageCommandTests : IDisposable
         TextReader originalIn = Console.In;
         var reader = new CtrlCReader(cancellation);
         Console.SetIn(reader);
-        Run run;
+        XboxLiveWebServiceCommandTests.Run run;
         try
         {
             run = await InvokeAsync(
@@ -432,52 +427,25 @@ public sealed class GlobalStorageCommandTests : IDisposable
         return path;
     }
 
-    private static async Task<Run> InvokeAsync(
+    private static Task<XboxLiveWebServiceCommandTests.Run> InvokeAsync(
         HttpMessageHandler handler,
         string[] arguments,
         Stream? stdoutStream = null,
         Stream? stdinStream = null,
         CancellationToken cancellationToken = default,
         bool interactive = false,
-        StringWriter? stderr = null)
-    {
-        RootCommand root = Program.BuildRootCommand();
-        Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
-        xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "global-storage"));
-        xbl.Subcommands.Add(GlobalStorageCommandFactory.Create(
-            new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => interactive }),
-            () => stdoutStream ?? throw new InvalidOperationException("No stdout stream is expected."),
-            () => stdinStream ?? throw new InvalidOperationException("No stdin stream is expected.")));
-        CommandErrorBoundary.Install(root);
-
-        TextWriter originalOut = Console.Out;
-        TextWriter originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using StringWriter error = stderr ?? new StringWriter();
-        using var httpClient = new HttpClient(handler, disposeHandler: false);
-        Console.SetOut(stdout);
-        Console.SetError(error);
-        Program.XboxPartnerClientFactory = _ => new XboxPartnerClient(
-            new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["XboxPartner:BaseUrl"] = "https://gateway.example" })
-                .Build(),
-            httpClient,
-            () => Task.FromResult<string?>("caller-token"));
-        try
-        {
-            int exitCode = await root.Parse(["xbl", "global-storage", .. arguments], Program.NoResponseFileConfig)
-                .InvokeAsync(cancellationToken: cancellationToken);
-            return new Run(exitCode, stdout.ToString(), error.ToString());
-        }
-        finally
-        {
-            Program.XboxPartnerClientFactory = null;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
-    }
-
-    private sealed record Run(int ExitCode, string Stdout, string Stderr);
+        StringWriter? stderr = null) =>
+        XboxLiveWebServiceCommandTests.InvokeXblAsync(
+            handler,
+            [
+                GlobalStorageCommandFactory.Create(
+                    new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => interactive }),
+                    () => stdoutStream ?? throw new InvalidOperationException("No stdout stream is expected."),
+                    () => stdinStream ?? throw new InvalidOperationException("No stdin stream is expected.")),
+            ],
+            ["global-storage", .. arguments],
+            stderr: stderr,
+            cancellationToken: cancellationToken);
 
     /// <summary>A response body that ends with a dropped connection after its first bytes.</summary>
     private sealed class BreakingStream(byte[] start) : MemoryStream(start)

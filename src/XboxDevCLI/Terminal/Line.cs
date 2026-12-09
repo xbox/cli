@@ -53,15 +53,12 @@ internal sealed class Line : IEnumerable<Span>
     internal Line In(string style) => new([.. _spans.Select(span => span with { Style = style })]);
 
     /// <summary>The non-empty <paramref name="parts"/> separated by a dot, as in <c>Draft · 2 audiences</c>.</summary>
-    internal static Line Join(IEnumerable<Line?> parts) => Join(parts, Symbols.Separator);
-
-    /// <summary>The non-empty <paramref name="parts"/> separated by <paramref name="separator"/>.</summary>
-    internal static Line Join(IEnumerable<Line?> parts, Glyph separator)
+    internal static Line Join(IEnumerable<Line?> parts)
     {
         var line = Empty;
         foreach (var part in parts.Where(part => part is { IsEmpty: false }))
         {
-            line = line.IsEmpty ? part! : line.Then(" ").Then(Of(separator)).Then(" ").Then(part!);
+            line = line.IsEmpty ? part! : line.Then(" ").Then(Of(Symbols.Separator)).Then(" ").Then(part!);
         }
 
         return line;
@@ -76,20 +73,29 @@ internal sealed class Line : IEnumerable<Span>
 
     /// <summary>The line as a Spectre.Console renderable.</summary>
     /// <param name="unicode">Whether to show glyphs, or their ASCII forms.</param>
-    /// <param name="justify">How to align the text in its column.</param>
-    /// <param name="ellipsis">
-    /// Whether text too wide for its column is cut short with an ellipsis, as a list's cells are,
-    /// rather than wrapped onto the next line.
-    /// </param>
-    internal IRenderable ToRenderable(bool unicode, Justify justify = Justify.Left, bool ellipsis = false)
+    internal IRenderable ToRenderable(bool unicode)
     {
-        var paragraph = new Paragraph { Justification = justify, Overflow = ellipsis ? Overflow.Ellipsis : Overflow.Fold };
+        var paragraph = new Paragraph();
         foreach (var span in _spans)
         {
             paragraph.Append(span.Resolve(unicode), TerminalTheme.Get(span.Style));
         }
 
         return paragraph;
+    }
+
+    /// <summary>
+    /// The line's segments on one line, whatever the width, followed by spaces to fill
+    /// <paramref name="width"/> cells.
+    /// </summary>
+    internal IEnumerable<Segment> PadRight(RenderOptions options, bool unicode, int width)
+    {
+        var segments = ((IRenderable)ToRenderable(unicode))
+            .Render(options, int.MaxValue)
+            .Where(segment => !segment.IsLineBreak)
+            .ToList();
+        var padding = width - Segment.CellCount(segments);
+        return padding > 0 ? [.. segments, new Segment(new string(' ', padding))] : segments;
     }
 
     /// <summary>

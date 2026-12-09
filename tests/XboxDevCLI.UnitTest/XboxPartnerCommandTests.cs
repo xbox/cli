@@ -85,6 +85,74 @@ public class XboxPartnerCommandTests
             TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
+    // The service's response for an unknown Partner Center user.
+    private const string NoSellerBody =
+        """{"title":"This account isn't set up in Partner Center.","status":403,"detail":"To fix this: 1) If you already use Partner Center, sign in with that account. 2) If your studio uses Partner Center, ask an owner or manager to add you, then sign in with the work account they add. 3) If you're new to XBOX development, sign up at https://developer.microsoft.com/games/partner/signup and join Partner Center when it asks you to.","code":"partner_center_user_not_found"}""";
+
+    [Fact]
+    public async Task NoSeller_ShowsWhereToStart()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(NoSellerBody) };
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 120));
+
+        var result = await InvokeAsync(new XboxPartnerHttpMessageHandler(response), ["seller", "list"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith(
+            Lines(
+                "✗ Seller      Your account doesn't belong to a Partner Center seller.",
+                "              If you use Partner Center, sign in with that account.",
+                "              If your studio uses Partner Center, ask an owner or manager to add you.",
+                "              If you're new to XBOX development, sign up at https://developer.microsoft.com/games/partner/signup",
+                "  Status      HTTP 403 (Forbidden)") + "  Detail      To fix this:",
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
+    [Fact]
+    public async Task NoSeller_WithoutTheCode_ShowsWhereToStart()
+    {
+        const string body = """{"title":"Seller lookup failed.","status":403,"detail":"XBOX services couldn't find a Partner Center user for the account you signed in with."}""";
+        var response = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(body) };
+        using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 120));
+
+        var result = await InvokeAsync(new XboxPartnerHttpMessageHandler(response), ["seller", "list"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith(
+            Lines(
+                "✗ Seller      Your account doesn't belong to a Partner Center seller.",
+                "              If you use Partner Center, sign in with that account."),
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
+    [Fact]
+    public async Task NoSeller_JsonOutputStillWritesRows()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(NoSellerBody) };
+
+        var result = await InvokeAsync(new XboxPartnerHttpMessageHandler(response), ["seller", "list", "--output", "json-compact"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith(
+            "✗ Seller      Your account doesn't belong to a Partner Center seller.",
+            TestEnvironment.WithoutEndpointWarnings(result.Stderr));
+    }
+
+    [Theory]
+    [InlineData("terminal")]
+    [InlineData("json")]
+    public async Task SellerList_Empty_ShowsWhereToStart(string format)
+    {
+        var client = new FakeXboxPartnerClient { SellersResponse = """{"sellers":[]}""" };
+
+        var result = await InvokeAsync(client, ["seller", "list", "--output", format]);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("! Seller      Your account doesn't belong to a Partner Center seller.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("https://developer.microsoft.com/games/partner/signup", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Partner Center seller", result.Stdout, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task SellerList_AuthenticationFailurePrintsOnlyTheMessage()
     {

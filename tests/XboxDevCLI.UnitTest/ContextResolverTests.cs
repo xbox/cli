@@ -305,6 +305,7 @@ public sealed class ContextResolverTests : IDisposable
     [InlineData("--store-id", "9N0000000000", "package", "list")]
     [InlineData("--store-id", "9N0000000000", "playtest", "delete", "11111111-2222-3333-4444-555555555555")]
     [InlineData("--store-id", "9N0000000000", "store-listing", "get", "--language", "en-us")]
+    [InlineData("--store-id", "9N0000000000", "age-rating", "get")]
     [InlineData("--scid", Scid, "xbl", "achievement-image", "list")]
     public async Task SavedTitle_FillsInUnlessTheStoreIdOrScidIsPassed(string alternative, string value, params string[] command)
     {

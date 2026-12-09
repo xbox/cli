@@ -13,18 +13,21 @@ namespace XboxDevCLI.UnitTest;
 [Collection(nameof(CliStateEnvironmentCollection))]
 public sealed class AuthenticationServiceLogoutTests : IDisposable
 {
-    private readonly string? _originalDataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
-    private readonly string _dataHome = Path.Combine(Path.GetTempPath(), $"xbox-logout-tests-{Guid.NewGuid():N}");
+    private readonly string _stateDirectory = Path.Combine(Path.GetTempPath(), $"xbox-logout-tests-{Guid.NewGuid():N}");
 
-    public AuthenticationServiceLogoutTests() =>
-        Environment.SetEnvironmentVariable("XDG_DATA_HOME", _dataHome);
+    // The real token cache registration creates the directory; the tests' registration doesn't.
+    public AuthenticationServiceLogoutTests()
+    {
+        Directory.CreateDirectory(_stateDirectory);
+        CliState.Locate = () => _stateDirectory;
+    }
 
     public void Dispose()
     {
-        Environment.SetEnvironmentVariable("XDG_DATA_HOME", _originalDataHome);
-        if (Directory.Exists(_dataHome))
+        TestEnvironment.Reset();
+        if (Directory.Exists(_stateDirectory))
         {
-            Directory.Delete(_dataHome, recursive: true);
+            Directory.Delete(_stateDirectory, recursive: true);
         }
     }
 
@@ -68,15 +71,13 @@ public sealed class AuthenticationServiceLogoutTests : IDisposable
     [InlineData(1)]
     public async Task LogoutAsync_OnLinux_LeavesAnEmptyOwnerOnlyTokenCacheFile(int signedInAccounts)
     {
-        // Logout replaces the file only on Linux, and only there does XDG_DATA_HOME keep this test
-        // out of your real state directory.
+        // Logout replaces the file only on Linux.
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
         var cacheFile = Path.Combine(CliState.GetDefaultDirectory(), "xboxdevcli_tokencache.bin");
-        Directory.CreateDirectory(Path.GetDirectoryName(cacheFile)!);
         File.WriteAllText(cacheFile, "plain-text tokens");
         File.SetUnixFileMode(
             cacheFile,

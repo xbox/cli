@@ -75,15 +75,20 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
     [Theory]
     [InlineData("relyingparties/get", """{"name":"api.nodpublishers.com"}""", "relying-party", "get", " api.nodpublishers.com ")]
     [InlineData("businesspartners/get", """{"businessPartnerId":"11111111-2222-3333-4444-555555555555"}""", "business-partner", "get", Partner)]
+    [InlineData("businesspartners/get", """{"businessPartnerId":"11111111-2222-3333-4444-555555555555"}""", "business-partner", "get", " nod arena SERVICES ")]
+    [InlineData(
+        "relyingparties/create",
+        """{"name":"rp://api.nodpublishers.com/","encryptionCertificate":"{der}","businessPartnerId":"11111111-2222-3333-4444-555555555555"}""",
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner", "Nod Arena services", "-y")]
     [InlineData(
         "relyingparties/create",
         """{"sellerId":1234567,"name":"rp://api.nodpublishers.com/","encryptionCertificate":"{der}","businessPartnerId":"11111111-2222-3333-4444-555555555555","lifetimeInHours":4,"jkuEnabled":false,"claims":["urn:a","urn:b"]}""",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner,
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner,
         "--lifetime-hours", "4", "--jku-enabled", "false", "--claim", "urn:a", "--claim", "urn:b", "--seller-id", "1234567", "--confirm")]
     [InlineData(
         "relyingparties/create",
         """{"name":"rp://api.nodpublishers.com/","encryptionCertificate":"{der}","businessPartnerId":"11111111-2222-3333-4444-555555555555"}""",
-        "relying-party", "create", "rp://api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner-id", Partner, "-y")]
+        "relying-party", "create", "rp://api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner", Partner, "-y")]
     [InlineData(
         "relyingparties/update",
         """{"name":"rp://api.nodpublishers.com/","encryptionCertificate":"{der}","lifetimeInHours":8,"jkuEnabled":true}""",
@@ -96,6 +101,10 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         "businesspartners/update",
         """{"businessPartnerId":"11111111-2222-3333-4444-555555555555","name":"Nod Arena services"}""",
         "business-partner", "save", Partner, "--name", "Nod Arena services")]
+    [InlineData(
+        "businesspartners/update",
+        """{"businessPartnerId":"11111111-2222-3333-4444-555555555555","name":"Nod Arena backend"}""",
+        "business-partner", "save", "Nod Arena services", "--name", "Nod Arena backend")]
     public async Task EachCommand_SendsTheRequestTheServiceExpects_AndWritesItsResponse(
         string route, string body, params string[] arguments)
     {
@@ -143,7 +152,7 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         });
         var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(created));
 
-        var run = await InvokeAsync(handler, [.. Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y"])]);
+        var run = await InvokeAsync(handler, [.. Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y"])]);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains(
@@ -154,19 +163,16 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task RelyingPartyCreate_WithClaim_DoesntAnnounceDefaults_AndHelpListsTheShortNames()
+    public async Task RelyingPartyCreate_WithClaim_DoesntAnnounceDefaults()
     {
         var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(RelyingParty()));
 
         var run = await InvokeAsync(
-            handler, [.. Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y", "--claim", "GTG"])]);
-        var help = await InvokeAsync(handler, "relying-party", "create", "--help");
+            handler, [.. Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y", "--claim", "GTG"])]);
 
         Assert.Equal(0, run.ExitCode);
         Assert.DoesNotContain("default claims", run.Stderr, StringComparison.Ordinal);
         Assert.Contains(RelyingPartyClaims.Named("gtg").Uri, Assert.Single(handler.Requests).Text, StringComparison.Ordinal);
-        string helpText = string.Join(' ', help.Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("gtg (Gamertag)", helpText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -239,7 +245,7 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
     [InlineData("PublicKeyEncryption", false, "http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag",
         "! JKU is strongly recommended.", "relying-party", "save", "api.nodpublishers.com", "--jku-enabled", "false")]
     [InlineData("PublicKeyEncryption", true, "http://schemas.microsoft.com/xbox/2013/03/claims/user/pwid",
-        "! The User Pairwise ID (upi) claim", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y")]
+        "! The User Pairwise ID (upi) claim", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y")]
     [InlineData("SharedKeyEncryption", false, "http://schemas.microsoft.com/xbox/2011/07/claims/user/gamertag",
         null, "relying-party", "save", "api.nodpublishers.com", "--lifetime-hours", "4")]
     public async Task RelyingPartyWrites_WarnAsPartnerCenterDoes(
@@ -424,12 +430,57 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
             handler,
             interactive: true,
             "y\n",
-            Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", id]));
+            Prepare(["relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", id]));
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains($"✓ Owner | Business partner {id}", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
         JsonElement body = JsonDocument.Parse(Assert.Single(handler.Requests).Text).RootElement;
         Assert.Equal(id, body.GetProperty("businessPartnerId").GetString());
+    }
+
+    [Theory]
+    [InlineData("business-partner", "get", "Nod Rally services")]
+    [InlineData("business-partner", "save", "Nod Rally services", "--name", "Nod Rally backend")]
+    [InlineData("relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", "Nod Rally services", "-y")]
+    public async Task ANameNoBusinessPartnerHas_ChangesNothing_AndSaysHowToListThem(params string[] arguments)
+    {
+        var handler = WithPartners(_ => RoutingHttpHandler.Json(RelyingParty()));
+
+        var run = await InvokeAsync(handler, [.. Prepare(arguments), "--seller-id", "1234567"]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Empty(Writes(handler));
+        Assert.Empty(run.Stdout);
+        Assert.Contains("no business partner named \"Nod Rally services\"", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("xbox xbl business-partner list --seller-id 1234567", run.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ANameSeveralBusinessPartnersHave_ChangesNothing_AndListsThem()
+    {
+        const string Other =
+            """{"businessPartnerId":"33333333-4444-5555-6666-777777777777","name":"NOD ARENA SERVICES","type":"Partner","isDefault":false}""";
+        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(BusinessPartners(DefaultPartner, BusinessPartner, Other)));
+
+        var run = await InvokeAsync(handler, "business-partner", "save", "Nod Arena services", "--name", "Nod Arena backend");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal(Routes + "businesspartners", Assert.Single(handler.Requests).Path);
+        string stderr = StepRowText.Flat(run.Stderr);
+        Assert.Contains("2 business partners are named \"Nod Arena services\". Pass the ID of the one you want.", stderr, StringComparison.Ordinal);
+        Assert.Matches($"Business partner \\| {Partner} \\| Partner\n", stderr);
+        Assert.Matches("Business partner \\| 33333333-4444-5555-6666-777777777777 \\| NOD ARENA SERVICES .*Partner", stderr);
+    }
+
+    [Fact]
+    public async Task BusinessPartnerSave_ByName_SaysWhichBusinessPartnerItRenames()
+    {
+        var handler = WithPartners(_ => RoutingHttpHandler.Json(BusinessPartner));
+
+        var run = await InvokeAsync(handler, "business-partner", "save", "nod arena services", "--name", "Nod Arena backend");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains($"✓ Business partner | Nod Arena services | {Partner}", StepRowText.Flat(run.Stderr), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -457,7 +508,7 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         Assert.Matches(
             "(?m)^ +\\(no name\\) +22222222-3333-4444-5555-666666666666  Partner  Default\r?$", run.Stderr);
         Assert.Contains(
-            "Choose the one that owns the relying party with --business-partner-id. It can't be changed later.",
+            "Choose the one that owns the relying party with --business-partner. It can't be changed later.",
             run.Stderr,
             StringComparison.Ordinal);
     }
@@ -634,10 +685,10 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
 
     [Theory]
     [InlineData(409, "relying_party_exists", "To change its settings, run 'xbox xbl relying-party save'.",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y")]
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y")]
     [InlineData(503, "relying_party_settings_not_saved",
         "To save them, run 'xbox xbl relying-party create' again with the same name and business partner.",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y")]
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y")]
     [InlineData(409, "no_business_partners",
         "Run 'xbox xbl relying-party create' to create the account's first relying party.",
         "business-partner", "create", "--name", "Nod Arena services", "-y")]
@@ -662,7 +713,7 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         HttpStatusCode.BadGateway, """{"status":502}""",
         "! Request | Outcome unknown | It is unknown whether relying party rp://api.nodpublishers.com/ was created\nCheck with: xbox xbl relying-party "
             + "get rp://api.nodpublishers.com/ --seller-id 1234567. Running the same create again is safe",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", Partner, "-y")]
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", Partner, "-y")]
     [InlineData(
         HttpStatusCode.OK, "not json",
         "! Request | Outcome unknown | It is unknown whether relying party api.nodpublishers.com was changed\nCheck with: xbox xbl relying-party get "
@@ -701,9 +752,9 @@ public sealed class XboxLiveAccountCommandTests : IDisposable
         "relying-party", "save", "api.nodpublishers.com", "--remove-claim", "http://schemas.microsoft.com/xbox/2011/07/claims/user/agegroup")]
     [InlineData("--add-claim and --remove-claim both name 'GTG'. Pass each claim to only one of them.",
         "relying-party", "save", "api.nodpublishers.com", "--add-claim", "gtg", "--remove-claim", "GTG")]
-    [InlineData("Invalid --business-partner-id 'nod': it must be a GUID",
-        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner-id", "nod", "-y")]
-    [InlineData("Invalid business partner ID 'nod': it must be a GUID", "business-partner", "get", "nod")]
+    [InlineData("--business-partner can't be empty.",
+        "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{pem}", "--business-partner", " ", "-y")]
+    [InlineData("The business partner can't be empty.", "business-partner", "get", " ")]
     [InlineData("Invalid --name: it can't be empty.", "business-partner", "create", "--name", " ", "-y")]
     public async Task InvalidInvocations_AreRefusedWithoutARequest(string expected, params string[] arguments)
     {

@@ -273,6 +273,35 @@ public sealed class ApiGroup
     public string Name { get; set; } = "";
     public List<ApiOperation> Operations { get; set; } = [];
     public List<TypeDefinition> Types { get; set; } = [];
+
+    /// <summary>
+    /// Removes every operation but <paramref name="operationIds"/>, and every type those
+    /// operations don't use, directly or through another type.
+    /// </summary>
+    public void KeepOnly(IReadOnlyCollection<string> operationIds)
+    {
+        Operations.RemoveAll(op => !operationIds.Contains(op.OperationId, StringComparer.OrdinalIgnoreCase));
+
+        var byName = Types.ToDictionary(t => t.Name);
+        var used = new HashSet<string>();
+        var pending = new Stack<string>(Operations
+            .SelectMany(op => new[] { op.RequestTypeName, op.ResponseTypeName })
+            .OfType<string>());
+        while (pending.TryPop(out var name))
+        {
+            if (!used.Add(name) || !byName.TryGetValue(name, out var type))
+            {
+                continue;
+            }
+
+            foreach (var reference in type.Properties.Select(p => p.TypeRef).OfType<string>())
+            {
+                pending.Push(reference);
+            }
+        }
+
+        Types.RemoveAll(t => !used.Contains(t.Name));
+    }
 }
 
 public sealed class ApiOperation

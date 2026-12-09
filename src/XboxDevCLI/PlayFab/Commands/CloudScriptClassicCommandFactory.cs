@@ -305,15 +305,11 @@ internal static class CloudScriptClassicCommandFactory
     /// <summary>A revision by its version and number, as in <c>Version 1 revision 3</c>.</summary>
     private static Line RevisionName(JsonElement revision) =>
         Line.Plain(
-            $"Version {Number(revision, nameof(GetCloudScriptRevisionResult.Version))} " +
-            $"revision {Number(revision, nameof(GetCloudScriptRevisionResult.Revision))}");
-
-    private static string Number(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.Number } value ? value.GetRawText() : "-";
+            $"Version {TerminalValues.Number(revision, nameof(GetCloudScriptRevisionResult.Version))} " +
+            $"revision {TerminalValues.Number(revision, nameof(GetCloudScriptRevisionResult.Revision))}");
 
     private static Line FileNames(JsonElement files) =>
         files.ValueKind == JsonValueKind.Array && files.GetArrayLength() > 0
-            ? Line.Join(files.EnumerateArray().Select(file =>
-                (Line?)(TerminalValues.Read(file, nameof(CloudScriptFile.Filename)) is { } name ? TerminalValues.Text(name) : TerminalValues.Missing)))
+            ? Line.Join(files.EnumerateArray().Select(file => (Line?)TerminalValues.Text(file, nameof(CloudScriptFile.Filename))))
             : TerminalValues.Missing;
 }

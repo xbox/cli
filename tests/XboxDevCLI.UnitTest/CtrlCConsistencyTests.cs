@@ -25,8 +25,12 @@ public class CtrlCConsistencyTests
         { new[] { "game", "list" } },
         { new[] { "game", "job", "get", "11111111-2222-3333-4444-555555555555" } },
         { new[] { "audience", "list" } },
-        { new[] { "audience", "get", "1152921504606846976" } },
+        { new[] { "audience", "get", "11111111-2222-3333-4444-555555555555" } },
+        { new[] { "audience", "access-code", "list", "--audience-id", "11111111-2222-3333-4444-555555555555" } },
+        { new[] { "audience", "access-code", "download", "22222222-3333-4444-5555-666666666666", "--audience-id", "11111111-2222-3333-4444-555555555555" } },
         { new[] { "test-account", "batch", "list" } },
+        { new[] { "test-account", "job", "get", "--batch-id", "42" } },
+        { new[] { "test-account", "job", "wait", "--batch-id", "42" } },
         { new[] { "xbl", "schema", "list" } },
         { new[] { "xbl", "schema", "get", "--type", "userstats", "--version", "2" } },
         { new[] { "xbl", "config", "status", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1" } },
@@ -39,6 +43,7 @@ public class CtrlCConsistencyTests
         { new[] { "playtest", "list", "--store-id", "9N0000000000" } },
         { new[] { "playtest", "get", "My sample playtest", "--store-id", "9N0000000000" } },
         { new[] { "store-listing", "get", "--store-id", "9N0000000000", "--language", "en-us" } },
+        { new[] { "age-rating", "get", "--store-id", "9N0000000000" } },
         { new[] { "seller", "list" } },
         { new[] { "xbl", "config", "list", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" } },
         { new[] { "xbl", "config", "download", "--scid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "--sandbox-id", "XDKS.1", "--view", "draft", "--dest", "{dir}" } },
@@ -50,10 +55,14 @@ public class CtrlCConsistencyTests
         { new[] { "xbl", "web-service", "list" } },
         { new[] { "xbl", "web-service", "get", "11111111-2222-3333-4444-555555555555" } },
         { new[] { "xbl", "web-service", "delete", "11111111-2222-3333-4444-555555555555", "--seller-id", "1234567", "-y" } },
+        { new[] { "xbl", "web-service", "create", "--name", "Nod Arena matchmaker", "--business-partner", "Nod Arena services", "--seller-id", "1234567" } },
         { new[] { "xbl", "relying-party", "list" } },
         { new[] { "xbl", "relying-party", "get", "rp://api.nodpublishers.com/" } },
         { new[] { "xbl", "business-partner", "list" } },
         { new[] { "xbl", "business-partner", "get", "11111111-2222-3333-4444-555555555555" } },
+        { new[] { "xbl", "business-partner", "save", "Nod Arena services", "--name", "Nod Arena backend", "--seller-id", "1234567" } },
+        { new[] { "playfab", "group", "member", "list", "--group", "Nod Arena clan", "--playfab-title-id", "ABC123" } },
+        { new[] { "playfab", "mps", "build", "get", "--build", "nod-arena-1.0.2", "--playfab-title-id", "ABC123" } },
     };
 
     /// <summary>
@@ -63,6 +72,10 @@ public class CtrlCConsistencyTests
     public static TheoryData<string[], int, string> WritesCanceledBeforeSending => new()
     {
         { new[] { "sandbox", "create", "TESTSB.42", "-y" }, 1, "so no sandbox was created." },
+        {
+            new[] { "audience", "access-code", "request", "--audience-id", "11111111-2222-3333-4444-555555555555", "--quantity", "2", "--name", "Beta", "-y" },
+            1, "so no codes were requested."
+        },
         {
             new[] { "playtest", "create", "--store-id", "9N0000000000", "--name", "Beta", "--start", "2027-01-01", "--end", "2027-01-15", "-y" },
             1, "so no playtest was created."
@@ -117,7 +130,7 @@ public class CtrlCConsistencyTests
             1, "so no certificate was created."
         },
         {
-            new[] { "xbl", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner-id", "11111111-2222-3333-4444-555555555555", "-y" },
+            new[] { "xbl", "relying-party", "create", "api.nodpublishers.com", "--certificate-file", "{cer}", "--business-partner", "11111111-2222-3333-4444-555555555555", "-y" },
             1, "so no relying party was created."
         },
         {
@@ -336,6 +349,7 @@ public class CtrlCConsistencyTests
             Environment.SetEnvironmentVariable("XBOX_XBOXPARTNER__BASEURL", "https://gateway.example");
             Environment.SetEnvironmentVariable("XBOX_SELLER_ID", "1234567");
             Program.XboxPartnerClientFactory = CreateClient;
+            Program.ApiClientFactory = _ => PlayFabTestClient.Create(handler);
             Program.AchievementImageUploadClientFactory = () => new HttpClient(new RoutingHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Created)));
             Console.SetOut(stdout);
             Console.SetError(stderr);
@@ -351,6 +365,7 @@ public class CtrlCConsistencyTests
             Console.SetOut(oldOut);
             Console.SetError(oldError);
             Program.XboxPartnerClientFactory = null;
+            Program.ApiClientFactory = null;
             Program.AchievementImageUploadClientFactory = null;
             foreach (var (name, value) in previous)
             {

@@ -17,7 +17,7 @@ namespace XboxDevCLI.Services;
 internal sealed class CliUpdateChecker(HttpClient client, PackageInstallation? installation = null)
 {
     internal const int MaximumMetadataBytes = 1024 * 1024;
-    internal static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
 
     internal static string CurrentVersion =>
         typeof(CliUpdateChecker).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()

@@ -679,7 +679,7 @@ public class SandboxCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
         Assert.Empty(handler.Requests);
-        Assert.Contains("No cached authentication token. Run 'xbox auth login' first.", result.Stderr);
+        Assert.Contains("Not signed in. Run 'xbox auth login' first.", result.Stderr);
         Assert.DoesNotContain("Do not resubmit", result.Stderr);
         Assert.DoesNotContain("Check whether it exists", result.Stderr);
     }
@@ -1385,7 +1385,7 @@ public class SandboxCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(handler.Requests);
-        Assert.Contains("No cached authentication token", result.Stderr);
+        Assert.Contains("Not signed in. Run 'xbox auth login' first.", result.Stderr);
         Assert.DoesNotContain("Pass the full sandbox ID", result.Stderr);
     }
 
@@ -1462,6 +1462,19 @@ public class SandboxCommandTests
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Contains("Check that you're signed in and have access to seller seller-1.", result.Stderr);
+        Assert.DoesNotContain("Pass the full sandbox ID", result.Stderr);
+    }
+
+    [Fact]
+    public async Task Number_NoSellerMonikerReadShowsOnlyWhereToStart()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            Response("""{"title":"Problem","detail":"No user.","code":"partner_center_user_not_found"}""", HttpStatusCode.Forbidden));
+        var result = await InvokeAsync(handler, ["sandbox", "get", "2"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Your account doesn't belong to a Partner Center seller.", result.Stderr);
+        Assert.DoesNotContain("have access to seller", result.Stderr);
         Assert.DoesNotContain("Pass the full sandbox ID", result.Stderr);
     }
 

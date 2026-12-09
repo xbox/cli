@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -50,7 +51,9 @@ public sealed class RequestProgressTests
             ConfigurationResponse,
             () => stderrBuffer.ToString().Contains("Getting the", StringComparison.Ordinal)));
 
-        ProgressLine.TerminalOverride.Value = new(IsTerminal: true, Columns: 20);
+        using var terminal = TerminalStream.Simulate(
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 20),
+            new TerminalCapabilities(IsTerminal: true, Color: false, Live: true, Unicode: true, Width: 20));
         int exitCode = await ConfigStatusCommandFactory.RunAsync(
             client, 12345, XboxLiveScope.Title, Scid, null, OutputOptions.JsonCompact, output, stderr, CancellationToken.None);
 
@@ -117,7 +120,7 @@ public sealed class RequestProgressTests
             ConfigurationResponse,
             () => stderrBuffer.ToString().Contains("Getting the title configuration status", StringComparison.Ordinal)));
 
-        ProgressLine.TerminalOverride.Value = new(IsTerminal: true, Columns: 120);
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
         int exitCode = await ConfigStatusCommandFactory.RunAsync(
             client, 12345, XboxLiveScope.Title, Scid, null, OutputOptions.JsonCompact, output, stderr, CancellationToken.None);
 
@@ -137,7 +140,7 @@ public sealed class RequestProgressTests
             """{"message":"Not found"}""",
             () => stderrBuffer.ToString().Contains("Getting the title configuration status", StringComparison.Ordinal)));
 
-        ProgressLine.TerminalOverride.Value = new(IsTerminal: true, Columns: 120);
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
         int exitCode = await ConfigStatusCommandFactory.RunAsync(
             client, 12345, XboxLiveScope.Title, Scid, null, OutputOptions.Json, output, stderr, CancellationToken.None);
 
@@ -170,7 +173,7 @@ public sealed class RequestProgressTests
                 response.Headers.Add("X-XboxPartner-Resolved-Title-Id", "00000042");
             }));
 
-        ProgressLine.TerminalOverride.Value = new(IsTerminal: true, Columns: 120);
+        using var terminal = TestEnvironment.SimulateLiveTerminal();
         int exitCode = await (action switch
         {
             "list" => ListConfigurationsCommandFactory.RunAsync(
@@ -202,7 +205,7 @@ public sealed class RequestProgressTests
             ready: null,
             delay: TimeSpan.FromMilliseconds(500)));
 
-        ProgressLine.TerminalOverride.Value = new(IsTerminal: false, Columns: 120);
+        using var terminal = TerminalStream.Simulate(TerminalCapabilities.Redirected);
         int exitCode = await ConfigStatusCommandFactory.RunAsync(
             client, 12345, XboxLiveScope.Title, Scid, null, OutputOptions.JsonCompact, output, stderr, CancellationToken.None);
 

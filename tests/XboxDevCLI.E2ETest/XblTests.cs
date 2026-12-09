@@ -24,6 +24,9 @@ public class XblTests(ITestOutputHelper output)
 
     private const string StorageFileTime = "yyyyMMdd'T'HHmmssfff'Z'";
 
+    // A well-formed ID that names no web service.
+    private const string UnknownWebServiceId = "11111111-2222-3333-4444-555555555555";
+
     private static readonly XName XsdRoot = XName.Get("schema", "http://www.w3.org/2001/XMLSchema");
 
     private static readonly byte[] PngSignature = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -339,6 +342,46 @@ public class XblTests(ITestOutputHelper output)
         result.Check(!string.IsNullOrWhiteSpace(result.Json().Text("Status")), "Expected a status.");
     }
 
+    // XBOX services validate a publish of a sandbox to itself as --validate-only does. When nothing has changed since
+    // the sandbox's last publish, and that publish succeeded, they answer AlreadyPublished and start no job. The test
+    // checks the last publish, then validates, and then publishes only the working version the validation checked, so a
+    // save in between isn't published. That narrows the risk to a change landing between the validation and the
+    // publish: another publish, which this one would undo, or a title-wide change, which would go live with it. So
+    // nobody else may change the game's XBOX services configuration while the tests run. With --no-wait, a publish that
+    // does start a job fails the test at once, saying how to check and undo it. The publish's answers are the
+    // service's, with PascalCase fields.
+    [LiveWriteFact]
+    public async Task ConfigPublish_OfAnUnchangedSandbox_PublishesNothing()
+    {
+        CliResult status = await Cli.RunForSellerAsync(
+            "xbl", "config", "status", "--scid", Settings.Scid, "--sandbox-id", Settings.Sandbox);
+        JsonElement lastPublish = status.Json().Field("lastPublish");
+        status.Check(
+            lastPublish.Is("status", "Success") && lastPublish.Text("jobId") is null,
+            "Expected the last publish to have succeeded, leaving no publish job. The test publishes only then.");
+        string[] publish = ["xbl", "config", "publish", "--scid", Settings.Scid, "--sandbox-id", Settings.Sandbox];
+        CliResult validation = await Cli.RunForSellerAsync([.. publish, "--validate-only"]);
+        JsonElement validated = validation.Json();
+        string? version = validated.Text("SourceVersion");
+        validation.Check(version is { Length: > 0 }, "Expected the working version the validation checked.");
+        validation.Check(
+            validated.Items("ValidationResult").Any(message =>
+                message.Is("Severity", "Warning") && message.Is("Error", "FilesNotChangedPublish")),
+            "Expected nothing changed since the sandbox's last publish. The test publishes only then.");
+
+        CliResult result = await Cli.RunForSellerAsync([.. publish, "--configset", version, "--no-wait"]);
+
+        JsonElement published = result.Json();
+        string? job = published.Text("JobId");
+        string target = $"--scid {Settings.Scid} --sandbox-id {Settings.Sandbox} --seller-id {Settings.SellerId}";
+        result.Check(
+            job is null,
+            $"A real publish of working version {version} started on {Settings.Sandbox}, as job {job}. " +
+                $"Check it with: xbox xbl config status {target}. If it undid a newer publish, publish that " +
+                $"version again with: xbox xbl config publish {target} --configset <that version>");
+        result.Check(published.Is("Status", "AlreadyPublished"), "Expected nothing published.");
+    }
+
     // XBOX services validate the seller account's working configuration and start no publish. When that configuration is
     // already live, the service answers AlreadyPublished instead, without validating it.
     [LiveFact]
@@ -380,11 +423,51 @@ public class XblTests(ITestOutputHelper output)
     }
 
     [LiveFact]
-    public async Task BusinessPartnerList_ListsTheAccountsBusinessPartners()
+    public async Task RelyingPartyGet_ReturnsTheRelyingPartyAsListed()
     {
-        CliResult result = await Cli.RunForSellerAsync("xbl", "business-partner", "list");
+        CliResult list = await Cli.RunForSellerAsync("xbl", "relying-party", "list");
+        JsonElement listed = list.Json().Items().FirstOrDefault();
+        list.Check(listed.ValueKind == JsonValueKind.Object, "Expected a relying party.");
 
-        result.Check(result.Json().ValueKind == JsonValueKind.Array, "Expected an array of business partners.");
+        CliResult result = await Cli.RunForSellerAsync(
+            "xbl", "relying-party", "get", listed.Text("name") ?? string.Empty);
+
+        result.Check(
+            JsonElement.DeepEquals(result.Json(), listed), $"Expected the relying party as the list shows it: {listed}");
+    }
+
+    [LiveFact]
+    public async Task BusinessPartnerGet_ReturnsTheDefaultOneAsListed()
+    {
+        CliResult list = await Cli.RunForSellerAsync("xbl", "business-partner", "list");
+        JsonElement listed = list.Json().Items().FirstOrDefault();
+        list.Check(listed.Flag("isDefault") == true, "Expected the default business partner first.");
+
+        CliResult result = await Cli.RunForSellerAsync(
+            "xbl", "business-partner", "get", listed.Text("businessPartnerId") ?? string.Empty);
+
+        result.Check(
+            JsonElement.DeepEquals(result.Json(), listed), $"Expected the business partner as the list shows it: {listed}");
+    }
+
+    // The seller needn't have web services, so the list can be empty.
+    [LiveFact]
+    public async Task WebServiceList_ListsTheSellersWebServices()
+    {
+        CliResult result = await Cli.RunForSellerAsync("xbl", "web-service", "list");
+
+        result.Check(result.Json().ValueKind == JsonValueKind.Array, "Expected an array of web services.");
+    }
+
+    [LiveFact]
+    public async Task WebServiceGet_UnknownId_FailsAsNotFound()
+    {
+        CliResult result = await Cli.RunForSellerAsync("xbl", "web-service", "get", UnknownWebServiceId);
+
+        result.CheckServiceError(404);
+        result.Check(
+            result.Stderr.Contains("\"code\":\"web_service_not_found\"", StringComparison.Ordinal),
+            "Expected the service's web_service_not_found on stderr.");
     }
 
     // Players in the sandbox get an uploaded file at once, so the test uploads to a folder of its own, and deletes the

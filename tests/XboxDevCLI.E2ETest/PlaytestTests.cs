@@ -87,9 +87,9 @@ public class PlaytestTests(ITestOutputHelper output)
             "Expected the explanation that names the Store ID and the seller.");
     }
 
-    // A playtest that was never published is deleted at once, with everything stored with it. The test never publishes
-    // and adds no audiences or packages, and it changes or deletes only its own playtest and the ones
-    // DeleteLeftoversAsync finds.
+    // A playtest that was never published is deleted at once, with everything stored with it, its audience included.
+    // Giving a playtest an audience changes only the playtest. The test adds no packages and never publishes, and it
+    // changes or deletes only its own playtest and the ones DeleteLeftoversAsync finds.
     [LiveWriteFact]
     public async Task CreateUpdateAndDelete_LeavesNoPlaytest()
     {
@@ -101,7 +101,7 @@ public class PlaytestTests(ITestOutputHelper output)
             "playtest", "create", "--store-id", Settings.StoreId,
             "--name", LifecycleName + now.UtcDateTime.ToString(NameTime, CultureInfo.InvariantCulture),
             "--description", "Created by the XBOX CLI's end-to-end tests.",
-            "--start", Utc(now.AddDays(1)), "--end", Utc(now.AddDays(8)),
+            "--start", Utc(now.AddDays(1)), "--end", Utc(now.AddDays(8)), "--audience-id", Settings.AudienceId,
             "--idempotency-key", Guid.NewGuid().ToString(), "--confirm",
         ];
         string? id = null;
@@ -116,6 +116,7 @@ public class PlaytestTests(ITestOutputHelper output)
             id = created.Field("details").Text("playtestId");
             create.Check(id is not null && created.Field("details").Is("status", "Draft"), "Expected a draft playtest.");
             create.Check(created.Text("etag") is { Length: > 0 }, "Expected the playtest's etag.");
+            create.Check(HasTheAudience(created), $"Expected audience {Settings.AudienceId}.");
 
             CliResult update = await Cli.RunForSellerAsync(
                 "playtest", "update", id, "--store-id", Settings.StoreId, "--description", UpdatedDescription,
@@ -125,6 +126,7 @@ public class PlaytestTests(ITestOutputHelper output)
                 updated.Field("details").Is("description", UpdatedDescription) &&
                     updated.Text("etag") is { Length: > 0 } etag && etag != created.Text("etag"),
                 "Expected the new description and a new etag.");
+            update.Check(HasTheAudience(updated), $"Expected audience {Settings.AudienceId} kept.");
 
             CliResult delete = await Cli.RunForSellerAsync(
                 "playtest", "delete", id, "--store-id", Settings.StoreId, "--confirm");
@@ -211,6 +213,9 @@ public class PlaytestTests(ITestOutputHelper output)
     // Whether the game has no playtest with the ID, rather than another failure, such as a 404 for the game.
     private static bool IsNotFound(CliResult result) =>
         result.ExitCode == 1 && result.Stderr.Contains("The game has no playtest with that ID.", StringComparison.Ordinal);
+
+    private static bool HasTheAudience(JsonElement playtest) =>
+        playtest.Field("audiences").Items("audienceIds").HasString(Settings.AudienceId);
 
     private static string Utc(DateTimeOffset time) =>
         time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);

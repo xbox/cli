@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using Xunit;
 
@@ -505,7 +506,7 @@ public sealed class AchievementImageCommandTests
             using var blob = CreateBlobClient();
 
             await client.UploadAchievementImageAsync(
-                null, Guid.Parse(Scid), path, CancellationToken.None, blob);
+                null, Guid.Parse(Scid), null, path, CancellationToken.None, blob);
 
             Assert.Equal(2, gateway.Requests.Count);
             foreach (var request in gateway.Requests)
@@ -594,7 +595,7 @@ public sealed class AchievementImageCommandTests
                 await File.WriteAllBytesAsync(path, header);
                 var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
                     client.UploadAchievementImageAsync(
-                        12345, Guid.Parse(Scid), path, CancellationToken.None));
+                        12345, Guid.Parse(Scid), null, path, CancellationToken.None));
                 Assert.Contains("1920x1080", error.Message, StringComparison.Ordinal);
             }
 
@@ -626,7 +627,7 @@ public sealed class AchievementImageCommandTests
             {
                 using var blob = CreateBlobClient();
                 var image = await client.UploadAchievementImageAsync(
-                    12345, Guid.Parse(Scid), path, CancellationToken.None, blob);
+                    12345, Guid.Parse(Scid), null, path, CancellationToken.None, blob);
                 Assert.Equal(Guid.Parse(AssetId), image.AssetId);
                 Assert.Equal(2, handler.Requests.Count);
             }
@@ -634,7 +635,7 @@ public sealed class AchievementImageCommandTests
             {
                 var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
                     client.UploadAchievementImageAsync(
-                        12345, Guid.Parse(Scid), path, CancellationToken.None));
+                        12345, Guid.Parse(Scid), null, path, CancellationToken.None));
                 Assert.Contains("20 MiB", error.Message, StringComparison.Ordinal);
                 Assert.Empty(handler.Requests);
             }
@@ -1584,7 +1585,7 @@ public sealed class AchievementImageCommandTests
                 handler, () => Task.FromResult<string?>(null));
             Assert.Equal(1, result.Code);
             Assert.Empty(result.Out);
-            Assert.Contains("No cached authentication token", result.Error, StringComparison.Ordinal);
+            Assert.Contains("Not signed in. Run 'xbox auth login' first.", result.Error, StringComparison.Ordinal);
             Assert.False(HasRecoveryInstructions(result.Error));
             Assert.Empty(handler.Requests);
         }
@@ -2305,32 +2306,261 @@ public sealed class AchievementImageCommandTests
     }
 
     /// <summary>
-    /// Titles bound to a title share its images, and an upload by title ID couldn't be checked for them, so upload
-    /// takes only --scid: neither a typed title ID nor a saved one.
+    /// An upload by title ID sends the title itself, without looking up its SCID first, and names the configuration
+    /// the service uploaded to on stderr.
     /// </summary>
     [Fact]
-    public async Task Upload_TakesOnlyTheScid()
+    public async Task Upload_ByTitle_SendsTheTitleAndNamesTheConfigurationItUsed()
     {
-        var handler = TitleHandler();
-        string? original = Environment.GetEnvironmentVariable("XBOX_TITLE_ID");
-        Environment.SetEnvironmentVariable("XBOX_TITLE_ID", "1234ABCD");
+        string path = await WritePngAsync();
         try
         {
-            var typed = await InvokeAsync(
-                ["xbl", "achievement-image", "upload", "--title-id", "1234ABCD", "--file", "badge.png"], handler);
-            var saved = await InvokeAsync(["xbl", "achievement-image", "upload", "--file", "badge.png"], handler);
+            var handler = TitleUploadHandler();
 
-            Assert.Equal(1, typed.Code);
-            Assert.Contains("'--title-id'", typed.Error, StringComparison.Ordinal);
-            Assert.Equal(1, saved.Code);
-            Assert.Contains("Option '--scid' is required.", saved.Error, StringComparison.Ordinal);
-            Assert.DoesNotContain("XBOX_TITLE_ID", saved.Error, StringComparison.Ordinal);
-            Assert.Empty(handler.Requests);
+            var result = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--title-id", "00000042", "--seller-id", "1234567",
+                    "--file", path], handler);
+
+            Assert.True(result.Code == 0, result.Error);
+            Assert.Equal(["initialize", "register"], handler.Requests.Select(request => request.Route));
+            foreach (var request in handler.Requests)
+            {
+                using var body = JsonDocument.Parse(request.Text);
+                Assert.Equal("00000042", body.RootElement.GetProperty("titleId").GetString());
+                Assert.False(body.RootElement.TryGetProperty("scid", out _));
+                Assert.False(body.RootElement.TryGetProperty("allowSharedConfiguration", out _));
+            }
+
+            Assert.Contains(
+                $"Target | SCID {Scid} | seller 1234567 · title 00000042",
+                StepRowText.Flat(result.Error),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// When registration of an upload by title fails with an unknown outcome, the check command names the SCID the
+    /// service resolved, since the command line named only the title.
+    /// </summary>
+    [Fact]
+    public async Task Upload_ByTitle_OutcomeUnknown_ChecksTheResolvedScid()
+    {
+        string path = await WritePngAsync();
+        try
+        {
+            var handler = TitleUploadHandler(register: () => RoutingHttpHandler.Json(
+                """{"title":"Internal error"}""", HttpStatusCode.InternalServerError));
+
+            var result = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--title-id", "00000042", "--seller-id", "1234567",
+                    "--file", path], handler);
+
+            Assert.Equal(3, result.Code);
+            Assert.Empty(result.Out);
+            Assert.Contains(OutcomeUnknownRow, StepRowText.Flat(result.Error), StringComparison.Ordinal);
+            Assert.Contains($"xbox xbl achievement-image list --scid {Scid} --seller-id 1234567",
+                result.Error, StringComparison.Ordinal);
+            Assert.Equal(2, handler.Requests.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Upload_TakesTheTitleFromContext_AndWritesTheTargetToStderrWithJson()
+    {
+        string path = await WritePngAsync();
+        string? original = Environment.GetEnvironmentVariable("XBOX_TITLE_ID");
+        Environment.SetEnvironmentVariable("XBOX_TITLE_ID", "00000042");
+        try
+        {
+            var handler = TitleUploadHandler();
+
+            var result = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--seller-id", "1234567", "--file", path,
+                    "--output", "json-compact"], handler);
+
+            Assert.True(result.Code == 0, result.Error);
+            using var body = JsonDocument.Parse(handler.Requests[0].Text);
+            Assert.Equal("00000042", body.RootElement.GetProperty("titleId").GetString());
+            Assert.Equal(ImageWithIconImageId + Environment.NewLine, result.Out);
+            Assert.Contains(
+                $"· Target | SCID {Scid} | seller 1234567 · title 00000042",
+                StepRowText.Flat(result.Error),
+                StringComparison.Ordinal);
         }
         finally
         {
             Environment.SetEnvironmentVariable("XBOX_TITLE_ID", original);
+            File.Delete(path);
         }
+    }
+
+    [Fact]
+    public async Task Upload_SharedConfigurationRefusalWithoutTerminal_SuggestsOptIn()
+    {
+        string path = await WritePngAsync();
+        try
+        {
+            var handler = TitleUploadHandler(SharedConfigurationConflict);
+
+            var result = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--title-id", "00000043", "--seller-id", "1234567",
+                    "--file", path], handler);
+
+            Assert.Equal(1, result.Code);
+            Assert.Empty(result.Out);
+            Assert.Equal("initialize", Assert.Single(handler.Requests).Route);
+            Assert.Contains("is shared by 2 bound titles: 00000042, 00000044.", result.Error, StringComparison.Ordinal);
+            Assert.Contains(XboxLiveConfigurationTarget.AllowSharedConfigurationHint, result.Error, StringComparison.Ordinal);
+            Assert.False(HasRecoveryInstructions(result.Error));
+            Assert.DoesNotContain("Request failed", result.Error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Upload_AllowSharedConfiguration_OptsInOnBothRequests()
+    {
+        string path = await WritePngAsync();
+        try
+        {
+            var handler = TitleUploadHandler();
+
+            var result = await InvokeAsync(
+                ["xbl", "achievement-image", "upload", "--title-id", "00000043", "--seller-id", "1234567",
+                    "--file", path, "--allow-shared-configuration"], handler);
+
+            Assert.True(result.Code == 0, result.Error);
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.All(handler.Requests, request =>
+            {
+                using var body = JsonDocument.Parse(request.Text);
+                Assert.True(body.RootElement.GetProperty("allowSharedConfiguration").GetBoolean());
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Upload_SharedConfigurationPrompt_ResendsWithOptInWhenConfirmed()
+    {
+        string path = await WritePngAsync();
+        Program.AchievementImageUploadClientFactory = () => CreateBlobClient();
+        try
+        {
+            var handler = TitleUploadHandler(SharedConfigurationConflict);
+            var prompt = new TerminalPrompt(
+                () => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+            var result = await XboxLiveWebServiceCommandTests.InvokeXblAsync(
+                handler, [AchievementImageCommandFactory.Create(prompt)],
+                ["achievement-image", "upload", "--title-id", "00000043", "--seller-id", "1234567", "--file", path]);
+
+            Assert.True(result.ExitCode == 0, result.Stderr);
+            Assert.Equal(3, handler.Requests.Count);
+            Assert.Contains("Change the shared configuration?", result.Stderr, StringComparison.Ordinal);
+            using (var first = JsonDocument.Parse(handler.Requests[0].Text))
+            {
+                Assert.False(first.RootElement.TryGetProperty("allowSharedConfiguration", out _));
+            }
+
+            Assert.All(handler.Requests.Skip(1), request =>
+            {
+                using var body = JsonDocument.Parse(request.Text);
+                Assert.True(body.RootElement.GetProperty("allowSharedConfiguration").GetBoolean());
+            });
+        }
+        finally
+        {
+            Program.AchievementImageUploadClientFactory = null;
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Upload_CtrlCAtTheSharedConfigurationPrompt_SaysNothingChanged()
+    {
+        string path = await WritePngAsync();
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var handler = TitleUploadHandler(SharedConfigurationConflict);
+            var prompt = new TerminalPrompt(
+                () => true,
+                () =>
+                {
+                    cancellation.Cancel();
+                    return "y";
+                },
+                (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
+
+            var result = await XboxLiveWebServiceCommandTests.InvokeXblAsync(
+                handler, [AchievementImageCommandFactory.Create(prompt)],
+                ["achievement-image", "upload", "--title-id", "00000043", "--seller-id", "1234567", "--file", path],
+                cancellationToken: cancellation.Token);
+
+            Assert.True(result.ExitCode == 1, result.Stderr);
+            Assert.Empty(result.Stdout);
+            Assert.Equal("initialize", Assert.Single(handler.Requests).Route);
+            Assert.Contains(
+                "✗ Confirm     Canceled                    Nothing was changed.", result.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Answers an upload by title: the first initialize with <paramref name="refusal"/>, if given, register with
+    /// <paramref name="register"/>, if given, and the rest naming <see cref="Scid"/> as the configuration used.
+    /// </summary>
+    private static RoutingHttpHandler TitleUploadHandler(
+        Func<HttpResponseMessage>? refusal = null, Func<HttpResponseMessage>? register = null)
+    {
+        bool refused = refusal is null;
+        return new(request =>
+        {
+            if (!refused && request.Route == "initialize")
+            {
+                refused = true;
+                return refusal!();
+            }
+
+            if (register is not null && request.Route == "register")
+            {
+                return register();
+            }
+
+            var response = RoutingHttpHandler.Json(request.Route == "initialize" ? InitializeImage : Image);
+            response.Headers.Add("X-XboxPartner-Seller-Id", "1234567");
+            response.Headers.Add("X-XboxPartner-Scid", Scid);
+            return response;
+        });
+    }
+
+    private static HttpResponseMessage SharedConfigurationConflict() => RoutingHttpHandler.Json(
+        $$"""{"status":409,"code":"shared_configuration_requires_confirmation","title":"Shared configuration","detail":"Shared.","scid":"{{Scid}}","titleId":"00000043","boundTitleIds":["00000042","00000044"]}""",
+        HttpStatusCode.Conflict);
+
+    private static async Task<string> WritePngAsync()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"badge-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(path, Png);
+        return path;
     }
 
     [Fact]

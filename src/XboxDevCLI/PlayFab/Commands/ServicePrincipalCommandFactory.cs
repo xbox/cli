@@ -236,8 +236,8 @@ internal static class ServicePrincipalCommandFactory
         var expectedVersionOption = new Option<double?>("--expected-version")
         {
             Description =
-                "Replace the grants only if they're still at this Version, from get. 0 requires that the " +
-                "service principal has no access yet. Required when the grants file has a Version.",
+                "Replace the grants only if they're still at this Version; 0 means no access yet. Required when " +
+                "the grants file has a Version.",
         };
 
         var command = new Command(

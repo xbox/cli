@@ -64,6 +64,21 @@ if (config.Exclude.Groups.Count > 0)
         .ToList();
 }
 
+// Groups generated only for the operations includeOperations lists.
+var partialGroups = config.IncludeOperations.Keys
+    .Where(g => !groupsToProcess.Contains(g, StringComparer.OrdinalIgnoreCase))
+    .ToList();
+foreach (var groupName in partialGroups)
+{
+    if (!availableGroups.Contains(groupName, StringComparer.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine($"includeOperations names a group that has no spec: {groupName}");
+        return 1;
+    }
+}
+
+groupsToProcess = groupsToProcess.Concat(partialGroups).ToList();
+
 Console.WriteLine($"Processing {groupsToProcess.Count} groups: {string.Join(", ", groupsToProcess)}");
 
 // Parse all specs
@@ -79,6 +94,21 @@ foreach (var groupName in groupsToProcess.Order())
     {
         group.Operations.RemoveAll(
             op => excludedApis.Contains(op.OperationId, StringComparer.OrdinalIgnoreCase));
+    }
+
+    if (partialGroups.Contains(groupName, StringComparer.OrdinalIgnoreCase))
+    {
+        var wanted = config.IncludeOperations[groupName];
+        var missing = wanted
+            .Where(id => !group.Operations.Any(op => string.Equals(op.OperationId, id, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (missing.Count > 0)
+        {
+            Console.Error.WriteLine($"includeOperations names operations {groupName} doesn't have: {string.Join(", ", missing)}");
+            return 1;
+        }
+
+        group.KeepOnly(wanted);
     }
 
     allGroups.Add(group);

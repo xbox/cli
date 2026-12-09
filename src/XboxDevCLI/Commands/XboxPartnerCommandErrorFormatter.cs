@@ -63,6 +63,13 @@ internal static class XboxPartnerCommandErrorFormatter
                 additionalDetail = AppendDetail(XboxLiveConfigurationTarget.AllowSharedConfigurationHint, additionalDetail);
             }
 
+            // A command's own explanation of a 403 would send the reader to the wrong fix.
+            bool noSeller = XboxPartnerErrorGuidance.IsNoSeller(exception);
+            if (noSeller)
+            {
+                additionalDetail = null;
+            }
+
             var includesDiagnosticDetails =
                 TryGetProperty(root, "exceptionDetails", out _) ||
                 TryGetProperty(root, "headers", out _) ||
@@ -97,6 +104,10 @@ internal static class XboxPartnerCommandErrorFormatter
             if (!includesDiagnosticDetails && GetString(root, "code") is { Length: > 0 } code)
             {
                 sanitized["code"] = Redact(code, sensitiveValues);
+            }
+            if (noSeller)
+            {
+                sanitized["hint"] = string.Join(' ', [XboxPartnerErrorGuidance.NoSellerMessage, .. XboxPartnerErrorGuidance.NoSellerHints]);
             }
             if (!string.IsNullOrWhiteSpace(exception.CorrelationId))
             {

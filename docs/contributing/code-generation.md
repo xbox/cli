@@ -57,11 +57,13 @@ review a command, check its path, request type, and response type there.
 | `include` | The API groups to generate; an empty list means every group |
 | `exclude.groups` | API groups to skip |
 | `exclude.apis` | Operations to skip, by group |
+| `includeOperations` | Operations to generate from a group that isn't otherwise generated, by group. Only those operations, and the types they use, are generated. |
 | `preferences.nullableReferenceTypes` | Whether to add `#nullable enable` and nullable annotations |
 | `preferences.generateXmlDocs` | Whether to add XML documentation from the specs' descriptions |
 
 The configuration includes server-side groups such as `Admin`, `Economy`, `Multiplayer`,
-`Groups`, and `CloudScript`, and excludes `Client`, `Server`, and `Matchmaker`.
+`Groups`, and `CloudScript`, and excludes `Client`, `Server`, and `Matchmaker`. `includeOperations` adds the three `Server`
+lookups that find a player's PlayFab ID from a PSN, Steam, or Nintendo ID, which `--player` uses.
 
 ## Use local specs
 
@@ -81,13 +83,18 @@ Then run the generator as usual.
 
 ## Overlay specs
 
-Some PlayFab APIs are available before their specs are published to `PlayFab/API_Specs`. Their
-specs are in `tools/PlayFabCodeGen/specs/`, which `specSource.overlayPath` names. A group with a
+Some PlayFab APIs are available before their specs are published to `PlayFab/API_Specs`, and some
+published specs don't match what the service returns. Corrected and unpublished specs are in `tools/PlayFabCodeGen/specs/`, which `specSource.overlayPath` names. A group with a
 file there is generated from that file instead of `specSource`, and must still be listed in
 `include`.
 
 `Studio` is generated from an overlay. When its spec is published, delete the overlay file and
 regenerate, so the group comes from `specSource` again.
+
+`Profiles` is generated from an overlay because the published spec declares `TitlePlayerAccounts`
+in the responses of `GetTitlePlayersFromMasterPlayerAccountIds` and
+`GetTitlePlayersFromXboxLiveIDs` as one object, while the service returns a map keyed by the IDs
+sent. When the published spec is corrected, delete the overlay file and regenerate.
 
 ## Generator source
 

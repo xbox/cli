@@ -79,14 +79,8 @@ internal static class StyleNames
     /// <summary>A question's choices, such as <c>[y/N]</c>.</summary>
     internal const string PromptChoices = "prompt.choices";
 
-    /// <summary>The answer typed to a question.</summary>
-    internal const string PromptAnswer = "prompt.answer";
-
     /// <summary>The message of an error.</summary>
     internal const string ErrorMessage = "error.message";
-
-    /// <summary>Supporting lines of an error, such as its code or request ID.</summary>
-    internal const string ErrorDetail = "error.detail";
 }
 
 /// <summary>The colors the theme draws with, chosen for a dark or a light background.</summary>
@@ -249,8 +243,6 @@ internal static class TerminalTheme
         [StyleNames.TableCell] = Style.Plain,
         [StyleNames.TableCaption] = new(palette.Muted),
         [StyleNames.PromptChoices] = new(palette.Muted),
-        [StyleNames.PromptAnswer] = new(decoration: Decoration.Bold),
         [StyleNames.ErrorMessage] = Style.Plain,
-        [StyleNames.ErrorDetail] = new(palette.Muted),
     };
 }

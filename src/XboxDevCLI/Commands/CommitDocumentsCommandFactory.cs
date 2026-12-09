@@ -183,10 +183,6 @@ internal static class CommitDocumentsCommandFactory
         bool compact = output.IsCompact;
         TableView? tableView = output.TableView;
         string[] files = [];
-        var sent = false;
-        string? sentCorrelationId = null;
-        XboxLiveResolvedConfigurationTarget? resolved = null;
-        StatusRow? targetField = null;
         try
         {
             string normalizedDocumentType = documentType.Trim().ToLowerInvariant();
@@ -217,79 +213,16 @@ internal static class CommitDocumentsCommandFactory
                 documents,
                 titleId,
                 allowSharedConfiguration);
-            XboxPartnerOperationResult<XboxLiveCommitResponse> response;
-            try
+            (XboxLiveCommitResponse? result, StatusRow? targetField, int exitCode) = await CommitAsync(
+                client, sellerId, request, output, stderr, sharedConfirmation,
+                StatusRow.Warning("Save", "Outcome unknown", "It is unknown whether the documents were saved"),
+                resolved => FormatDownloadCheck(documentType, scid, sandbox, sellerId, titleId, resolved, recoveryOptions),
+                cancellationToken).ConfigureAwait(false);
+            if (result is null)
             {
-                try
-                {
-                    response = await SendAsync(request).ConfigureAwait(false);
-                }
-                catch (XboxPartnerApiException ex) when (
-                    !request.AllowSharedConfiguration &&
-                    XboxLiveConfigurationTarget.ReadSharedConfiguration(ex) is not null)
-                {
-                    // The service refused the first send, so nothing was saved.
-                    sent = false;
-                    if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
-                        XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, validateOnly,
-                        sharedConfirmation, stderr,
-                        cancellationToken).ConfigureAwait(false))
-                    {
-                        return 1;
-                    }
-
-                    request = request with { AllowSharedConfiguration = true };
-                    response = await SendAsync(request).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex) when (!validateOnly && sent && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
-            {
-                XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
-                var log = new StepLog(TerminalStream.For(stderr));
-                log.Write(StatusRow.Warning("Save", "Outcome unknown", "It is unknown whether the documents were saved"));
-                log.Note(
-                    "Don't resubmit them. Check with: " +
-                    FormatDownloadCheck(documentType, scid, sandbox, sellerId, titleId, resolved, recoveryOptions));
-                return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
+                return exitCode;
             }
 
-            async Task<XboxPartnerOperationResult<XboxLiveCommitResponse>> SendAsync(
-                XboxLiveCommitDocumentsRequest body)
-            {
-                resolved = null;
-                var answered = false;
-                try
-                {
-                    using (RequestProgress.Start(DescribeCommit(body), stderr))
-                    {
-                        var answer = await client.CommitXboxLiveDocumentsAsync(
-                            sellerId, body, cancellationToken,
-                            target => resolved = target,
-                            onSending: correlationId =>
-                            {
-                                sent = true;
-                                sentCorrelationId = correlationId;
-                            })
-                            .ConfigureAwait(false);
-                        answered = true;
-                        return answer;
-                    }
-                }
-                finally
-                {
-                    // In the terminal format, the configuration a save used is part of its result.
-                    if (resolved is not null && answered && output.IsTerminal)
-                    {
-                        targetField = XboxLiveConfigurationTarget.Row(resolved, sellerId);
-                    }
-                    else if (resolved is not null)
-                    {
-                        XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
-                    }
-                }
-            }
-
-            XboxLiveCommitResponse result = response.Value;
             IReadOnlyList<XboxLiveValidationMessage> validationMessages =
                 XboxLiveValidationMessages.Read(result.ValidationInfo);
             bool failed = IsValidationFailure(result, validateOnly, validationMessages);
@@ -368,8 +301,9 @@ internal static class CommitDocumentsCommandFactory
             WriteValidationFailure(validationMessages, validateOnly, stderr);
             return 1;
         }
-        catch (OperationCanceledException) when (!validateOnly && !sent && cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!validateOnly && cancellationToken.IsCancellationRequested)
         {
+            // CommitAsync reports a cancellation after the request was sent, so this one came before it.
             new StepLog(TerminalStream.For(stderr)).Note("Canceled before the request was sent, so no documents were saved.");
             return 1;
         }
@@ -391,6 +325,85 @@ internal static class CommitDocumentsCommandFactory
             XboxPartnerCommandSupport.WriteError(
                 $"Request failed: {ex.Message}", XboxPartnerCommandSupport.CorrelationIdOf(ex), stderr);
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Saves documents with a progress line, and saves them again, allowing shared configuration, when XBOX
+    /// services refuse because other titles share the configuration and the user confirms. A failure after the
+    /// request was sent leaves the outcome unknown: it's written with <paramref name="unknown"/> and the read-only
+    /// command <paramref name="check"/> returns for the configuration the save used.
+    /// </summary>
+    /// <returns>
+    /// What XBOX services answered and, in the terminal format, the configuration the save used, as a row for its
+    /// result. Without an answer, the exit code: 1 when the user didn't confirm, or 3 when the outcome is unknown.
+    /// </returns>
+    internal static async Task<(XboxLiveCommitResponse? Answer, StatusRow? Target, int ExitCode)> CommitAsync(
+        XboxPartnerClient client,
+        long? sellerId,
+        XboxLiveCommitDocumentsRequest request,
+        OutputOptions output,
+        TextWriter stderr,
+        TerminalPrompt? sharedConfirmation,
+        StatusRow unknown,
+        Func<XboxLiveResolvedConfigurationTarget?, string> check,
+        CancellationToken cancellationToken)
+    {
+        var sent = false;
+        string? sentCorrelationId = null;
+        XboxLiveResolvedConfigurationTarget? resolved = null;
+        StatusRow? targetField = null;
+        try
+        {
+            // A refused first send saved nothing.
+            var answer = await XboxLiveConfigurationTarget.SendConfirmingSharedConfigurationAsync(
+                request.AllowSharedConfiguration, allow => SendAsync(request with { AllowSharedConfiguration = allow }),
+                request.ValidateOnly, sharedConfirmation, stderr, cancellationToken, onRefused: () => sent = false)
+                .ConfigureAwait(false);
+            return (answer, targetField, answer is null ? 1 : 0);
+        }
+        catch (Exception ex) when (!request.ValidateOnly && sent && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
+        {
+            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
+            var log = new StepLog(TerminalStream.For(stderr));
+            log.Write(unknown);
+            log.Note($"Don't resubmit them. Check with: {check(resolved)}");
+            return (null, null, XboxPartnerCommandSupport.OutcomeUnknownExitCode);
+        }
+
+        async Task<XboxLiveCommitResponse> SendAsync(XboxLiveCommitDocumentsRequest body)
+        {
+            resolved = null;
+            var answered = false;
+            try
+            {
+                using (RequestProgress.Start(DescribeCommit(body), stderr))
+                {
+                    var answer = await client.CommitXboxLiveDocumentsAsync(
+                        sellerId, body, cancellationToken,
+                        target => resolved = target,
+                        onSending: correlationId =>
+                        {
+                            sent = true;
+                            sentCorrelationId = correlationId;
+                        })
+                        .ConfigureAwait(false);
+                    answered = true;
+                    return answer.Value;
+                }
+            }
+            finally
+            {
+                // In the terminal format, the configuration a save used is part of its result.
+                if (resolved is not null && answered && output.IsTerminal)
+                {
+                    targetField = XboxLiveConfigurationTarget.Row(resolved, sellerId);
+                }
+                else if (resolved is not null)
+                {
+                    XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
+                }
+            }
         }
     }
 

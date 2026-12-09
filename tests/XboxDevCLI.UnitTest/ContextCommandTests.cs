@@ -501,7 +501,7 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         using var doc = JsonDocument.Parse(result.Stdout);
         Assert.Equal(
-            """{"keys":[{"name":"playfab-title-id","usedBy":"playfab"},{"name":"sandbox-id","usedBy":"test-account, xbl"},{"name":"seller-id","usedBy":"audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl"},{"name":"title-id","usedBy":"package, playtest, store-listing, xbl"}]}""",
+            """{"keys":[{"name":"playfab-title-id","usedBy":"playfab"},{"name":"sandbox-id","usedBy":"test-account, xbl"},{"name":"seller-id","usedBy":"age-rating, audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl"},{"name":"title-id","usedBy":"age-rating, game, package, playtest, store-listing, xbl"}]}""",
             result.Stdout.TrimEnd());
         Assert.Empty(result.Stderr);
         Assert.Equal(0, _storeRequests);
@@ -518,8 +518,8 @@ public sealed class ContextCommandTests : IDisposable
         Assert.Matches(@"^KEY\s+USED BY$", lines[0]);
         Assert.Matches(@"^playfab-title-id\s+playfab$", lines[2]);
         Assert.Matches(@"^sandbox-id\s+test-account, xbl$", lines[3]);
-        Assert.Matches(@"^seller-id\s+audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl$", lines[4]);
-        Assert.Matches(@"^title-id\s+package, playtest, store-listing, xbl$", lines[5]);
+        Assert.Matches(@"^seller-id\s+age-rating, audience, game, package, pc, playtest, sandbox, store-listing, test-account, xbl$", lines[4]);
+        Assert.Matches(@"^title-id\s+age-rating, game, package, playtest, store-listing, xbl$", lines[5]);
     }
 
     [Fact]

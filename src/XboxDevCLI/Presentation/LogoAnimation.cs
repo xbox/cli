@@ -12,8 +12,6 @@ internal static class LogoAnimation
 {
     internal static readonly TimeSpan FrameDelay = TimeSpan.FromMilliseconds(40);
 
-    private const string HideCursor = "\u001b[?25l";
-    private const string ShowCursor = "\u001b[?25h";
     private const string Reset = "\u001b[0m";
     private const int FrameCount = 16;
     private const double BandHalfWidth = 6;
@@ -33,11 +31,11 @@ internal static class LogoAnimation
         var lines = logo.Split(Environment.NewLine);
         ConsoleCancelEventHandler restore = (_, _) =>
         {
-            writer.Write(Reset + ShowCursor);
+            writer.Write(Reset + CursorGuard.ShowCursor);
             writer.Flush();
         };
         Console.CancelKeyPress += restore;
-        writer.Write(HideCursor);
+        writer.Write(CursorGuard.HideCursor);
         try
         {
             for (var frame = 0; frame < FrameCount; frame++)
@@ -52,7 +50,7 @@ internal static class LogoAnimation
         }
         finally
         {
-            writer.Write(ShowCursor);
+            writer.Write(CursorGuard.ShowCursor);
             writer.Flush();
             Console.CancelKeyPress -= restore;
         }

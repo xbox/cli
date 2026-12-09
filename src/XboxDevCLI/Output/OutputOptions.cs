@@ -130,10 +130,6 @@ internal sealed record OutputOptions(
     /// <summary>Whether <paramref name="parseResult"/> asks for JSON, pretty or compact.</summary>
     internal static bool IsJsonRequested(ParseResult parseResult) => IsJsonFormat(FormatOf(parseResult));
 
-    /// <summary>Whether <paramref name="parseResult"/> asks for the terminal format.</summary>
-    internal static bool IsTerminalRequested(ParseResult parseResult) =>
-        FormatOf(parseResult).Equals(DefaultFormat, StringComparison.OrdinalIgnoreCase);
-
     private static bool IsJsonFormat(string format) =>
         format.Equals("json", StringComparison.OrdinalIgnoreCase)
         || format.Equals("json-compact", StringComparison.OrdinalIgnoreCase);

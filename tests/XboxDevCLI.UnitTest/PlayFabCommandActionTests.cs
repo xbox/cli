@@ -54,8 +54,8 @@ public class PlayFabCommandActionTests
         "Request failed: boom",
         "playfab", "file", "delete", "--entity-id", "TITLEPLAYER123", "--entity-type", "title_player_account",
         "save.json", "--confirm")]
-    [InlineData("Request failed: boom", "playfab", "group", "get", "--group-id", "GROUP123")]
-    [InlineData("Request failed: boom", "playfab", "group", "delete", "--group-id", "GROUP123", "--confirm")]
+    [InlineData("Request failed: boom", "playfab", "group", "get", "--group", "0123456789ABCDEF")]
+    [InlineData("Request failed: boom", "playfab", "group", "delete", "--group", "0123456789ABCDEF", "--confirm")]
     public async Task AClientThatCantBeBuiltIsReportedByTheAction(string expectedError, params string[] args)
     {
         var (exitCode, stdout, stderr) = await InvokeAsync(_ => throw new InvalidOperationException("boom"), args);

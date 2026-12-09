@@ -263,8 +263,8 @@ internal static class MpsTerminalViews
                     StatusRow.Field("Password", TerminalValues.Text(context.Payload, nameof(CreateRemoteUserResponse.Password)), "Shown only now"),
                     StatusRow.Field("Expires", TerminalValues.Time(context.Payload, nameof(CreateRemoteUserResponse.ExpirationTime))),
                 ]),
-            "The remote user's name, its password, and when it expires. The service returns the password only " +
-            "once, so save it now."),
+            "The remote user's name, its password, and when it expires. The password can't be retrieved " +
+            "later."),
         ["/MultiplayerServer/DeleteRemoteUser"] = new(
             Changed("Deleted", "Remote user"),
             "Says that the remote user was deleted. --output json writes the response, an empty object."),

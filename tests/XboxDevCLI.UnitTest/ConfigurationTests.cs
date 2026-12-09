@@ -194,7 +194,7 @@ public class ConfigurationTests
     [Fact]
     public void BuiltInSettings_AreTheEmbeddedSourceFile()
     {
-        var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "XboxDevCLI", "Resources", "defaults.json"));
+        var source = File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot(), "src", "XboxDevCLI", "Resources", "defaults.json"));
         using var reader = new StreamReader(BuiltInSettings.Open());
 
         Assert.Equal(source.ReplaceLineEndings(), reader.ReadToEnd().ReplaceLineEndings());
@@ -239,16 +239,4 @@ public class ConfigurationTests
 
     private static string? PlayFabWarning(ParseResult parseResult) =>
         Program.GetInvocation(parseResult).LoadedConfiguration.Warnings.GetValueOrDefault(ServiceEndpoints.PlayFab);
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "XboxDevCLI.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
-        return directory!.FullName;
-    }
 }

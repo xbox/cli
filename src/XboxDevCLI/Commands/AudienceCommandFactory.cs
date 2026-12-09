@@ -26,11 +26,12 @@ internal static partial class AudienceCommandFactory
         XboxPartnerJobDependencies? dependencies = null)
     {
         dependencies ??= XboxPartnerJobDependencies.Default;
-        var audience = new Command("audience", "List, get, create, and update the audiences of a Partner Center seller");
+        var audience = new Command("audience", "List, get, create, and update the Playtest audiences of a Partner Center seller, and request their access codes");
         audience.Subcommands.Add(CreateListCommand(clientFactory));
         audience.Subcommands.Add(CreateGetCommand(clientFactory));
         audience.Subcommands.Add(CreateCreateCommand(clientFactory, dependencies));
         audience.Subcommands.Add(CreateUpdateCommand(clientFactory, dependencies));
+        audience.Subcommands.Add(CreateAccessCodeCommand(clientFactory, dependencies));
         return audience.Requires(CommandRequirement.Authentication).Calls(ServiceEndpoints.XboxPartner);
     }
 
@@ -50,7 +51,7 @@ internal static partial class AudienceCommandFactory
         });
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
-        var command = new Command("list", "List the audiences of a Partner Center seller")
+        var command = new Command("list", "List the Playtest audiences of a Partner Center seller")
         {
             name, seller, baseUrl,
         };
@@ -62,9 +63,9 @@ internal static partial class AudienceCommandFactory
                     Program.WriteVerbose(result.GetValue(Program.VerboseOption),
                         () => $"Listing audiences for seller {XboxPartnerCommandSupport.ForTerminal(sellerId)}.");
                     IReadOnlyList<JsonObject> audiences;
-                    using (RequestProgress.Start("Reading audiences"))
+                    using (var progress = ListProgress.Start("Reading audiences"))
                     {
-                        audiences = await client.ListAudiencesAsync(url, sellerId, cancellationToken);
+                        audiences = await client.ListAudiencesAsync(url, sellerId, cancellationToken, progress.PageRead);
                     }
 
                     if (result.GetValue(name) is { } nameFilter)
@@ -72,7 +73,7 @@ internal static partial class AudienceCommandFactory
                         audiences = audiences.Where(audience => NameContains(audience, nameFilter)).ToList();
                     }
 
-                    var items = new JsonArray(audiences.Select(audience => (JsonNode?)ForOutput(audience, "memberCount", "members")).ToArray());
+                    var items = new JsonArray(audiences.Select(audience => (JsonNode?)audience.DeepClone()).ToArray());
                     Write(new JsonObject { ["audiences"] = items }, OutputOptions.From(result));
                     return 0;
                 },
@@ -80,8 +81,8 @@ internal static partial class AudienceCommandFactory
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Output:
-                "A row for each audience: its name, type, and ID. --output json writes an audiences array with each " +
-                "audience's name, id, dnaTags, sellerId, groupType, and groupUsage, without its members.",
+                "A row for each audience: its name, the title players see, and its ID. --output json writes an audiences array. " +
+                "A listed audience has no members, memberCount, seatLimit, or etag; run audience get for them.",
             Examples:
             [
                 new("List the seller's audiences", "xbox audience list"),
@@ -137,19 +138,19 @@ internal static partial class AudienceCommandFactory
                         return 0;
                     }
 
-                    Write(ForOutput(audience, "memberCount"), OutputOptions.From(result));
+                    Write(audience, OutputOptions.From(result));
                     return 0;
                 },
                 cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Output:
-                "The audience's name, type, and ID, how many members it has, and each member. --output json writes its " +
-                "name, id, members, dnaTags, sellerId, groupType, and groupUsage. With --output table, a row per member.",
+                "The audience's name, title, description, ID, seat limit, and members. --output json writes the audience " +
+                "with its etag. With --output table, a row per member.",
             Examples:
             [
-                new("Get an audience", "xbox audience get 1152921504606846976"),
-                new("Write only its members, as a members file lists them", "xbox audience get 1152921504606846976 --members-only"),
+                new("Get an audience", "xbox audience get 11111111-2222-3333-4444-555555555555"),
+                new("Write only its members, as a members file lists them", "xbox audience get 11111111-2222-3333-4444-555555555555 --members-only"),
             ],
             Table: XboxPartnerCommandSupport.AudienceDetailTableView,
             Terminal: GetView));
@@ -160,27 +161,28 @@ internal static partial class AudienceCommandFactory
         "audiences",
         "audience",
         TerminalColumn.Of("NAME", "name", 40),
-        TerminalColumn.Of("TYPE", "groupType", 12),
+        TerminalColumn.Of("TITLE", "playerTitle", 30),
         TerminalColumn.Of("AUDIENCE ID", "id", 36));
 
-    /// <summary>One audience: its name, type, and ID, then its members.</summary>
+    /// <summary>One audience: its name, title, description, ID, and seat limit, then its members.</summary>
     private static TerminalView GetView { get; } = TerminalView.Rows(context =>
         [
             StatusRow.Field("Name", Text(context.Payload, "name").In(StyleNames.GridValueSubject)),
-            StatusRow.Field("Type", Text(context.Payload, "groupType")),
+            StatusRow.Field("Title", Text(context.Payload, "playerTitle")),
+            StatusRow.Field("Description", Text(context.Payload, "playerDescription")),
             StatusRow.Field("ID", Text(context.Payload, "id")),
+            StatusRow.Field("Seat limit", Text(context.Payload, "seatLimit")),
             .. MemberRows(context.Payload),
         ]);
 
-    /// <summary>An audience a write changed: <paramref name="change"/>, its name, and how many members it has, then its type and ID.</summary>
+    /// <summary>An audience a write changed: <paramref name="change"/> and its name, then its title and ID.</summary>
     private static TerminalView Changed(string change) => TerminalView.Outcome(
         context => StatusRow.Outcome(
             change,
-            Text(context.Payload, "name"),
-            MemberCount(context.Payload)),
+            Text(context.Payload, "name")),
         context =>
         [
-            StatusRow.Field("Type", Text(context.Payload, "groupType")),
+            StatusRow.Field("Title", Text(context.Payload, "playerTitle")),
             StatusRow.Field("ID", Text(context.Payload, "id")),
         ]);
 
@@ -205,18 +207,6 @@ internal static partial class AudienceCommandFactory
                 yield return StatusRow.Field(string.Empty, TerminalValues.Text(member));
             }
         }
-    }
-
-    // memberCount counts only the members in the response, which a list never reads, so it isn't output.
-    private static JsonObject ForOutput(JsonObject audience, params string[] omitted)
-    {
-        var json = audience.DeepClone().AsObject();
-        foreach (var field in omitted)
-        {
-            json.Remove(field);
-        }
-
-        return json;
     }
 
     private static List<string> MembersOf(JsonObject audience) =>

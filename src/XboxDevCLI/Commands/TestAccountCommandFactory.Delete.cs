@@ -6,7 +6,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
@@ -29,10 +28,7 @@ internal static partial class TestAccountCommandFactory
         {
             Description = "Allow deleting a batch another developer created. Your permissions might still refuse it.",
         };
-        var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
-        {
-            Description = "Delete without asking first.",
-        };
+        var confirmOption = XboxLiveCommandSupport.CreateConfirmOption("Delete without asking first.");
         var noWaitOption = new Option<bool>("--no-wait")
         {
             Description = "Return once the service accepts the delete.",
@@ -82,9 +78,7 @@ internal static partial class TestAccountCommandFactory
             var dependencies = Dependencies;
             long batchId = parseResult.GetValue(batchIdArgument);
             bool allowNotMine = parseResult.GetValue(allowNotMineOption);
-            bool confirmed = parseResult.GetResult(confirmOption) is { Implicit: false }
-                ? parseResult.GetValue(confirmOption)
-                : parseResult.GetValue(Program.ConfirmOption);
+            bool confirmed = XboxLiveCommandSupport.IsConfirmed(parseResult, confirmOption);
             bool noWait = parseResult.GetValue(noWaitOption);
             TimeSpan timeout = ReadTimeout(parseResult, timeoutOption);
             return InvokeAsync(
@@ -148,7 +142,8 @@ internal static partial class TestAccountCommandFactory
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception))
                 .ConfigureAwait(false);
         }
-        catch (Exception exception) when (sentCorrelationId is null)
+        catch (Exception exception) when (sentCorrelationId is null
+            && (exception is OperationCanceledException || CommandErrorBoundary.IsExpected(exception)))
         {
             if (exception is OperationCanceledException)
             {
@@ -195,7 +190,7 @@ internal static partial class TestAccountCommandFactory
             WriteFailure(stderr, $"Request failed: {exception.Message} The request did not reach the service.");
             return 1;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (sentCorrelationId is not null)
         {
             WriteFailure(stderr, exception switch
             {
@@ -211,6 +206,11 @@ internal static partial class TestAccountCommandFactory
         }
 
         TestAccountBatchDeletion deletion = accepted.Deletion;
+        void WriteDeletion(string? state = null, TimeSpan? elapsed = null) => WriteChangeAfterSteps(
+            accepted.RawResponse, deletion.BatchId, state, "Deleted",
+            () => XboxPartnerTableFormatter.FormatTestAccountBatchDeletion(deletion with { State = state ?? deletion.State }),
+            output, stdout, stderr, elapsed);
+
         string jobId = Clean(deletion.JobId);
         string checkBatch =
             $"Check it with: {getBatch} " +
@@ -218,7 +218,7 @@ internal static partial class TestAccountCommandFactory
         const string StillDeleting = "Deletion may still be running on the service.";
         if (noWait)
         {
-            WriteDeletionAfterSteps(accepted, state: null, output, stdout, stderr);
+            WriteDeletion();
             log.Note(
                 "Deletion continues on the service. Reading the batch answers " +
                 $"{TestAccountBatchWaiter.BatchNotFoundCode} once it's gone.");
@@ -276,7 +276,7 @@ internal static partial class TestAccountCommandFactory
             switch (wait.Outcome)
             {
                 case TestAccountBatchWaitOutcome.Deleted:
-                    WriteDeletionAfterSteps(accepted, DeletedState, output, stdout, stderr, deleting.Elapsed);
+                    WriteDeletion(DeletedState, deleting.Elapsed);
                     return 0;
                 case TestAccountBatchWaitOutcome.JobEnded:
                     log.Note($"Delete job {jobId} stopped, but batch {id} still exists. Inspect it with: {getBatch}");
@@ -284,7 +284,7 @@ internal static partial class TestAccountCommandFactory
                     return JobFailedExitCode;
                 default:
                     log.Note(DescribeNotYetDeleted(id, jobId, timeout, wait.LastBatch));
-                    WriteDeletionAfterSteps(accepted, state: null, output, stdout, stderr);
+                    WriteDeletion();
                     log.Note($"{StillDeleting} {checkBatch}");
                     return JobNotFinishedExitCode;
             }
@@ -320,30 +320,6 @@ internal static partial class TestAccountCommandFactory
             string.IsNullOrWhiteSpace(jobId) ? null : Line.Plain($"Job {Clean(jobId)}"),
             string.IsNullOrWhiteSpace(correlationId) ? null : Line.Plain($"Correlation ID {Clean(correlationId)}"),
         ]);
-
-    /// <summary>
-    /// Writes the delete answer after the steps: set apart by a blank line in the terminal format,
-    /// whose result says whether the batch is deleted, and after a row saying so in the others.
-    /// </summary>
-    private static void WriteDeletionAfterSteps(
-        TestAccountBatchDeletionResult result,
-        string? state,
-        OutputOptions output,
-        TextWriter stdout,
-        TextWriter stderr,
-        TimeSpan? elapsed = null)
-    {
-        if (output.IsTerminal)
-        {
-            ResultWriter.SetApart(stderr);
-        }
-        else if (state == DeletedState)
-        {
-            Steps(stderr).Write(StatusRow.Outcome("Deleted", FormattableString.Invariant($"Batch {result.Deletion.BatchId}")));
-        }
-
-        WriteDeletion(result, state, output, stdout, stderr, elapsed);
-    }
 
     /// <summary>
     /// Shows what the delete changes and asks. In a terminal the batch is read first, so the prompt
@@ -393,7 +369,7 @@ internal static partial class TestAccountCommandFactory
             log.Note("Canceled. Nothing was deleted.");
             return false;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (ConfigStatusCommandFactory.IsReadFailure(exception, cancellationToken))
         {
             WriteJobReadError(exception, output, stderr, TestAccountRequest.Get);
             log.Note($"Could not read batch {id}, so nothing was deleted.");
@@ -445,47 +421,6 @@ internal static partial class TestAccountCommandFactory
             "  jobId set: a job, likely the delete, is still running; check again later.",
             "  jobId null: the delete may not have started yet; wait a minute and check again. " +
                 "If jobId is still null, delete it again."));
-    }
-
-    /// <summary>
-    /// Writes the delete answer, with <paramref name="state"/> in place of the service's when the
-    /// CLI knows more than the answer did. Other fields pass through as the service sent them.
-    /// </summary>
-    private static void WriteDeletion(
-        TestAccountBatchDeletionResult result,
-        string? state,
-        OutputOptions output,
-        TextWriter stdout,
-        TextWriter stderr,
-        TimeSpan? elapsed)
-    {
-        if (output.TableView is not null)
-        {
-            var table = XboxPartnerTableFormatter.FormatTestAccountBatchDeletion(
-                state is null ? result.Deletion : result.Deletion with { State = state });
-            stdout.WriteLine(table.Text);
-            foreach (string note in table.Notes)
-            {
-                stderr.WriteLine(note);
-            }
-
-            return;
-        }
-
-        string body = result.RawResponse;
-        if (state is not null && JsonNode.Parse(body) is JsonObject json)
-        {
-            json["state"] = state;
-            body = json.ToJsonString();
-        }
-
-        if (output.IsJson)
-        {
-            stdout.WriteLine(PlayFabApiClient.FormatJson(body, output.IsCompact));
-            return;
-        }
-
-        ResultWriter.Write(body, output, stdout, stderr, envelope: false, elapsed: elapsed);
     }
 
     /// <summary>Hints for delete failures, keyed on the problem <c>code</c> only, never the detail.</summary>

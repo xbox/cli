@@ -549,8 +549,7 @@ public class PlayFabApiClient : IDisposable
         if (token == null)
         {
             TelemetryRecorder.RecordError(TelemetryErrorTypes.Auth);
-            throw new InvalidOperationException(
-                $"No cached authentication token. Run '{CliIdentity.CommandName} auth login' first.");
+            throw new InvalidOperationException(AuthenticationService.NotSignedInMessage);
         }
 
         return token;

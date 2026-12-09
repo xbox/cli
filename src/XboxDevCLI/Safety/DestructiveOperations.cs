@@ -47,21 +47,26 @@ internal static class DestructiveOperations
     /// it. Their target has to come from the command line: saved context and environment variables
     /// don't count, because another session or a shell profile can change them unseen.
     /// </summary>
-    private static readonly Dictionary<string, ContextTarget> ContextTargets =
+    private static readonly Dictionary<string, ContextTarget[]> ContextTargets =
         new(StringComparer.OrdinalIgnoreCase)
         {
-            ["DeleteTitle"] = new("--playfab-title-id"),
+            ["DeleteTitle"] = [new("--playfab-title-id")],
 
             // The request names nothing else, so rolling over takes the title's credentials.
-            ["RolloverContainerRegistryCredentials"] = new("--playfab-title-id"),
+            ["RolloverContainerRegistryCredentials"] = [new("--playfab-title-id")],
 
             // Appending is the default and leaves the policy in place; overwriting replaces the
             // title's whole API access policy, and a wrong one can lock every player out.
-            ["UpdatePolicy"] = new("--playfab-title-id", Mode: "--overwrite"),
+            ["UpdatePolicy"] = [new("--playfab-title-id", Mode: "--overwrite")],
 
             // `file delete --entity title` deletes the title's own files, and takes the title's ID
-            // from the title the request is sent to.
-            ["DeleteFiles"] = new("--playfab-title-id", Mode: "--entity title"),
+            // from the title the request is sent to. `file delete --player` with any form but
+            // title/ looks the player up in that title, so the title decides whose files go.
+            ["DeleteFiles"] =
+            [
+                new("--playfab-title-id", Mode: "--entity title"),
+                new("--playfab-title-id", Mode: "--player"),
+            ],
         };
 
     /// <summary>
@@ -160,13 +165,14 @@ internal static class DestructiveOperations
     }
 
     /// <summary>
-    /// Returns the context value <paramref name="apiPath"/> destructively acts on directly, such as
-    /// <c>--playfab-title-id</c> for <c>/Admin/DeleteTitle</c>, or <c>null</c>.
+    /// Returns the context values <paramref name="apiPath"/> destructively acts on directly, such as
+    /// <c>--playfab-title-id</c> for <c>/Admin/DeleteTitle</c>, each with the mode it applies in, or
+    /// none.
     /// </summary>
-    public static ContextTarget? GetContextTarget(string? apiPath) =>
+    public static IReadOnlyList<ContextTarget> GetContextTargets(string? apiPath) =>
         string.IsNullOrWhiteSpace(apiPath)
-            ? null
-            : ContextTargets.GetValueOrDefault(GetOperationName(apiPath));
+            ? []
+            : ContextTargets.GetValueOrDefault(GetOperationName(apiPath)) ?? [];
 
     /// <summary>
     /// Extracts the operation name (the final path segment) from an API path, canonicalizing it the
@@ -199,7 +205,8 @@ internal static class DestructiveOperations
 /// <param name="Mode">
 /// What makes the context value the operation's target, for an operation that acts on it only in
 /// one mode: a flag, such as <c>--overwrite</c> for <c>/Admin/UpdatePolicy</c>, or an option and
-/// its value, such as <c>--entity title</c> for <c>/File/DeleteFiles</c>; <c>null</c> when it always
-/// does. The target is refused only from a command that takes the option and was given it.
+/// its value, such as <c>--entity title</c> for <c>/File/DeleteFiles</c>, or <c>--player</c>, given a
+/// player that has to be looked up in the title; <c>null</c> when it always does. The target is
+/// refused only from a command that takes the option and was given it.
 /// </param>
 internal sealed record ContextTarget(string Option, string? Mode = null);

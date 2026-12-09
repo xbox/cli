@@ -258,6 +258,26 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.DoesNotContain("   at ", result.Stderr, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A bug before the create is sent is neither a create that wasn't sent nor one whose outcome is unknown: it
+    /// reaches the error boundary, which leaves it to System.CommandLine to report with its stack trace.
+    /// </summary>
+    [Fact]
+    public async Task Create_ABugBeforeSendingIsReportedWithItsStackTrace()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(Job(HttpStatusCode.Accepted, "running"));
+
+        Invocation result = await InvokeAsync(
+            CreateArgs("--confirm"),
+            handler,
+            tokenFactory: () => throw new ObjectDisposedException("token"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(handler.Requests);
+        Assert.Contains("Unhandled exception: System.ObjectDisposedException", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("was not sent", result.Stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Create_CanceledBeforeSendingExitsOne()
     {
@@ -1589,6 +1609,54 @@ public class TestAccountCreateCommandTests : IDisposable
         Assert.DoesNotContain("--batch-id", result.Stderr, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("get")]
+    [InlineData("wait")]
+    public async Task Job_WithoutAJobIdFollowsTheBatchsRunningJob(string verb)
+    {
+        var handler = new XboxPartnerHttpMessageHandler(
+            Batch(jobId: "job-1"),
+            Job(HttpStatusCode.OK, "succeeded", succeeded: 5));
+
+        Invocation result = await InvokeAsync(["test-account", "job", verb, "--batch-id", "42", "--seller-id", "1234567"], handler);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            ["/xboxpartner/v1/testaccounts/batches/42", "/xboxpartner/v1/testaccounts/batches/42/jobs/job-1"],
+            handler.Requests.Select(request => request.RequestUri!.AbsolutePath));
+        Assert.Matches("· Job +job-1 +Running job of batch 42", result.Stderr);
+        Assert.Matches(@"Running job of batch 42\r?\n\r?\n", result.Stderr);
+    }
+
+    [Fact]
+    public async Task JobGet_WithoutAJobIdFailsWhenTheBatchHasNoRunningJob()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null));
+
+        Invocation result = await InvokeAsync(["test-account", "job", "get", "--batch-id", "42", "--seller-id", "1234567"], handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Single(handler.Requests);
+        Assert.Contains(
+            "Batch 42 has no running job. Pass the job ID from batch create. " +
+            "To see how the batch's last job ended, run: xbox test-account batch get 42 --seller-id 1234567",
+            result.Stderr,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task JobGet_WithoutAJobIdReportsABatchThatCantBeRead()
+    {
+        var handler = new XboxPartnerHttpMessageHandler(Problem(HttpStatusCode.NotFound, "test_account_batch_not_found"));
+
+        Invocation result = await InvokeAsync(["test-account", "job", "get", "--batch-id", "42", "--seller-id", "1234567"], handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Single(handler.Requests);
+        Assert.Contains("No such batch for this seller. Check --batch-id and --seller-id.", result.Stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task JobWait_InitialReadFailureExitsOne()
     {
@@ -1714,7 +1782,7 @@ public class TestAccountCreateCommandTests : IDisposable
             result.Stderr,
             StringComparison.Ordinal);
         Assert.Contains(
-            "xbox test-account job wait <job-id> --batch-id <batch-id> --seller-id 1234567",
+            "xbox test-account job wait --batch-id <batch-id> --seller-id 1234567",
             result.Stderr,
             StringComparison.Ordinal);
         Assert.Contains("Create again only if no such batch exists.", result.Stderr, StringComparison.Ordinal);
@@ -1761,6 +1829,14 @@ public class TestAccountCreateCommandTests : IDisposable
 
         return response;
     }
+
+    private static HttpResponseMessage Batch(string? jobId) =>
+        Respond(
+            HttpStatusCode.OK,
+            JsonSerializer.Serialize(new
+            {
+                batch = new { id = 42, batchSize = 5, createdBy = 1, isComplete = jobId is null, jobId },
+            }));
 
     private static HttpResponseMessage Problem(HttpStatusCode statusCode, string? code) =>
         Respond(

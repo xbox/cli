@@ -132,19 +132,13 @@ internal static class RelyingPartyCommandFactory
             "Public certificate (.cer), DER or PEM, to encrypt its tokens to. A file holding a private key is "
             + "refused.");
         certificateFile.Required = true;
-        var businessPartner = new Option<string?>("--business-partner-id")
-        {
-            HelpName = "id",
-            Description = "Business partner that owns it, as business-partner list shows it. It can't be changed "
-                + "later. Default: the account's only one, or a prompt when it has more.",
-        };
-        businessPartner.Validators.Add(ValidateGuid(id =>
-            $"Invalid --business-partner-id '{id}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));
+        var businessPartner = BusinessPartnerLookup.CreateOption(
+            "Business partner that owns it, by ID or name. Can't be changed later. Default: the account's only one, "
+            + "or a prompt when it has more.");
         var lifetime = CreateLifetimeOption(" Default: 16.");
         var jku = CreateJkuOption(" Default: true.");
-        var claims = CreateClaimOption(
-            "--claim",
-            "A claim its tokens carry. Default: its business partner type's default claims, which stderr lists.");
+        var claims = CreateClaimOption("--claim", "A claim its tokens carry.");
+        claims.Description += " Default: its business partner type's default claims.";
         var confirm = CreateConfirmOption("Create without asking first.");
         var command = new Command("create", "Create a relying party, and save its settings to the account's draft");
         command.Arguments.Add(name);
@@ -164,9 +158,8 @@ internal static class RelyingPartyCommandFactory
                 string[]? requestedClaims = ReadClaims(result, claims);
                 bool confirmed = IsConfirmed(result, confirm);
                 TerminalPrompt prompt = dependencies.Prompt;
-                Guid? requested = result.GetValue(businessPartner) is { } id ? Guid.Parse(id) : null;
                 Owner? owner = await ChooseOwnerAsync(
-                    client, sellerId, requested, confirmed, prompt, cancellationToken);
+                    client, result, sellerId, result.GetValue(businessPartner), confirmed, prompt, cancellationToken);
                 if (owner is null)
                 {
                     return 1;
@@ -223,7 +216,7 @@ internal static class RelyingPartyCommandFactory
                     {
                         "relying_party_exists" =>
                             "To change its settings, run 'xbox xbl relying-party save'. If its settings were never "
-                            + "saved, create it again with that business partner's ID as --business-partner-id.",
+                            + "saved, create it again with that business partner as --business-partner.",
                         "relying_party_settings_not_saved" =>
                             "To save them, run 'xbox xbl relying-party create' again with the same name and business "
                             + "partner. If the error lists validation messages, change the settings they name first.",
@@ -241,7 +234,7 @@ internal static class RelyingPartyCommandFactory
             Examples:
             [
                 new("Create a relying party with tokens encrypted to rp.cer", "xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --seller-id 1234567"),
-                new("Create one for another business partner, with 4-hour tokens", "xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --business-partner-id 11111111-2222-3333-4444-555555555555 --lifetime-hours 4 --seller-id 1234567"),
+                new("Create one for another business partner, with 4-hour tokens", "xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --business-partner \"Nod Arena services\" --lifetime-hours 4 --seller-id 1234567"),
                 new("Create one whose tokens carry only the ptx and gtg claims", "xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --claim ptx --claim gtg --seller-id 1234567"),
             ],
             ExitCodes:
@@ -255,32 +248,32 @@ internal static class RelyingPartyCommandFactory
     }
 
     /// <summary>
-    /// Decides which business partner owns a new relying party. A requested one is sent as is, without reading the
-    /// business partners, so creating needs only the Write permission. Otherwise the only one is used, and none
-    /// means the service creates the default one. With more than one, a terminal picks one, and anything else
-    /// fails, because a relying party's business partner can't be changed.
+    /// Decides which business partner owns a new relying party. A requested ID is sent as is, without reading the
+    /// business partners, so creating needs only the Write permission; a requested name is looked up. Otherwise the
+    /// only one is used, and none means the service creates the default one. With more than one, a terminal picks
+    /// one, and anything else fails, because a relying party's business partner can't be changed.
     /// </summary>
     private static async Task<Owner?> ChooseOwnerAsync(
         XboxPartnerClient client,
+        ParseResult result,
         long? sellerId,
-        Guid? requested,
+        string? requested,
         bool confirmed,
         TerminalPrompt prompt,
         CancellationToken cancellationToken)
     {
-        if (requested is { } requestedId)
+        if (requested is not null)
         {
-            return new Owner(requestedId, $"Business partner {requestedId:D}", null);
+            return await BusinessPartnerLookup.FindAsync(client, result, sellerId, requested, cancellationToken) switch
+            {
+                null => null,
+                { Partner: { } partner } => OwnerOf(partner),
+                { Id: var id } => new Owner(id, $"Business partner {id:D}", null),
+            };
         }
 
-        string body;
-        using (RequestProgress.Start("Reading business partners"))
-        {
-            body = await client.ListBusinessPartnersAsync(sellerId, cancellationToken);
-        }
-
-        XboxLiveBusinessPartner[] partners =
-            JsonSerializer.Deserialize<XboxLiveBusinessPartner[]>(body, JsonSerializerOptions.Web) ?? [];
+        XboxLiveBusinessPartner[] partners = await BusinessPartnerLookup.ReadAllAsync(
+            client, sellerId, "Reading business partners", cancellationToken);
         if (partners.Length == 0)
         {
             return new Owner(null, "New default business partner", "The account's first");
@@ -300,7 +293,7 @@ internal static class RelyingPartyCommandFactory
                 (sellerId is { } id ? $"Seller {id.ToString(CultureInfo.InvariantCulture)}" : "Your seller account")
                     + $" has {partners.Length} business partners"));
             WritePartners(log, partners, numbered: false);
-            log.Note("Choose the one that owns the relying party with --business-partner-id. It can't be changed later.");
+            log.Note("Choose the one that owns the relying party with --business-partner. It can't be changed later.");
             TelemetryRecorder.RecordError(TelemetryErrorTypes.Usage);
             return null;
         }
@@ -625,9 +618,7 @@ internal static class RelyingPartyCommandFactory
         var claim = new Option<string[]>(name)
         {
             HelpName = "name|uri",
-            Description = description + " A short name or a claim type URI; repeat for more. Short names: "
-                + string.Join(", ", RelyingPartyClaims.All.Where(item => !item.Mandatory)
-                    .Select(item => $"{item.ShortName} ({item.Name})")) + ".",
+            Description = description + " By short name, such as gtg, or claim type URI. Repeat for more.",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
         };

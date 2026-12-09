@@ -48,7 +48,7 @@ public class PlaytestCommandTests
             """{"playtests":[{"playtestId":"p1","name":"A"},{"playtestId":"p2","name":"B"}]}""",
             result.Stdout.Trim());
         Assert.Equal(2, handler.Requests.Count);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Contains("sellerId=1234567", handler.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
         Assert.Contains("pageSize=100", handler.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
         Assert.Contains("continuationToken=t1", handler.Requests[1].RequestUri!.Query, StringComparison.Ordinal);
@@ -103,7 +103,7 @@ public class PlaytestCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("/xboxpartner/v1/games", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Contains("titleId=1234ABCD", handler.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", handler.Requests[1].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", handler.Requests[1].RequestUri!.AbsolutePath);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class PlaytestCommandTests
             var byStore = Handler("""{"playtests":[]}""");
             var given = await InvokeAsync(byStore, "playtest", "list", "--store-id", Store);
             Assert.Equal(0, given.ExitCode);
-            Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", Assert.Single(byStore.Requests).RequestUri!.AbsolutePath);
+            Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", Assert.Single(byStore.Requests).RequestUri!.AbsolutePath);
         }
         finally
         {
@@ -261,7 +261,7 @@ public class PlaytestCommandTests
         var result = await InvokeAsync(handler, "playtest", "list", "--store-id", " 9n0000000000 ");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
     }
 
     [Fact]
@@ -273,7 +273,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(Detail, result.Stdout.Trim());
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{Playtest}", handler.Requests[0].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{Playtest}", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Contains("sellerId=1234567", handler.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
     }
 
@@ -328,7 +328,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            $"/xboxpartner/v1/games/{Store}/playtests/{Playtest}/diff", handler.Requests[0].RequestUri!.AbsolutePath);
+            $"/xboxpartner/v2/games/{Store}/playtests/{Playtest}/diff", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Contains($"comparePlaytestId={Other}", handler.Requests[0].RequestUri!.Query, StringComparison.Ordinal);
         Assert.Contains("details.name", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("New", result.Stdout, StringComparison.Ordinal);
@@ -561,7 +561,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(
-            $"/xboxpartner/v1/games/9N0000000000/playtests/{PlaytestId}", handler.Requests[1].RequestUri!.AbsolutePath);
+            $"/xboxpartner/v2/games/9N0000000000/playtests/{PlaytestId}", handler.Requests[1].RequestUri!.AbsolutePath);
     }
 
     [Fact]
@@ -668,7 +668,7 @@ public class PlaytestCommandTests
         Assert.Equal(Created, result.Stdout.Trim());
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", request.RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", request.RequestUri!.AbsolutePath);
         Assert.Equal("?sellerId=1234567", request.RequestUri!.Query);
         Assert.Equal("application/json", request.ContentType);
         Assert.True(Guid.TryParse(Assert.Single(request.Headers["Idempotency-Key"]), out _));
@@ -1183,7 +1183,7 @@ public class PlaytestCommandTests
         Assert.Equal(Created, result.Stdout.Trim());
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Patch, request.Method);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{PlaytestId}", request.RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{PlaytestId}", request.RequestUri!.AbsolutePath);
         Assert.Equal("?sellerId=1234567", request.RequestUri!.Query);
         Assert.False(request.Headers.ContainsKey("If-Match"));
         Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
@@ -1526,9 +1526,9 @@ public class PlaytestCommandTests
             TestEnvironment.WithoutEndpointWarnings(result.Stderr));
     }
 
-    private const string Audience = "1152921504606846976";
+    private const string Audience = "11111111-2222-3333-4444-555555555555";
 
-    private const string OtherAudience = "1152921504606846977";
+    private const string OtherAudience = "22222222-3333-4444-5555-666666666666";
 
     [Fact]
     public async Task Create_SendsEachAudienceIdOnceInTheOrderGiven()
@@ -1567,7 +1567,8 @@ public class PlaytestCommandTests
     [InlineData("update", "alone to clear the audiences", "--audience-id", "", "--audience-id", Audience)]
     [InlineData("update", "Invalid --audience-id 'a b'", "--audience-id", "a b")]
     [InlineData("update", "Invalid --audience-id 'x/y'", "--audience-id", Audience, "--audience-id", "x/y")]
-    [InlineData("update", "Invalid --audience-id '..'", "--audience-id", "..")]
+    [InlineData("update", "Find audience IDs with 'xbox audience list'", "--audience-id", "1152921504606846976")]
+    [InlineData("update", "Invalid --audience-id '00000000-0000-0000-0000-000000000000'", "--audience-id", "00000000-0000-0000-0000-000000000000")]
     [InlineData("create", "--audience-id cannot be empty", "--audience-id", "")]
     [InlineData("create", "Invalid --audience-id '.'", "--audience-id", ".")]
     public async Task InvalidAudienceIds_AreRejectedWithoutARequest(string verb, string expected, params string[] options)
@@ -1586,24 +1587,26 @@ public class PlaytestCommandTests
     }
 
     [Fact]
-    public async Task AudienceId_LongerThan128Characters_IsRejected()
+    public async Task AudienceIds_AreSentAsLowercaseGuidsWithoutRepeats()
     {
-        var handler = Handler(Created, Created);
+        var handler = Handler(Created);
 
-        var accepted = await InvokeAsync(
-            handler, "playtest", "update", PlaytestId, "--store-id", Store, "--audience-id", new string('a', 128), "--confirm");
-        var refused = await InvokeAsync(
-            handler, "playtest", "update", PlaytestId, "--store-id", Store, "--audience-id", new string('a', 129), "--confirm");
+        var result = await InvokeAsync(
+            handler, "playtest", "update", PlaytestId, "--store-id", Store, "--audience-id",
+            "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}", "--audience-id", "aaaaaaaabbbbccccddddeeeeeeeeeeee", "--confirm");
 
-        Assert.Equal(0, accepted.ExitCode);
-        Assert.NotEqual(0, refused.ExitCode);
-        Assert.Single(handler.Requests);
-        Assert.Contains("up to 128", refused.Stderr, StringComparison.Ordinal);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            """{"audienceIds":["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]}""", Assert.Single(handler.Requests).Body);
     }
 
     [Theory]
-    [InlineData(new[] { Audience, OtherAudience }, $"Audiences | {Audience} · {OtherAudience}")]
-    [InlineData(new[] { "" }, "Audiences | None | It can't be published until it has one")]
+    [InlineData(
+        new[] { Audience, OtherAudience },
+        $"Audiences | {Audience} · {OtherAudience} | Replaces every audience, including any not in audience list")]
+    [InlineData(
+        new[] { "" },
+        "Audiences | None | Removes every audience, including any not in audience list. It can't be published until it has one")]
     public async Task Update_PromptDescribesTheAudiences(string[] ids, string expected)
     {
         var handler = Handler(Created);
@@ -1634,7 +1637,7 @@ public class PlaytestCommandTests
     [Theory]
     [InlineData("create", "--name", "Beta", "--start", "2026-11-01", "--end", "2026-11-02")]
     [InlineData("update", PlaytestId)]
-    public async Task UnknownAudience_PointsToTheAudienceList(string verb, params string[] options)
+    public async Task UnknownAudience_PointsToAudienceList(string verb, params string[] options)
     {
         var body = JsonSerializer.Serialize(
             new { status = 400, code = "playtest_audience_not_found", detail = "Upstream detail." });
@@ -1645,11 +1648,37 @@ public class PlaytestCommandTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(result.Stdout);
-        Assert.Contains("isn't one of the seller's audiences", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains(
-            "audience list --seller-id 1234567 --base-url https://gateway.example", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("isn't one of the seller's Playtest audiences", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("audience list", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Upstream detail.", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("unknown whether", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Get_CountsGroupsWithoutAnAudienceGuid()
+    {
+        var handler = Handler(Detail.Replace(
+            "\"packages\":",
+            $"\"audiences\":{{\"audienceIds\":[\"{Audience}\"],\"otherAudienceCount\":3}},\"packages\":",
+            StringComparison.Ordinal));
+
+        var result = await InvokeAsync(handler, "playtest", "get", Playtest, "--store-id", Store);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("4 audiences (3 not in audience list)", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Get_AudiencePermissionDenied_NamesTheCustomerGroupsPermission()
+    {
+        var body = JsonSerializer.Serialize(new { status = 403, code = "audience_permission_denied" });
+        var handler = new XboxPartnerHttpMessageHandler(Response(body, HttpStatusCode.Forbidden));
+
+        var result = await InvokeAsync(handler, "playtest", "get", Playtest, "--store-id", Store);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("customer groups Read permission", result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Packages Read", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1696,7 +1725,7 @@ public class PlaytestCommandTests
         Assert.Equal(5, handler.Requests.Count);
         var publish = handler.Requests[2];
         Assert.Equal(HttpMethod.Post, publish.Method);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{Playtest}/publish", publish.RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{Playtest}/publish", publish.RequestUri!.AbsolutePath);
         Assert.Equal(["\"v7\""], publish.Headers["If-Match"]);
         Assert.Null(publish.Body);
         Assert.False(publish.Headers.ContainsKey("Idempotency-Key"));
@@ -1790,7 +1819,7 @@ public class PlaytestCommandTests
         Assert.Equal(accepted ? 3 : 2, handler.Requests.Count);
         var readiness = handler.Requests[1];
         Assert.Equal(HttpMethod.Get, readiness.Method);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{Playtest}/readiness", readiness.RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{Playtest}/readiness", readiness.RequestUri!.AbsolutePath);
         Assert.Contains("sellerId=", readiness.RequestUri.Query, StringComparison.Ordinal);
         Assert.Equal(accepted ? Queued : "", result.Stdout.Trim());
         Assert.Contains(
@@ -1970,7 +1999,7 @@ public class PlaytestCommandTests
                 // The service returns the link only for a published playtest.
                 shareUrl = status == "Live" ? "msxbox://playtest/?productId=9N0000000001" : null,
             },
-            audiences = new { audienceIds = new[] { "1152921504606846976", "1152921504606846977" } },
+            audiences = new { audienceIds = new[] { "11111111-2222-3333-4444-555555555555", "22222222-3333-4444-5555-666666666666" } },
             packages = new { packages = new[] { new { platform = "PC" }, new { platform = "Xbox" } } },
             etag,
         });
@@ -2015,7 +2044,7 @@ public class PlaytestCommandTests
                 startDate = "2026-12-04T00:00:00Z",
                 endDate = "2026-12-18T00:00:00Z",
             },
-            audiences = new { audienceIds = new[] { "1152921504606846976", "1152921504606846977" } },
+            audiences = new { audienceIds = new[] { "11111111-2222-3333-4444-555555555555", "22222222-3333-4444-5555-666666666666" } },
             packages = new { packages = new[] { new { platform = "PC" }, new { platform = "XBOX" } } },
             etag,
         });
@@ -2122,9 +2151,9 @@ public class PlaytestCommandTests
         var result = await InvokeAsync(handler, "playtest", "publish", name, "--store-id", Store, "--confirm");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{ThirdPlaytest}", handler.Requests[1].RequestUri!.AbsolutePath);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{ThirdPlaytest}/publish", handler.Requests[3].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests", handler.Requests[0].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{ThirdPlaytest}", handler.Requests[1].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{ThirdPlaytest}/publish", handler.Requests[3].RequestUri!.AbsolutePath);
         Assert.Equal(
             Lines(
                 "✓ Game        9N0000000000",
@@ -2152,7 +2181,7 @@ public class PlaytestCommandTests
                 startDate,
                 endDate,
             },
-            audiences = new { audienceIds = new[] { "1152921504606846976" } },
+            audiences = new { audienceIds = new[] { "11111111-2222-3333-4444-555555555555" } },
             etag = "\"v1\"",
         });
         var handler = Handler(draft, Ready);
@@ -2187,7 +2216,7 @@ public class PlaytestCommandTests
         Assert.Equal(HttpMethod.Get, Assert.Single(handler.Requests).Method);
         Assert.EndsWith(
             Lines(
-                "✗ Error       2 playtests are named \"First Look\". Pass the ID of the playtest you want.",
+                "✗ Error       2 playtests are named \"First Look\". Pass the ID of the one you want.",
                 $"  Playtest    {Playtest}  Live · Dec 4 → Dec 18, 2026",
                 $"  Playtest    {Other}  FIRST LOOK · Draft · Jan 8 → Jan 22, 2027"),
             result.Stderr);
@@ -2219,7 +2248,7 @@ public class PlaytestCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(2, handler.Requests.Count);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{ThirdPlaytest}/diff", handler.Requests[1].RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{ThirdPlaytest}/diff", handler.Requests[1].RequestUri!.AbsolutePath);
         Assert.Contains($"comparePlaytestId={ThirdPlaytest}", handler.Requests[1].RequestUri!.Query, StringComparison.Ordinal);
         Assert.Contains($"✓ Playtest    Second Look                 {ThirdPlaytest}", result.Stderr, StringComparison.Ordinal);
         Assert.Contains($"✓ Compare to  Second Look                 {ThirdPlaytest}", result.Stderr, StringComparison.Ordinal);
@@ -2439,7 +2468,7 @@ public class PlaytestCommandTests
         Assert.Equal(2, handler.Requests.Count);
         var delete = handler.Requests[1];
         Assert.Equal(HttpMethod.Delete, delete.Method);
-        Assert.Equal($"/xboxpartner/v1/games/{Store}/playtests/{Playtest}", delete.RequestUri!.AbsolutePath);
+        Assert.Equal($"/xboxpartner/v2/games/{Store}/playtests/{Playtest}", delete.RequestUri!.AbsolutePath);
         Assert.Equal(["\"v3\""], delete.Headers["If-Match"]);
         Assert.Equal(response, result.Stdout.Trim());
         Assert.Equal(queued, result.Stderr.Contains("✓ Delete      Queued                      job job1", StringComparison.Ordinal));

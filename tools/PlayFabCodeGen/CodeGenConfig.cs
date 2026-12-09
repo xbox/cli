@@ -22,6 +22,13 @@ public sealed class CodeGenConfig
     [JsonPropertyName("exclude")]
     public ExcludeConfig Exclude { get; set; } = new();
 
+    /// <summary>
+    /// Operations to generate from groups that aren't otherwise generated, by group. Only these
+    /// operations, and the types they use, are generated for each group listed here.
+    /// </summary>
+    [JsonPropertyName("includeOperations")]
+    public Dictionary<string, List<string>> IncludeOperations { get; set; } = [];
+
     [JsonPropertyName("preferences")]
     public PreferencesConfig Preferences { get; set; } = new();
 }

@@ -13,17 +13,26 @@ internal sealed partial class XboxPartnerClient
 {
     private const long MaxAchievementImageBytes = 20L * 1024 * 1024;
 
+    /// <summary>
+    /// Uploads and registers an achievement image for <paramref name="scid"/> or <paramref name="titleId"/>.
+    /// For a title, the service resolves the configuration it uses, which <paramref name="targetResolved"/>
+    /// gets, and refuses configuration other titles are bound to unless
+    /// <paramref name="allowSharedConfiguration"/> is set.
+    /// </summary>
     public async Task<XboxLiveAchievementImage> UploadAchievementImageAsync(
         long? sellerId,
-        Guid scid,
+        Guid? scid,
+        string? titleId,
         string filePath,
         CancellationToken cancellationToken,
         HttpClient? uploadClient = null,
         Action<string>? setPhase = null,
-        Action<long>? reportBytes = null)
+        Action<long>? reportBytes = null,
+        bool allowSharedConfiguration = false,
+        Action<XboxLiveResolvedConfigurationTarget>? targetResolved = null)
     {
         ValidateSellerId(sellerId);
-        ValidateRequiredGuid(scid, nameof(scid));
+        ValidateConfigurationTarget(scid, titleId);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         if (!string.Equals(Path.GetExtension(filePath), ".png", StringComparison.OrdinalIgnoreCase))
         {
@@ -59,12 +68,17 @@ internal sealed partial class XboxPartnerClient
         for (int attempt = 0; attempt < 2; attempt++)
         {
             setPhase?.Invoke("Initializing image");
-            string initializationResponse = await SendAsync(
-                HttpMethod.Post,
+            // Only an upload by title reports the configuration the service resolved.
+            string initializationResponse = (await SendConfigurationOperationAsync(
                 "xboxpartner/v1/xboxlive/achievement-images/upload/initialize",
                 JsonContent.Create(new XboxLiveImageUploadInitializeRequest(
-                    sellerId, scid, Path.GetFileName(filePath), file.Length)),
-                cancellationToken).ConfigureAwait(false);
+                    sellerId, scid, titleId, allowSharedConfiguration, Path.GetFileName(filePath), file.Length)),
+                sellerId,
+                scid: null,
+                titleId,
+                static body => body,
+                cancellationToken,
+                targetResolved).ConfigureAwait(false)).Body;
             XboxLiveImageUploadInitialization initialization;
             try
             {
@@ -103,7 +117,8 @@ internal sealed partial class XboxPartnerClient
                     HttpMethod.Post,
                     "xboxpartner/v1/xboxlive/achievement-images/upload/register",
                     JsonContent.Create(new XboxLiveImageUploadRegisterRequest(
-                        sellerId, scid, initialization.XfusId, initialization.UploadToken)),
+                        sellerId, scid, titleId, allowSharedConfiguration,
+                        initialization.XfusId, initialization.UploadToken)),
                     cancellationToken,
                     () => registrationAttempted = true).ConfigureAwait(false);
                 return ParseAchievementImage(responseBody);
@@ -752,13 +767,17 @@ internal sealed record XboxLiveAchievementImagesRequest(
 
 internal sealed record XboxLiveImageUploadInitializeRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
-    Guid Scid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Scid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TitleId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowSharedConfiguration,
     string FileName,
     long SizeBytes);
 
 internal sealed record XboxLiveImageUploadRegisterRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SellerId,
-    Guid Scid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Scid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TitleId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowSharedConfiguration,
     Guid XfusId,
     string UploadToken);
 

@@ -15,7 +15,8 @@ Export a player's data, and list the titles they've played.
 | `playfab privacy export` | `/Admin/ExportMasterPlayerData` | Queue an export of the player's data, which PlayFab emails to the title's notification address. |
 | `playfab privacy played-titles` | `/Admin/GetPlayedTitleList` | List the titles the player has played. |
 
-Both commands require `--playfab-id`, the player's PlayFab ID (master player account ID).
+Both commands require the player, as `--playfab-id` with their PlayFab ID (master player
+account ID), or as [`--player`](player.md#name-a-player-with---player), such as `--player xbox/2533274900000001`.
 `privacy` commands don't accept `--output table`.
 
 List the titles a player has played:
@@ -47,3 +48,12 @@ After you verify the request, queue the export:
 ```bash
 xbox playfab privacy export --playfab-id PLAYER123 --playfab-title-id ABC123
 ```
+
+The export doesn't pause after it looks up a `--player`, so to start from a platform ID, look
+the player up first. `--verbose` shows the PlayFab ID in the `· Player` row:
+
+```bash
+xbox playfab privacy played-titles --player xbox/2533274900000001 --playfab-title-id ABC123 --verbose
+```
+
+Then export with the `--playfab-id` it shows.

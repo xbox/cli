@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
-using XboxDevCLI.Presentation;
 using XboxDevCLI.Telemetry;
 
 namespace XboxDevCLI.Terminal;
@@ -72,7 +71,7 @@ internal static class TerminalBackgroundDetector
         canAsk: Environment.UserInteractive
             && !Console.IsInputRedirected
             && !Console.IsOutputRedirected
-            && WelcomeExperience.SupportsColor(isRedirected: false)
+            && TerminalStream.For(Console.Out).Capabilities.Color
             && !TelemetryInstrumentation.CiVariables.Any(name => Environment.GetEnvironmentVariable(name) is not null),
         ask: AskThisTerminal);
 
@@ -112,7 +111,7 @@ internal static class TerminalBackgroundDetector
             }
         }
 
-        var signals = TerminatingSignals.Select(signal => PosixSignalRegistration.Create(signal, _ => Restore())).ToArray();
+        var signals = CursorGuard.TerminatingSignals.Select(signal => PosixSignalRegistration.Create(signal, _ => Restore())).ToArray();
         try
         {
             return terminal.Write(Encoding.ASCII.GetBytes(Query)) ? ReadReplies(terminal.ReadByte, timeout) : null;
@@ -127,9 +126,6 @@ internal static class TerminalBackgroundDetector
             Restore();
         }
     }
-
-    private static readonly PosixSignal[] TerminatingSignals =
-        [PosixSignal.SIGINT, PosixSignal.SIGQUIT, PosixSignal.SIGTERM, PosixSignal.SIGHUP];
 
     private static TerminalBackground? AskThisTerminal()
     {

@@ -2,15 +2,12 @@
 // Licensed under the MIT License.
 
 using XboxDevCLI.Commands;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class XboxPartnerGameDetailsFormatterTests
 {
-    private static readonly TerminalCapabilities Plain = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
     [Fact]
     public void Write_ShowsEveryFieldOfEachGame_OrderedByTitleIdAndName_AndCountsThem()
     {
@@ -45,7 +42,7 @@ public class XboxPartnerGameDetailsFormatterTests
             """);
 
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "Name           Nod Arena",
                 "Title ID       12345678",
                 "Store ID       9N0000000000",
@@ -86,17 +83,14 @@ public class XboxPartnerGameDetailsFormatterTests
     [Fact]
     public void Write_SaysWhenThereAreNoGames()
     {
-        Assert.Equal(Lines("No games found."), Render("""{"games":[]}"""));
+        Assert.Equal(StepRowText.Lines("No games found."), Render("""{"games":[]}"""));
     }
 
     private static string Render(string response)
     {
         using var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(Plain);
+        using var _ = TestEnvironment.SimulateTerminal();
         XboxPartnerGameDetailsFormatter.Write(response, stdout);
         return stdout.ToString();
     }
-
-    private static string Lines(params string[] lines) =>
-        string.Concat(lines.Select(line => line + Environment.NewLine));
 }

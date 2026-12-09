@@ -18,6 +18,13 @@ public class AuthenticationService
 {
     private const string CacheFileName = "xboxdevcli_tokencache.bin";
 
+    /// <summary>
+    /// What every command says when it needs a signed-in user and nobody is signed in, or the
+    /// sign-in can no longer get a token without the browser.
+    /// </summary>
+    internal static string NotSignedInMessage { get; } =
+        $"Not signed in. Run '{CliIdentity.CommandName} auth login' first.";
+
     private sealed record AuthenticationState(
         AutomationAuthenticationSettings Settings,
         string[] Scopes,
@@ -396,8 +403,7 @@ public class AuthenticationService
                 return;
             }
 
-            var cacheHelper = await CreateCacheHelperAsync();
-            cacheHelper.RegisterCache(_state.PublicApp!.UserTokenCache);
+            await RegisterTokenCacheAsync(_state.PublicApp!.UserTokenCache);
             _cacheRegistered = true;
         }
         finally
@@ -405,6 +411,15 @@ public class AuthenticationService
             _cacheSemaphore.Release();
         }
     }
+
+    /// <summary>
+    /// Connects MSAL's token cache to the persisted one. Tests replace it, so they never read or
+    /// write the developer's token cache, keyring, or Keychain.
+    /// </summary>
+    internal static Func<ITokenCache, Task> RegisterTokenCacheAsync { get; set; } = RegisterPersistedTokenCacheAsync;
+
+    internal static async Task RegisterPersistedTokenCacheAsync(ITokenCache tokenCache) =>
+        (await CreateCacheHelperAsync()).RegisterCache(tokenCache);
 
     /// <summary>
     /// Creates an <see cref="MsalCacheHelper"/> for the persisted token cache, configured per OS.

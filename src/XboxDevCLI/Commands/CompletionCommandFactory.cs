@@ -33,6 +33,13 @@ internal static class CompletionCommandFactory
 
         var command = new Command("completion", "Print a shell completion script");
         command.Arguments.Add(shellArgument);
+        command.Validators.Add(result =>
+        {
+            if (result.GetResult(shellArgument) is null or { Tokens.Count: 0 })
+            {
+                result.AddError("Name a shell: bash, zsh, fish, or powershell.");
+            }
+        });
         command.WithMetadata(new CommandMetadata(
             Category: HelpCategory.Support,
             Safety: CommandSafety.ReadOnly,

@@ -26,7 +26,7 @@ use another seller.
 
 | Argument | Command | Description |
 | --- | --- | --- |
-| `[title-id]` | `get` | An XBOX title ID: one to eight hexadecimal digits, with an optional `0x` prefix, such as `1234ABCD`. `42` means `0x00000042`. |
+| `[title-id]` | `get` | An XBOX title ID: one to eight hexadecimal digits, with an optional `0x` prefix, such as `1234ABCD`. `42` means `0x00000042`. Defaults to your saved title unless you pass `--store-id` or `--keyword`; see [Context](context.md). |
 | `<job-id>` | `job get` | The creation job ID that `game create` prints. |
 
 ## Options
@@ -44,7 +44,7 @@ use another seller.
 | `--confirm`, `--yes`, `-y` | `create` | Create the game without the confirmation prompt. |
 | `--output <format>` | all | `terminal` (default), `json`, or `json-compact`; `table` on `list` and `get` only. |
 
-`game get` needs at least one of `title-id`, `--store-id`, or `--keyword`. The positional value is
+`game get` finds games by `title-id`, `--store-id`, or `--keyword`. The positional value is
 always an XBOX title ID; when it looks like a Store ID, the error suggests the same command with
 `--store-id`:
 
@@ -57,6 +57,7 @@ title-id must be one to eight hexadecimal digits, with an optional 0x prefix. 9N
 
 ```bash
 xbox game list --output table
+xbox game get
 xbox game get --store-id 9N0000000000
 xbox game get 1234ABCD --details
 xbox game get --keyword "nod arena" --output table

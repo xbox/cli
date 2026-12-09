@@ -24,8 +24,8 @@ pass `--seller-id`.
 | `test-account batch create` | Create a batch of test accounts and wait for its creation job. See [Creating a batch](#creating-a-batch). |
 | `test-account batch update <batch-id>` | Change a batch's sandboxes, sandbox access expiry, or tags, and wait until the batch shows them. See [Updating a batch](#updating-a-batch). |
 | `test-account batch delete <batch-id>` | Delete a batch and wait until it's gone. See [Deleting a batch](#deleting-a-batch). |
-| `test-account job get <job-id>` | Show the state of a creation job once. |
-| `test-account job wait <job-id>` | Wait for a creation job until it stops running or the wait times out. |
+| `test-account job get [job-id]` | Show the state of a creation job once. |
+| `test-account job wait [job-id]` | Wait for a creation job until it stops running or the wait times out. |
 
 `batch create`, `batch update`, and `batch delete` ask before they change anything, and are
 sent once and never retried. See [Safety and destructive operations](../safety.md).
@@ -114,18 +114,23 @@ Each account has only `xuid`, `email`, `gamertag`, and `isDeleted`. `xuid` is a 
 
 ## Errors when reading batches
 
-`batch list`, `batch get`, and `test-account get` exit 1 on failure, and `batch list` then prints
-no partial results. When the service returns an error, stderr gets a row each for its title, its
-`Detail`, which most failures add a hint to, its HTTP `Status`, its `Code` when the response
-includes one, and its `Correlation ID`. With `--output json` or `json-compact`, stderr gets a JSON
-error instead, with `status`, `title`, `detail`, `code` when the response includes one, and
-`correlationId`. Other failures write their message as rows, with the correlation ID when the
-request was sent, whatever `--output` is.
+`batch list`, `batch get`, and `test-account get` exit 1 on failure. `batch list` then prints no
+partial results.
+
+When the service returns an error, stderr gets a row each for its title, its `Detail`, which most
+failures add a hint to, its HTTP `Status`, its `Code` when the response includes one, and its
+`Correlation ID`.
+
+With `--output json` or `json-compact`, stderr gets a JSON error instead, with `status`, `title`,
+`detail`, `code` when the response includes one, and `correlationId`.
+
+Other failures write their message as rows, with the correlation ID when the request was sent,
+whatever `--output` is.
 
 | Status | Meaning |
 | --- | --- |
 | 400 | A filter was rejected, or you have several sellers and didn't pick one; pass `--seller-id`. |
-| 403 | You aren't a member of this seller, or lack the Partner Center test account role for it. For `batch get`, the batch might belong to another seller (pass `--seller-id`), or another developer created it and you can't read every batch for the seller. If the error asks you to sign in again, do that. |
+| 403 | You aren't a member of this seller, or lack the Partner Center test account role for it. For `batch get`, the batch might belong to another seller (pass `--seller-id`), or another developer created it and you can't read every batch for the seller. If the error says to sign in again, run `xbox auth login`. |
 | 404 | No batch with that ID exists, or test accounts aren't available yet. |
 | 429 | With code `rate_limited`, you sent too many requests in a short time. The error says how long to wait, in its `Retry after` row or the JSON error's `retryAfterSeconds`; see [Rate limits](../cli-for-agents.md#rate-limits). |
 | 502 | The service couldn't complete the request; retry. If it fails again, you might lack the test account role, or, for `batch get`, another developer might have created the batch: the service can return 502 rather than 403 for those. |
@@ -269,7 +274,7 @@ steps:
 2. Run `xbox test-account batch list --mine --email-prefix <prefix>` and look for a batch with
    the same email prefix and template created at or after that time.
 3. If that batch's `jobId` is set, follow it with
-   `xbox test-account job wait <job-id> --batch-id <batch-id>`. If `jobId` is `null`, the job has
+   `xbox test-account job wait --batch-id <batch-id>`. If `jobId` is `null`, the job has
    stopped; inspect it with `xbox test-account batch get <batch-id>`.
 4. Create again only if no such batch exists.
 
@@ -321,7 +326,7 @@ every account was created. See [Response shape](#response-shape).
 
 | Option | Commands | Description |
 | --- | --- | --- |
-| `<job-id>` | `get`, `wait` | Required. The job ID from `batch create`, or the `jobId` of a batch from `batch list`. |
+| `[job-id]` | `get`, `wait` | The job ID from `batch create`. Defaults to the batch's running job. |
 | `--batch-id <id>` | `get`, `wait` | Required. The batch the job belongs to. |
 | `--seller-id <id>` | `get`, `wait` | Seller that owns the batch. |
 | `--timeout <duration>` | `wait` | How long to wait, such as `90s`, `10m`, `2h`, or `1d`. Defaults to `5m`; at most `7d`. |
@@ -350,7 +355,7 @@ connection.
 | Exit code | `job get` | `job wait` |
 | --- | --- | --- |
 | 0 | Running or succeeded | Succeeded |
-| 1 | The request failed | The first read failed, for example because of a wrong job or batch ID; nothing is written to stdout |
+| 1 | The request failed, or the batch has no running job | The first read failed, for example because of a wrong job or batch ID, or the batch has no running job; nothing is written to stdout |
 | 2 | Failed | Failed |
 | 4 | Not used | The wait ended before the job stopped: `--timeout` passed, you pressed Ctrl+C, or reading the job failed. The job keeps running. stderr gives the command to resume waiting; run it once the error on stderr is fixed or has cleared. |
 

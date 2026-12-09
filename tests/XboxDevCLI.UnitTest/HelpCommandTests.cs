@@ -1,11 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System.Text.RegularExpressions;
 using System.CommandLine;
 using System.CommandLine.Help;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Generated;
 using XboxDevCLI.Safety;
+using XboxDevCLI.Services;
 using XboxDevCLI.PlayFab.Commands;
 using Xunit;
 
@@ -165,12 +167,12 @@ public class HelpCommandTests
             result.Stdout,
             StringComparison.Ordinal);
         Assert.Contains("EXAMPLES", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("$ xbox auth status", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("$ xbox game list", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("$ xbox xbl config list --title-id 1234ABCD", result.Stdout, StringComparison.Ordinal);
         Assert.Contains(
-            "$ xbox playfab title-data get --playfab-title-id abc123",
+            "$ xbox playfab title-data get --playfab-title-id ABC123",
             result.Stdout,
             StringComparison.Ordinal);
-        Assert.Contains("$ xbox help playfab file list", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--data-only", result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("--confirm", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("LEARN MORE", result.Stdout, StringComparison.Ordinal);
@@ -209,7 +211,7 @@ public class HelpCommandTests
             lines,
             line => line.StartsWith("  -h, --help", StringComparison.Ordinal));
 
-        var expectedDescriptionColumn = auth.IndexOf("Authenticate", StringComparison.Ordinal);
+        var expectedDescriptionColumn = auth.IndexOf("Sign in with", StringComparison.Ordinal);
         Assert.Equal(
             expectedDescriptionColumn,
             feedback.IndexOf("Draft a bug", StringComparison.Ordinal));
@@ -379,7 +381,7 @@ public class HelpCommandTests
         }
 
         Assert.StartsWith(
-            $"DESCRIPTION{Environment.NewLine}  Authenticate with Microsoft Entra ID{Environment.NewLine}",
+            $"DESCRIPTION{Environment.NewLine}  Sign in with Microsoft Entra ID{Environment.NewLine}",
             expectedOutput,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -422,6 +424,7 @@ public class HelpCommandTests
             Usage:  {CliIdentity.CommandName} <command> [subcommand...] [flags]
 
             Available commands:
+              age-rating
               audience
               auth
               completion
@@ -1260,6 +1263,34 @@ public class HelpCommandTests
     }
 
     /// <summary>
+    /// An option's description says what it sets, its values, and its default. A value with a
+    /// format of its own is explained on the command's page of the docs, not in every Help that
+    /// shows the option.
+    /// </summary>
+    [Fact]
+    public void OptionDescriptions_StayWithin25Words()
+    {
+        var root = Program.BuildRootCommand();
+        var tooLong = All(root).Prepend(root)
+            .SelectMany(command => command.Options
+                .Where(option => !option.Hidden)
+                .Select(option => (
+                    Path: string.Join(' ', CommandPath.Resolve(root, command)),
+                    option.Name,
+                    Words: ContextResolver.Describe(option)
+                        .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length)))
+            .Where(entry => entry.Words > 25)
+            .Select(entry => $"xbox {entry.Path} {entry.Name}: {entry.Words} words")
+            .ToArray();
+
+        Assert.True(tooLong.Length == 0, string.Join(Environment.NewLine, tooLong));
+
+        static IEnumerable<Command> All(Command command) =>
+            command.Subcommands.Where(subcommand => !subcommand.Hidden)
+                .SelectMany(subcommand => All(subcommand).Prepend(subcommand));
+    }
+
+    /// <summary>
     /// A command's Help says what it does, how to call it, and what comes back. What doesn't fit
     /// in 500 words belongs on the command's page of the docs.
     /// </summary>
@@ -1284,6 +1315,36 @@ public class HelpCommandTests
         static IEnumerable<Command> Leaves(Command command) =>
             command.Subcommands.Where(subcommand => !subcommand.Hidden).SelectMany(subcommand =>
                 subcommand.Subcommands.Any(child => !child.Hidden) ? Leaves(subcommand) : [subcommand]);
+    }
+
+    /// <summary>
+    /// Help says how the CLI works, not how to behave. These phrases are common ways of giving
+    /// advice, not the whole rule; see "Public-facing language" in AGENTS.md.
+    /// </summary>
+    [Fact]
+    public void Help_InformsRatherThanInstructs()
+    {
+        var advice = new Regex(
+            @"[^.]*\b(keep\b[^.]{0,40}\bout of|(don't|do not|never) (share|paste|post|log)|make sure|be sure to|"
+                + @"be careful|ask (the user|for approval|before)|get approval|you should|agents? should)\b[^.]*\.?",
+            RegexOptions.IgnoreCase);
+        var root = Program.BuildRootCommand();
+        var found = All(root).Prepend(root)
+            .SelectMany(command =>
+            {
+                using var writer = new StringWriter();
+                CommandHelpWriter.Write(writer, root, command, CliIdentity.CommandName);
+                var text = Regex.Replace(writer.ToString(), @"\s+", " ");
+                var path = string.Join(' ', CommandPath.Resolve(root, command));
+                return advice.Matches(text).Select(match => $"xbox {path}: {match.Value.Trim()}");
+            })
+            .ToArray();
+
+        Assert.True(found.Length == 0, string.Join(Environment.NewLine, found));
+
+        static IEnumerable<Command> All(Command command) =>
+            command.Subcommands.Where(subcommand => !subcommand.Hidden)
+                .SelectMany(subcommand => All(subcommand).Prepend(subcommand));
     }
 
     [Fact]

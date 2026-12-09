@@ -396,7 +396,7 @@ internal static class ConfigStatusCommandFactory
                     : document with { State = null, PublishedHash = null, PublishesWith = XboxLiveConfigurationScopes.Sandbox };
     }
 
-    /// <summary>What a status or comparison reads, for its progress line and --verbose: the sandbox, the title, or the account.</summary>
+    /// <summary>The configuration a command reads or changes, as its messages name it: the sandbox, the title, or the account.</summary>
     internal static string Describe(XboxLiveScope scope, string? sandbox) => scope switch
     {
         XboxLiveScope.Sandbox => sandbox!,
