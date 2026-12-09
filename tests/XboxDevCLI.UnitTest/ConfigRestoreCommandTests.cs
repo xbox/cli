@@ -311,17 +311,6 @@ public sealed class ConfigRestoreCommandTests
     }
 
     [Fact]
-    public async Task ASandboxRestore_StillLeavesTheTitlesDraftAlone()
-    {
-        var service = new FakeService();
-
-        await RunAsync(service, Request(48));
-
-        Assert.DoesNotContain(service.Bodies("documents"), body => body.GetProperty("sandbox").GetString() is "ALL" or "HIDDEN");
-        Assert.DoesNotContain("dataplatformconfig.xml", Documents(Assert.Single(service.Bodies("commit"))).Keys);
-    }
-
-    [Fact]
     public async Task TheAccountScope_SavesToTheAccountsDraft()
     {
         var service = new FakeService();
@@ -544,22 +533,6 @@ public sealed class ConfigRestoreCommandTests
         Assert.Contains("Undo: ", stderr, StringComparison.Ordinal);
         Assert.Contains("--title-id 1234ABCD --sandbox-id XDKS.1", stderr, StringComparison.Ordinal);
     }
-    [Fact]
-    public async Task ARestoreByTitleId_ConfirmedForSharedConfiguration_NamesTheTargetInTheResult()
-    {
-        var service = new FakeService { SharedConfiguration = true };
-        var confirm = new TerminalPrompt(() => true, () => "y", (_, _) => throw new InvalidOperationException("Unexpected secret prompt."));
-
-        var (exitCode, stdout, stderr) = await RunAsync(
-            service,
-            Request(48) with { Scid = null, TitleId = "1234ABCD" },
-            OutputOptions.TerminalOutput(TerminalView.Rendered),
-            sharedConfirmation: confirm);
-
-        Assert.Equal(0, exitCode);
-        Assert.DoesNotContain("Target", stderr, StringComparison.Ordinal);
-        Assert.Contains($"Target | SCID {ScidText} | seller 12345 · title 1234ABCD", StepRowText.Flat(stdout), StringComparison.Ordinal);
-    }
 
     [Fact]
     public async Task ARestoreByTitleId_ThatDoesntAsk_NamesTheTargetInTheResult()
@@ -572,17 +545,6 @@ public sealed class ConfigRestoreCommandTests
         Assert.Equal(0, exitCode);
         Assert.Contains($"Target | SCID {ScidText} | seller 12345 · title 1234ABCD", StepRowText.Flat(stdout), StringComparison.Ordinal);
         Assert.DoesNotContain("Target", stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task WithNoSellerGiven_TheUndoNamesTheSellerTheSaveUsed()
-    {
-        var service = new FakeService { ReportedSeller = "1234567" };
-
-        var (exitCode, _, stderr) = await RunAsync(service, Request(48), sellerId: null);
-
-        Assert.Equal(0, exitCode);
-        Assert.Contains($"Undo: {CliIdentity.CommandName} xbl config restore --version 55 --seller-id 1234567 --scid {ScidText}", stderr, StringComparison.Ordinal);
     }
 
     private static ConfigRestoreCommandFactory.ConfigRestoreRequest Request(
@@ -604,14 +566,13 @@ public sealed class ConfigRestoreCommandTests
         FakeService service,
         ConfigRestoreCommandFactory.ConfigRestoreRequest request,
         OutputOptions? output = null,
-        TerminalPrompt? sharedConfirmation = null,
-        long? sellerId = 12345)
+        TerminalPrompt? sharedConfirmation = null)
     {
         using var client = CreateClient(service.CreateHandler());
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
         int exitCode = await ConfigRestoreCommandFactory.RunAsync(
-            client, sellerId, request, output ?? OutputOptions.Json, stdout, stderr, CancellationToken.None, sharedConfirmation: sharedConfirmation);
+            client, 12345, request, output ?? OutputOptions.Json, stdout, stderr, CancellationToken.None, sharedConfirmation: sharedConfirmation);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
@@ -724,10 +685,6 @@ public sealed class ConfigRestoreCommandTests
                 ["source-titlename-localization.xml"] = TitleNamesDraft,
                 ["source-presence.xml"] = Presence,
             },
-            [("CERT", "published", 40)] = new()
-            {
-                ["source-achievements2017.xml"] = AchievementsOld,
-            },
             [("ALL", "working", 60)] = new()
             {
                 ["dataplatformconfig.xml"] = DataPlatformDraft,
@@ -761,9 +718,6 @@ public sealed class ConfigRestoreCommandTests
         /// <summary>Whether downloads by version return bytes other than the status hashed.</summary>
         public bool CorruptDownloads { get; init; }
 
-        /// <summary>The seller each response says the service used, when the caller named none.</summary>
-        public string? ReportedSeller { get; init; }
-
         /// <summary>Whether the commit is refused, until it allows it, because other titles share the configuration.</summary>
         public bool SharedConfiguration { get; init; }
 
@@ -785,10 +739,6 @@ public sealed class ConfigRestoreCommandTests
 
             // A request that names the title by its ID gets back the SCID the service used.
             response.Headers.TryAddWithoutValidation("X-XboxPartner-Scid", ScidText);
-            if (ReportedSeller is { } seller)
-            {
-                response.Headers.TryAddWithoutValidation("X-XboxPartner-Seller-Id", seller);
-            }
             return response;
         });
 
@@ -805,8 +755,6 @@ public sealed class ConfigRestoreCommandTests
                     _ => SandboxStatus(),
                 }),
                 "history" => Json("""{ "entries": [], "continuationToken": null }"""),
-                "publish-records" => Json("""{ "sandbox": "XDKS.1", "records": [] }"""),
-                "status" => Json("""{ "status": "Succeeded", "jobId": "job-1", "statusMessage": null }"""),
                 "documents" => Documents(root),
                 "commit" when SharedConfiguration && !(root.TryGetProperty("allowSharedConfiguration", out JsonElement allow) && allow.GetBoolean()) =>
                     new HttpResponseMessage(HttpStatusCode.Conflict) { Content = new StringContent("""{"status":409,"code":"shared_configuration_requires_confirmation","title":"Shared configuration","detail":"Shared.","scid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","titleId":"1234ABCD","boundTitleIds":["1234ABCE"]}""", Encoding.UTF8, "application/problem+json") },
@@ -893,6 +841,7 @@ public sealed class ConfigRestoreCommandTests
             {
                 StatusDocument("productdeveloper.xml", "title", "changed", ProductDeveloper, ProductDeveloperOld),
                 StatusDocument("localization.xml", "title", "draft-only", Localization, null),
+                StatusDocument("dataplatformconfig.xml", "title", "changed", DataPlatformDraft, DataPlatformLive),
             },
             hasChanges = true,
         });

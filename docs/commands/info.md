@@ -23,5 +23,6 @@ any other command shows the full welcome before its own output. When telemetry i
 welcome includes a notice with how to turn it off; see [Telemetry](../telemetry.md). `xbox info`
 shows the logo again.
 
-Color is left out when output is redirected, or when `NO_COLOR`, `TERM=dumb`, or `CLICOLOR=0` is
-set.
+Color is left out when output is redirected, when `NO_COLOR`, `TERM=dumb`, or `CLICOLOR=0` is
+set, or in a Windows console that can't interpret escape codes, such as one with **Use legacy
+console** turned on.

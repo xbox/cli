@@ -29,8 +29,8 @@ A key is the name of the option it fills in:
 | --- | --- | --- | --- |
 | `playfab-title-id` | `--playfab-title-id` | `XBOX_PLAYFAB_TITLE_ID` | [`playfab`](playfab.md) commands |
 | `sandbox-id` | `--sandbox-id` | `XBOX_SANDBOX_ID` | [`test-account batch create`](test-account.md#creating-a-batch); [`xbl`](xbl.md) `config status`, `config diff`, `config history`, `config download`, `config save`, `config restore`, and `config publish`, with `--scope sandbox`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
-| `seller-id` | `--seller-id` | `XBOX_SELLER_ID` | [`audience`](audience.md), [`game`](game.md), [`package`](package.md), [`pc sandbox set`](pc.md#sandbox-numbers) with a sandbox number, [`playtest`](playtest.md), [`sandbox`](sandbox.md), [`store-listing`](store-listing.md), [`test-account`](test-account.md), and [`xbl`](xbl.md) commands |
-| `title-id` | `--title-id` | `XBOX_TITLE_ID` | [`package`](package.md), [`playtest`](playtest.md), and [`store-listing`](store-listing.md) commands; [`xbl`](xbl.md#title-targeting) `config list`, `config status`, `config diff`, `config history`, `config publish`, and `config download`, `config save`, and `config restore` with `--scope sandbox` or `title`; [`xbl achievement-image`](xbl/achievement-image.md) `get`, `list`, and `download`; and the [`xbl global-storage`](xbl/global-storage.md) commands |
+| `seller-id` | `--seller-id` | `XBOX_SELLER_ID` | [`age-rating`](age-rating.md), [`audience`](audience.md), [`game`](game.md), [`package`](package.md), [`pc sandbox set`](pc.md#sandbox-numbers) with a sandbox number, [`playtest`](playtest.md), [`sandbox`](sandbox.md), [`store-listing`](store-listing.md), [`test-account`](test-account.md), and [`xbl`](xbl.md) commands |
+| `title-id` | `--title-id` | `XBOX_TITLE_ID` | [`age-rating`](age-rating.md), [`game get`](game.md), and the [`package`](package.md), [`playtest`](playtest.md), and [`store-listing`](store-listing.md) commands; [`xbl`](xbl.md#title-targeting) `config list`; `config status`, `config diff`, `config download`, `config save`, `config restore`, and `config publish` with `--scope sandbox` or `title`; `config history` with `--scope sandbox`; the [`xbl achievement-image`](xbl/achievement-image.md) commands; and the [`xbl global-storage`](xbl/global-storage.md) commands |
 
 No other option takes a saved value or a variable.
 
@@ -38,7 +38,7 @@ No other option takes a saved value or a variable.
 `xbl` commands use it to find the title's service configuration identifier (SCID), and ignore it
 when you pass `--scid`. See [Title targeting](xbl.md#title-targeting).
 
-The `package`, `playtest`, and `store-listing` commands use it to find the game's Store ID, as
+The `age-rating`, `package`, `playtest`, and `store-listing` commands use it to find the game's Store ID, as
 [`game get`](game.md) does, and ignore it when you pass `--store-id`. If the title ID has more
 than one game, they fail and list the games by name and Store ID. Before a change, they show the
 game they found on stderr:
@@ -81,6 +81,23 @@ A value from a variable or saved context is checked like a typed one, and an err
 came from, such as `XBOX_SELLER_ID: --seller-id must be a positive numeric value.` If nothing
 supplies a value that a command needs, it says how to set one. Commands where the seller is
 optional, `xbl` and `test-account`, use your only authorized seller.
+
+When the service refuses a request because your account doesn't belong to any Partner Center
+seller, the command fails with this message. For an `xbl` or `test-account` command,
+`--output json` also puts it in the error's `hint` property:
+
+```text
+✗ Seller      Your account doesn't belong to a Partner Center seller.
+              If you use Partner Center, sign in with that account.
+              If your studio uses Partner Center, ask an owner or manager to add you.
+              If you're new to XBOX development, sign up at https://developer.microsoft.com/games/partner/signup
+```
+
+Setting `--seller-id` doesn't help, and neither does signing in again with the same account. Sign in
+with the account you use in Partner Center, ask an owner or manager of your studio's Partner Center
+account to add you, or, if you're new to XBOX development,
+[sign up](https://developer.microsoft.com/games/partner/signup). An empty
+`xbox seller list` means the same thing, and writes the same message to stderr as a warning.
 
 A command that changes something writes each value it filled in, and where it came from, to
 stderr, even with `--confirm`. With `--verbose`, every command does. For a change, the line looks
@@ -198,7 +215,10 @@ don't appear on the command line. So besides naming each value it filled in:
   whole API access policy, `playfab mps container-registry credentials rollover` replaces its
   registry credentials, and `playfab file delete --entity title` deletes the title's own files,
   so each refuses a title from saved context or a variable, and prints the command to run
-  instead:
+  instead. So do `playfab file delete`, and a batch that deletes in
+  `playfab economy inventory operation execute`, when `--player` takes any form but `title/`,
+  and `playfab player-data delete`, when `--player` takes a platform form such as `steam/`,
+  because the player is looked up in the title, so the title decides whose files, items, or keys go:
 
   ```text
   $ xbox playfab api /Admin/DeleteTitle --confirm
@@ -208,8 +228,9 @@ don't appear on the command line. So besides naming each value it filled in:
                   xbox playfab api /Admin/DeleteTitle --confirm --playfab-title-id ABC123
   ```
 
-  The printed command leaves out an inline `--body` or `--statements` value, because a request
-  body can hold secrets. Put the value back in place of `<body>` or `<statements>`.
+  The printed command leaves out an inline `--body`, `--statements`, or `--operations` value,
+  because a request body can hold secrets. Put the value back in place of `<body>`,
+  `<statements>`, or `<operations>`.
 
 - If another account signs in while a command that uses saved values runs, for example while it
   waits for confirmation, the command stops before it sends anything. Run it again.

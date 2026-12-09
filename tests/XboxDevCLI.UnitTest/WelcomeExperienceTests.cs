@@ -46,14 +46,12 @@ public class WelcomeExperienceTests
     }
 
     [Theory]
-    [InlineData(false, null, "xterm-256color", null, true)]
-    [InlineData(true, null, "xterm-256color", null, false)]
-    [InlineData(false, "", "xterm-256color", null, false)]
-    [InlineData(false, null, "dumb", null, false)]
-    [InlineData(false, null, "DUMB", null, false)]
-    [InlineData(false, null, "xterm-256color", "0", false)]
+    [InlineData(null, "xterm-256color", null, true)]
+    [InlineData("", "xterm-256color", null, false)]
+    [InlineData(null, "dumb", null, false)]
+    [InlineData(null, "DUMB", null, false)]
+    [InlineData(null, "xterm-256color", "0", false)]
     public void SupportsColor_RespectsTerminalConventions(
-        bool isRedirected,
         string? noColor,
         string? term,
         string? cliColor,
@@ -61,13 +59,7 @@ public class WelcomeExperienceTests
     {
         Assert.Equal(
             expected,
-            WelcomeExperience.SupportsColor(isRedirected, noColor, term, cliColor));
-    }
-
-    [Fact]
-    public void SupportsColor_RedirectedRuntimeOutputIsFalse()
-    {
-        Assert.False(WelcomeExperience.SupportsColor(isRedirected: true));
+            WelcomeExperience.SupportsColor(noColor, term, cliColor));
     }
 
     [Fact]

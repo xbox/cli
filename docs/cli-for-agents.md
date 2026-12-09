@@ -45,10 +45,14 @@ do when a change's outcome is unknown.
 Pass `--no-input` on every call except `xbox auth login`, which signs in through a browser and
 refuses it. Without it, a command run in a terminal can stop and wait for an answer. With it, a
 command that needs an answer fails instead, and names the option that supplies it, such as
-`--confirm` or `--password-file`. `--no-input` turns off only the CLI's own questions and never
-confirms anything: `xbox feedback` fails with it unless you also pass `--no-browser`, and
-`xbox pc sandbox set` still waits for the user to accept the Windows User Account Control (UAC)
-prompt.
+`--confirm` or `--password-file`. `--no-input` turns off only the CLI's own questions, and never
+confirms anything.
+
+These commands still need a browser or the user:
+
+- `xbox feedback` fails with `--no-input` unless you also pass `--no-browser`.
+- `xbox pc sandbox set` still waits for the user to accept the Windows User Account Control (UAC)
+  prompt.
 
 ## Signing in
 
@@ -142,13 +146,21 @@ In Git Bash on Windows, set `MSYS_NO_PATHCONV=1` for the command, because Git Ba
 converts the API path into a Windows path before the CLI receives it. See
 [Running from Git Bash on Windows](commands/playfab/api.md#running-from-git-bash-on-windows).
 
-## Keeping secrets out of logs
+## Secrets and credentials
 
-- When a request body might hold secrets, pass it with `--body-file` rather than `--body`, so
-  it stays out of shell history and process listings. `playfab mps certificate upload` and
-  `playfab mps secret upload` refuse `--body`, because their body always holds one.
-- Keep secrets out of configuration files and environment variables. `ClientId`, `TenantId`,
-  and OAuth scopes are identifiers, not secrets.
+- A body passed with `--body` is part of the command line, so it shows in shell history and
+  process listings; a body read from a file with `--body-file` doesn't.
+  `playfab mps certificate upload` and `playfab mps secret upload` refuse `--body`, because
+  their body always holds a secret.
+- A service principal's client secret, certificate and its password, and federated token are
+  read from files that settings name, not from the settings themselves. See
+  [Automation (service principal) authentication](authentication.md#automation-service-principal-authentication).
+  `ClientId`, `TenantId`, and OAuth scopes are identifiers, not secrets.
+- Some commands return credentials in JSON, such as passwords and pre-authenticated URLs.
+  They're listed in [MPS](commands/playfab/mps.md#credentials-in-output),
+  [CloudScript](commands/playfab/cloudscript.md#credentials-in-list-output),
+  [file](commands/playfab/file.md#output), and [economy](commands/playfab/economy.md#catalog),
+  and `playfab api` can return them too.
 - PlayFab responses can hold player, inventory, or economy data. Redacting, retaining, and
   controlling access to whatever an agent logs is up to the agent's owner.
 

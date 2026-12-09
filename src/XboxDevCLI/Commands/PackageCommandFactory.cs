@@ -160,7 +160,7 @@ internal static class PackageCommandFactory
                             Console.Error);
                     }
 
-                    WriteOutput(listing.Json, OutputOptions.From(result));
+                    ResultWriter.Write(listing.Json, OutputOptions.From(result), Console.Out, Console.Error, envelope: false);
                     return 0;
                 },
                 cancellationToken));
@@ -208,7 +208,7 @@ internal static class PackageCommandFactory
                         package = await client.GetPackageAsync(url, sellerId, storeId, id, cancellationToken);
                     }
 
-                    WriteOutput(package.RawResponse, OutputOptions.From(result));
+                    ResultWriter.Write(package.RawResponse, OutputOptions.From(result), Console.Out, Console.Error, envelope: false);
                     return 0;
                 },
                 cancellationToken));
@@ -225,18 +225,6 @@ internal static class PackageCommandFactory
             ],
             Table: PackageTableView,
             Terminal: PackageTerminalView));
-    }
-
-    private static void WriteOutput(string json, OutputOptions output)
-    {
-        if (output.TableView is { } view)
-        {
-            using var document = JsonDocument.Parse(json);
-            Console.WriteLine(TableFormatter.Format(document.RootElement, view));
-            return;
-        }
-
-        ResultWriter.Write(json, output, Console.Out, Console.Error, envelope: false);
     }
 
     private static async Task<int> ExecuteAsync(

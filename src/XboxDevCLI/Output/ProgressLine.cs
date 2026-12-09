@@ -38,7 +38,7 @@ internal sealed class ProgressLine : IDisposable
         _stderr = stderr;
         _stream = Terminal.TerminalStream.For(stderr);
         _describe = describe;
-        _columns = columns ?? (TerminalOverride.Value is { } terminal ? () => terminal.Columns : ConsoleColumns);
+        _columns = columns ?? (() => Terminal.TerminalStream.For(stderr).Capabilities.Width ?? 0);
         if (enabled)
         {
             _timer = (timeProvider ?? TimeProvider.System).CreateTimer(_ => Draw(), null, Delay, RedrawInterval);
@@ -49,14 +49,7 @@ internal sealed class ProgressLine : IDisposable
     /// Whether stderr is a terminal that can redraw a line in place, which <c>TERM=dumb</c> says
     /// it can't. Progress is drawn only there.
     /// </summary>
-    public static bool StderrIsTerminal =>
-        TerminalOverride.Value?.IsTerminal ?? Terminal.TerminalStream.For(Console.Error).Capabilities.Live;
-
-    // Lets a test draw progress into its own writer at a fixed width, independent of the console
-    // running the tests. It flows only through that test's calls.
-    internal static readonly AsyncLocal<TestTerminal?> TerminalOverride = new();
-
-    internal readonly record struct TestTerminal(bool IsTerminal, int Columns);
+    public static bool StderrIsTerminal => Terminal.TerminalStream.For(Console.Error).Capabilities.Live;
 
     // Timer callbacks can overlap. While one is still writing, such as when the terminal has paused
     // output, the next skips its redraw rather than wait, so threads don't pile up behind it.
@@ -86,9 +79,10 @@ internal sealed class ProgressLine : IDisposable
             }
 
             int width = DisplayWidth.Measure(line);
+            // The cursor would blink after the spinner's text; it's hidden while the line shows.
             if (!_cursorHidden && _stream.Capabilities.Live)
             {
-                _stderr.Write(HideCursor);
+                _stderr.Write(Terminal.CursorGuard.HideCursor);
                 _cursorHidden = true;
             }
 
@@ -150,7 +144,7 @@ internal sealed class ProgressLine : IDisposable
         // Already cut to the terminal's current width, so it's styled whole: wrapping it at the
         // width the stream started with could leave rows behind that Erase can't clear.
         var styled = Terminal.Line.Styled(glyph, glyphStyle).Then(line[glyph.Length..], Terminal.StyleNames.GridActivity);
-        return _stream.RenderWhole(styled).TrimEnd('\r', '\n');
+        return _stream.RenderWhole(styled);
     }
 
     private void Erase()
@@ -165,26 +159,10 @@ internal sealed class ProgressLine : IDisposable
 
         if (_cursorHidden)
         {
-            _stderr.Write(ShowCursor);
+            _stderr.Write(Terminal.CursorGuard.ShowCursor);
             _cursorHidden = false;
         }
 
         _stderr.Flush();
-    }
-
-    // The cursor would blink after the spinner's text; it's hidden while the line shows.
-    private const string HideCursor = "\u001b[?25l";
-    private const string ShowCursor = "\u001b[?25h";
-
-    private static int ConsoleColumns()
-    {
-        try
-        {
-            return Console.WindowWidth;
-        }
-        catch (IOException)
-        {
-            return 0;
-        }
     }
 }

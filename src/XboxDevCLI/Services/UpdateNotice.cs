@@ -41,7 +41,7 @@ internal sealed class UpdateNotice
                 CliState.GetDefaultDirectory(),
                 DateTimeOffset.UtcNow,
                 CliUpdateChecker.CurrentVersion,
-                () => new HttpClient { Timeout = CliUpdateChecker.CheckTimeout },
+                () => new HttpClient(),
                 PackageInstallation.DetectCurrent)
             : null;
 

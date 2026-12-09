@@ -12,7 +12,6 @@ using XboxDevCLI.Output;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Terminal;
-using XboxDevCLI.Telemetry;
 
 namespace XboxDevCLI.Commands;
 
@@ -351,30 +350,14 @@ internal static class PublishCommandFactory
 
         try
         {
-            XboxPartnerOperationResult<XboxLivePublishResponse> response;
+            XboxPartnerOperationResult<XboxLivePublishResponse>? response;
             try
             {
-                try
-                {
-                    response = await SendAsync(request).ConfigureAwait(false);
-                }
-                catch (XboxPartnerApiException ex) when (
-                    !request.AllowSharedConfiguration &&
-                    XboxLiveConfigurationTarget.ReadSharedConfiguration(ex) is not null)
-                {
-                    // The service refused the first send, so nothing started.
-                    sent = false;
-                    if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
-                        XboxLiveConfigurationTarget.ReadSharedConfiguration(ex)!, ex, request.ValidateOnly,
-                        sharedConfirmation, stderr,
-                        cancellationToken).ConfigureAwait(false))
-                    {
-                        return 1;
-                    }
-
-                    request = request with { AllowSharedConfiguration = true };
-                    response = await SendAsync(request).ConfigureAwait(false);
-                }
+                // A refused first send started nothing.
+                response = await XboxLiveConfigurationTarget.SendConfirmingSharedConfigurationAsync(
+                    request.AllowSharedConfiguration, allow => SendAsync(request with { AllowSharedConfiguration = allow }),
+                    request.ValidateOnly, sharedConfirmation, stderr, cancellationToken, onRefused: () => sent = false)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex) when (!request.ValidateOnly && sent && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
             {
@@ -383,6 +366,11 @@ internal static class PublishCommandFactory
                     "Publish", "Outcome unknown", $"It is unknown whether {NamePublish(request)} started"));
                 log.Note($"Don't resubmit it. Check with: {CheckCommand()}");
                 return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
+            }
+
+            if (response is null)
+            {
+                return 1;
             }
 
             async Task<XboxPartnerOperationResult<XboxLivePublishResponse>> SendAsync(XboxLivePublishRequest body)
@@ -935,7 +923,8 @@ internal static class PublishCommandFactory
 
         string? version = request.ConfigSetVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string target = request.Scid is { } scid ? $"SCID {scid:D}" : $"title {request.TitleId}";
-        new StepLog(TerminalStream.For(stderr)).Write(IsTitleWide(request)
+        var log = new StepLog(TerminalStream.For(stderr));
+        log.Write(IsTitleWide(request)
             ? StatusRow.Info("Publish", "Latest title-wide draft", target)
             : StatusRow.Info(
                 "Publish",
@@ -964,51 +953,18 @@ internal static class PublishCommandFactory
             ErrorWriter.WriteWarning(globalStorageWarning, stderr);
         }
 
-        return await AskAsync(
-            IsTitleWide(request) ? "Publish the title-wide configuration?" : $"Publish to {request.Sandbox}?",
+        bool proceed = await log.ConfirmAsync(
+            confirmed: false,
             prompt,
-            stderr,
+            IsTitleWide(request) ? "Publish the title-wide configuration?" : $"Publish to {request.Sandbox}?",
             cancellationToken,
-            IsRetail(request.Sandbox)
-                ? "Run with --validate-only first to see which achievements this publish adds to RETAIL."
-                : null).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Asks <paramref name="question"/>, such as <c>Publish to RETAIL?</c>, at a terminal, and returns whether
-    /// the answer was yes. Without a terminal, or with <c>--no-input</c>, it refuses, after saying how to confirm, and
-    /// <paramref name="withoutTerminal"/> when set.
-    /// </summary>
-    internal static async Task<bool> AskAsync(
-        string question,
-        TerminalPrompt prompt,
-        TextWriter stderr,
-        CancellationToken cancellationToken,
-        string? withoutTerminal = null)
-    {
-        var log = new StepLog(TerminalStream.For(stderr));
-        if (!prompt.IsInteractive)
+            "Nothing was published").ConfigureAwait(false);
+        if (!proceed && !prompt.IsInteractive && IsRetail(request.Sandbox))
         {
-            log.WriteLine();
-            log.Write(StatusRow.Failed("Confirm", question, "Not confirmed"));
-            log.Note("Run again with --confirm (--yes, -y) to publish without an interactive prompt.");
-            if (withoutTerminal is not null)
-            {
-                log.Note(withoutTerminal);
-            }
-
-            TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-            return false;
+            log.Note("Run with --validate-only first to see which achievements this publish adds to RETAIL.");
         }
 
-        if (await prompt.ConfirmAsync(log, question, cancellationToken).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        WriteCanceled(stderr);
-        TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-        return false;
+        return proceed;
     }
 
     /// <summary>Says the publish was canceled at its prompt, so nothing was published.</summary>

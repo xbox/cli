@@ -265,21 +265,21 @@ internal static class ConfigDiffCommandFactory
         ConfigDiffRequest request,
         CancellationToken cancellationToken)
     {
-        var comparer = new XboxLiveConfigurationComparer(client, sellerId, request.Scope, request.Scid, request.TitleId);
+        var comparer = new XboxLiveConfigurationComparer(client, sellerId, request.Scope, request.Scid, request.Sandbox, request.TitleId);
         bool hasFiles = request.Files.Count > 0;
         if (request.OldVersion is null && !hasFiles)
         {
-            return await comparer.CompareDraftWithLiveAsync(request.Sandbox, request.Options, cancellationToken).ConfigureAwait(false);
+            return await comparer.CompareDraftWithLiveAsync(request.Options, cancellationToken).ConfigureAwait(false);
         }
 
         XboxLiveConfigurationSnapshot old = request.OldVersion is { } oldVersion
-            ? await comparer.GetVersionAsync(oldVersion, request.Sandbox, cancellationToken).ConfigureAwait(false)
-            : await comparer.GetDraftAsync(request.Sandbox, cancellationToken).ConfigureAwait(false);
+            ? await comparer.GetVersionAsync(oldVersion, cancellationToken).ConfigureAwait(false)
+            : await comparer.GetDraftAsync(cancellationToken).ConfigureAwait(false);
         XboxLiveConfigurationSnapshot @new = request.NewVersion is { } newVersion
-            ? await comparer.GetVersionAsync(newVersion, request.Sandbox, cancellationToken).ConfigureAwait(false)
+            ? await comparer.GetVersionAsync(newVersion, cancellationToken).ConfigureAwait(false)
             : hasFiles
                 ? XboxLiveConfigurationComparison.FromFiles(request.Scope, request.Paths, request.Files)
-                : await comparer.GetDraftAsync(request.Sandbox, cancellationToken).ConfigureAwait(false);
+                : await comparer.GetDraftAsync(cancellationToken).ConfigureAwait(false);
         return await comparer.CompareAsync(old, @new, request.Options, cancellationToken).ConfigureAwait(false);
     }
 
@@ -368,24 +368,27 @@ internal static class ConfigDiffCommandFactory
             Description = description,
             Arity = ArgumentArity.ZeroOrOne,
         };
-        argument.Validators.Add(result =>
-        {
-            if (result.Tokens is [var token, ..] && ParseVersion(token.Value) is null)
-            {
-                result.AddError(
-                    $"'{token.Value}' isn't a version number. Run '{CliIdentity.CommandName} xbl config status' " +
-                    "to see the draft and published version numbers.");
-            }
-        });
+        argument.Validators.Add(ValidateVersion);
         return argument;
     }
 
-    private static ulong? ParseVersion(string? value) =>
+    /// <summary>Refuses a version, given as an argument or an option, that isn't a version number.</summary>
+    internal static void ValidateVersion(SymbolResult result)
+    {
+        if (result.Tokens is [var token, ..] && ParseVersion(token.Value) is null)
+        {
+            result.AddError(
+                $"'{token.Value}' isn't a version number. Run '{CliIdentity.CommandName} xbl config status' " +
+                "to see the draft and published version numbers.");
+        }
+    }
+
+    internal static ulong? ParseVersion(string? value) =>
         ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out ulong version) && version > 0
             ? version
             : null;
 
-    private static string Name(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);
+    internal static string Name(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);
 
-    private static string FieldPath(params string[] properties) => string.Join('.', properties.Select(Name));
+    internal static string FieldPath(params string[] properties) => string.Join('.', properties.Select(Name));
 }

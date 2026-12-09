@@ -279,9 +279,10 @@ public class TableOutputSupportTests
                         // The final segment must render as a scalar. Anything else — a collection or
                         // a nested object — reaches Stringify's fallback and emits raw JSON truncated
                         // to the column width. Checking only for collections let an object-valued
-                        // property through, which is the same defect with a different shape.
+                        // property through, which is the same defect with a different shape. A
+                        // Transform reduces the value to one scalar itself.
                         Assert.True(
-                            RendersAsScalar(current),
+                            column.Transform is not null || RendersAsScalar(current),
                             $"'{path}' column '{column.Header}' reads '{column.Property}', which is " +
                             $"{(IsCollection(current) ? $"a collection ({current.Name})" : $"an object ({current.Name})")}. " +
                             "A table cell would show truncated raw JSON; point at a field inside it " +
@@ -382,8 +383,8 @@ public class TableOutputSupportTests
     /// Whether a property path names something that should never be printed in a table.
     /// </summary>
     /// <remarks>
-    /// Deliberately a short, high-confidence list matched on the final path segment. Asset upload
-    /// and download URLs are included because the service returns pre-authenticated bearer URLs.
+    /// Deliberately a short, high-confidence list matched on the final path segment. File, asset,
+    /// and log URLs are pre-authenticated; function URLs can contain a function key.
     /// <c>Token</c> is left out because the generated models use it mostly for continuation
     /// cursors, which are not secrets, and a rule that cries wolf gets suppressed.
     /// <c>SecretSummary.Name</c> does not match either: the summary endpoints return names and
@@ -400,7 +401,7 @@ public class TableOutputSupportTests
         string[] markers =
         [
             "Password", "Secret", "Credential", "PrivateKey", "ApiKey", "AccessKey", "ConnectionString",
-            "AssetUploadUrl", "AssetDownloadUrl",
+            "UploadUrl", "DownloadUrl", "FunctionUrl", "FunctionAddress",
         ];
 
         return markers.Any(marker => leaf.Contains(marker, StringComparison.OrdinalIgnoreCase));

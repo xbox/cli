@@ -55,6 +55,34 @@ internal static class XboxPartnerCommandSupport
             Description = "Service base URL. Overrides XboxPartner:BaseUrl.",
         };
 
+    /// <summary>The longest <c>Idempotency-Key</c> the service takes.</summary>
+    internal const int MaxIdempotencyKeyLength = 50;
+
+    /// <summary>
+    /// The <c>--idempotency-key</c> option of a command that makes something, which repeats it safely.
+    /// <paramref name="verb"/> names the command, such as <c>create</c>, and <paramref name="noun"/> what it makes.
+    /// </summary>
+    public static Option<string?> CreateIdempotencyKeyOption(string verb, string noun)
+    {
+        var option = new Option<string?>("--idempotency-key")
+        {
+            Description = $"Key that makes a repeated {verb} return the {noun} the first one made. Default: a new GUID.",
+            HelpName = "key",
+        };
+        option.Validators.Add(result =>
+        {
+            // The service trims the key. Printable ASCII only: the HTTP stack would send a line break as it is,
+            // and refuses a non-ASCII character only after the request has started, which reads as exit 3.
+            if (result.Tokens.Count > 0
+                && result.Tokens[0].Value.Trim() is var key
+                && (key.Length is 0 or > MaxIdempotencyKeyLength || !key.All(character => character is >= ' ' and <= '~')))
+            {
+                result.AddError($"--idempotency-key must be 1 to {MaxIdempotencyKeyLength} printable ASCII characters, such as a GUID.");
+            }
+        });
+        return option;
+    }
+
     /// <summary>
     /// The value given for the command's <c>--base-url</c>, or <c>null</c> when it has none or
     /// wasn't given one. Configuration loading layers it over <c>XboxPartner:BaseUrl</c>, so the
@@ -331,6 +359,24 @@ internal static class XboxPartnerCommandSupport
         }
     }
 
+    /// <summary>
+    /// The rows that say the signed-in account doesn't belong to a seller, and where to start:
+    /// <c>✗ Seller   Your account doesn't belong to a Partner Center seller.</c>, with the
+    /// onboarding link under it. Both are values rather than details, so the rows that follow,
+    /// such as the HTTP status, don't push them to the edge of the terminal.
+    /// </summary>
+    /// <param name="failed">
+    /// Whether the command failed. A command that succeeded, such as an empty seller list, writes
+    /// the first row as a warning.
+    /// </param>
+    internal static IEnumerable<StatusRow> NoSellerRows(bool failed = true) =>
+    [
+        failed
+            ? StatusRow.Failed("Seller", Line.Styled(XboxPartnerErrorGuidance.NoSellerMessage, StyleNames.ErrorMessage))
+            : StatusRow.Warning("Seller", Line.Plain(XboxPartnerErrorGuidance.NoSellerMessage)),
+        .. XboxPartnerErrorGuidance.NoSellerHints.Select(hint => StatusRow.Field(string.Empty, Line.Plain(hint))),
+    ];
+
     /// <summary>Writes a gateway failure to stderr, and its response body with --verbose.</summary>
     /// <param name="exception">The gateway's refusal.</param>
     /// <param name="parseResult">The command's parse result, for --verbose and --output.</param>
@@ -342,23 +388,32 @@ internal static class XboxPartnerCommandSupport
     /// The request's correlation ID to write with the failure, or null to leave it out, such as
     /// when the caller has written it already.
     /// </param>
+    /// <param name="showDetail">
+    /// Whether to write the service's detail under <paramref name="diagnosis"/> too, for a failure
+    /// whose detail says what to fix.
+    /// </param>
     /// <remarks>
-    /// The failure is a row naming it, with a row for each detail, whatever the output format.
+    /// The failure is a row naming it, with a row for each detail, whatever the output format. A
+    /// refusal because the account doesn't belong to a seller is written as
+    /// <see cref="NoSellerRows"/> in place of <paramref name="diagnosis"/>.
     /// </remarks>
     public static void WriteGatewayError(
         XboxPartnerApiException exception,
         ParseResult parseResult,
         string? diagnosis = null,
-        string? correlationId = null)
+        string? correlationId = null,
+        bool showDetail = false)
     {
         TelemetryRecorder.RecordError(exception);
         var isAutomation = Program.GetInvocation(parseResult).IsAutomationSelected;
         var verbose = parseResult.GetValue(Program.VerboseOption) && !string.IsNullOrWhiteSpace(exception.ResponseBody);
+        var noSeller = XboxPartnerErrorGuidance.IsNoSeller(exception);
+
         List<StatusRow> rows = [];
-        if (diagnosis is null)
+        if (diagnosis is null || noSeller)
         {
             var parts = XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation);
-            rows.AddRange(ErrorWriter.MessageRows(parts.Diagnosis));
+            rows.AddRange(noSeller ? NoSellerRows() : ErrorWriter.MessageRows(parts.Diagnosis));
             rows.Add(StatusRow.Field("Status", parts.Status));
             if (parts.BodyReadFailure is { } bodyReadFailure)
             {
@@ -374,6 +429,10 @@ internal static class XboxPartnerCommandSupport
         {
             rows.AddRange(ErrorWriter.MessageRows(diagnosis));
             rows.Add(StatusRow.Field("Status", $"HTTP {(int)exception.StatusCode}"));
+            if (showDetail && XboxPartnerErrorGuidance.DescribeParts(exception, isAutomation).Detail is { } detail)
+            {
+                rows.Add(StatusRow.Field("Detail", detail));
+            }
         }
 
         rows.AddRange(CorrelationRow(correlationId));
@@ -429,7 +488,7 @@ internal static class XboxPartnerCommandSupport
 
     /// <summary>
     /// A refusal <see cref="XboxPartnerCommandErrorFormatter"/> described as a JSON error, with
-    /// <c>status</c>, <c>title</c>, <c>detail</c>, and, when known, <c>code</c>, <c>correlationId</c>,
+    /// <c>status</c>, <c>title</c>, <c>detail</c>, and, when known, <c>code</c>, <c>hint</c>, <c>correlationId</c>,
     /// <c>errors</c>, <c>retryAfterSeconds</c>, and <c>validation</c>. <c>null</c> when it was described
     /// as text, such as a body that couldn't be read.
     /// </summary>
@@ -476,7 +535,9 @@ internal static class XboxPartnerCommandSupport
         string? Number(string name) =>
             problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : null;
 
-        List<StatusRow> rows = [.. ErrorWriter.MessageRows(Text("title") ?? "Request failed")];
+        List<StatusRow> rows = Text("hint") is not null
+            ? [.. NoSellerRows()]
+            : [.. ErrorWriter.MessageRows(Text("title") ?? "Request failed")];
         if (Text("detail") is { } detail)
         {
             rows.Add(StatusRow.Field("Detail", detail));
@@ -824,9 +885,9 @@ internal static class XboxPartnerCommandSupport
                 JsonNamingPolicy.CamelCase.ConvertName(nameof(XboxPartnerAudience.Name)),
                 40),
             new CommandLine.TableColumn(
-                "TYPE",
-                JsonNamingPolicy.CamelCase.ConvertName(nameof(XboxPartnerAudience.GroupType)),
-                12),
+                "TITLE",
+                JsonNamingPolicy.CamelCase.ConvertName(nameof(XboxPartnerAudience.PlayerTitle)),
+                30),
         ];
 
     /// <summary><c>config list</c>: one row per configuration set.</summary>

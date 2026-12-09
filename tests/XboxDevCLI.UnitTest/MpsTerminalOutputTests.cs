@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
-using System.Net;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.PlayFab.Commands;
@@ -18,8 +17,6 @@ namespace XboxDevCLI.UnitTest;
 [Collection("ConsoleRedirect")]
 public class MpsTerminalOutputTests
 {
-    private static readonly TerminalCapabilities Plain = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
     [Fact]
     public async Task BuildGet_ShowsTheBuildsFields()
     {
@@ -34,7 +31,7 @@ public class MpsTerminalOutputTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "Name       nod-arena-lobby",
                 "Build ID   11111111-2222-3333-4444-555555555555",
                 "Status     Deployed",
@@ -59,7 +56,7 @@ public class MpsTerminalOutputTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "NAME             BUILD ID                              REGIONS  CREATED",
                 "nod-arena-lobby  11111111-2222-3333-4444-555555555555  EastUs   Apr 26, 2026 22:15 UTC",
                 "nod-rally        22222222-3333-4444-5555-666666666666  -        Jun 23, 2026 22:00 UTC",
@@ -80,7 +77,7 @@ public class MpsTerminalOutputTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "Name       nod-arena-live",
                 "Alias ID   33333333-4444-5555-6666-777777777777",
                 "Builds     11111111-2222-3333-4444-555555555555   weight 3",
@@ -97,7 +94,7 @@ public class MpsTerminalOutputTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "DNS name   nodpublishers.azurecr.io",
                 "Username   nodarena",
                 "Password   ********   Shown with --output json"),
@@ -117,7 +114,7 @@ public class MpsTerminalOutputTests
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "EastUs   Dasv4   40 of 100 cores available",
                 "WestUs   Dasv4   8 of 8 cores available"),
             stdout);
@@ -129,7 +126,7 @@ public class MpsTerminalOutputTests
         var (exitCode, stdout) = await RunAsync("{}", "build", "delete", "--body", "{}", "--confirm");
 
         Assert.Equal(0, exitCode);
-        Assert.Equal(Lines("● Deleted     Build"), stdout);
+        Assert.Equal(StepRowText.Lines("● Deleted     Build"), stdout);
     }
 
     [Fact]
@@ -145,12 +142,12 @@ public class MpsTerminalOutputTests
     public void AssetUpload_NamesTheUploadedAsset()
     {
         using var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(Plain);
+        using var _ = TestEnvironment.SimulateTerminal();
         var output = new OutputOptions("terminal", DataOnly: false, Terminal: GetLeafTerminal("asset", "upload"));
 
         ResultWriter.Write("""{"AssetName":"gameserver.zip","Status":"Uploaded"}""", output, stdout, TextWriter.Null, envelope: false);
 
-        Assert.Equal(Lines("↑ Uploaded    gameserver.zip"), stdout.ToString());
+        Assert.Equal(StepRowText.Lines("↑ Uploaded    gameserver.zip"), stdout.ToString());
     }
 
     private static TerminalView GetLeafTerminal(params string[] path)
@@ -166,35 +163,10 @@ public class MpsTerminalOutputTests
 
     private static async Task<(int ExitCode, string Stdout)> RunAsync(string data, params string[] command)
     {
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var handler = new MockHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent($$"""{"code":200,"status":"OK","data":{{data}}}"""),
-        });
-        Program.ApiClientFactory = _ => PlayFabTestClient.Create(handler);
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-        try
-        {
-            using var _ = TerminalStream.Simulate(Plain);
-            var parseResult = Program.BuildRootCommand().Parse(
-                ["playfab", "mps", .. command, "--playfab-title-id", "ABC123"],
-                Program.NoResponseFileConfig);
-            Assert.Empty(parseResult.Errors);
-            var exitCode = await parseResult.InvokeAsync();
-            return (exitCode, stdout.ToString());
-        }
-        finally
-        {
-            Program.ApiClientFactory = null;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
+        using var _ = TestEnvironment.SimulateTerminal();
+        var result = await PlayFabCommandRunner.InvokeAsync(
+            ["playfab", "mps", .. command], responseBody: $$"""{"code":200,"status":"OK","data":{{data}}}""");
+        Assert.Empty(result.ParseResult.Errors);
+        return (result.ExitCode, result.Stdout);
     }
-
-    private static string Lines(params string[] lines) =>
-        string.Concat(lines.Select(line => line + Environment.NewLine));
 }

@@ -27,36 +27,36 @@ internal static class ConfigRestoreCommandFactory
     internal const string ETagProbe = ".xboxdevcli-etag-probe";
 
     private const string TitleDraftSandbox = XboxLiveConfigurationScope.TitleDraftSandbox;
-    private const string TitleLiveSandbox = XboxLiveConfigurationScope.TitleLiveSandbox;
 
     internal const string RestoreAction = "restore";
     internal const string KeepAction = "keep";
 
-    // The documents route's views: the draft is "working".
+    // The documents route's view of the draft.
     private const string WorkingView = "working";
-    private const string PublishedView = "published";
 
     private static readonly JsonSerializerOptions OutputJson = new();
 
     /// <summary>One row per document the restore saves or keeps.</summary>
     internal static TableView RestoreTableView { get; } = new(
-        FieldPath(nameof(XboxLiveRestoreResult.Changes), nameof(XboxLiveConfigurationDiff.Features)),
+        ConfigDiffCommandFactory.FieldPath(nameof(XboxLiveRestoreResult.Changes), nameof(XboxLiveConfigurationDiff.Features)),
         [
-            new CommandLine.TableColumn("FEATURE", Name(nameof(XboxLiveFeatureDiff.Name)), 32),
-            new CommandLine.TableColumn("DOCUMENT", FieldPath(nameof(XboxLiveFeatureDiff.Documents), nameof(XboxLiveDocumentDiff.Name)), 32),
+            new CommandLine.TableColumn("FEATURE", ConfigDiffCommandFactory.Name(nameof(XboxLiveFeatureDiff.Name)), 32),
+            new CommandLine.TableColumn(
+                "DOCUMENT",
+                ConfigDiffCommandFactory.FieldPath(nameof(XboxLiveFeatureDiff.Documents), nameof(XboxLiveDocumentDiff.Name)),
+                32),
             new CommandLine.TableColumn(
                 "ACTION",
-                FieldPath(nameof(XboxLiveFeatureDiff.Documents), nameof(XboxLiveDocumentDiff.State)),
+                ConfigDiffCommandFactory.FieldPath(nameof(XboxLiveFeatureDiff.Documents), nameof(XboxLiveDocumentDiff.State)),
                 7,
                 Transform: state => ActionOf(state.GetString() ?? string.Empty)),
         ])
     {
-        Expand = Name(nameof(XboxLiveFeatureDiff.Documents)),
+        Expand = ConfigDiffCommandFactory.Name(nameof(XboxLiveFeatureDiff.Documents)),
     };
 
-    public static Command Create(TerminalPrompt? terminalPrompt = null)
+    public static Command Create()
     {
-        var defaultPrompt = terminalPrompt ?? TerminalPrompt.Default;
         var sellerOption = new XdtsSellerOption();
         var versionOption = new Option<string>("--version")
         {
@@ -64,15 +64,7 @@ internal static class ConfigRestoreCommandFactory
             Description = "Version to put back, as config status or config history shows it.",
             Required = true,
         };
-        versionOption.Validators.Add(result =>
-        {
-            if (result.Tokens is [var token, ..] && ParseVersion(token.Value) is null)
-            {
-                result.AddError(
-                    $"'{token.Value}' isn't a version number. Run '{CliIdentity.CommandName} xbl config status' " +
-                    "to see the draft and published version numbers.");
-            }
-        });
+        versionOption.Validators.Add(ConfigDiffCommandFactory.ValidateVersion);
         var scope = new XboxLiveConfigurationScope(
             "Case-sensitive sandbox ID whose draft is restored.",
             account: true);
@@ -144,7 +136,7 @@ internal static class ConfigRestoreCommandFactory
                 selected.Scope,
                 selected.Scid,
                 selected.Sandbox,
-                ParseVersion(parseResult.GetValue(versionOption))!.Value,
+                ConfigDiffCommandFactory.ParseVersion(parseResult.GetValue(versionOption))!.Value,
                 parseResult.GetValue(featureOption) ?? [],
                 parseResult.GetValue(messageOption),
                 parseResult.GetValue(validateOnlyOption))
@@ -169,7 +161,7 @@ internal static class ConfigRestoreCommandFactory
                 verbose,
                 () => $"{(request.ValidateOnly ? "Validate restoring" : "Restore")} version {request.Version} to {selected.Describe()}");
             return await RunAsync(
-                client, selected.SellerId, request, output, Console.Out, Console.Error, cancellationToken, RecoveryCommandArguments.Suffix(parseResult), defaultPrompt)
+                client, selected.SellerId, request, output, Console.Out, Console.Error, cancellationToken, RecoveryCommandArguments.Suffix(parseResult), TerminalPrompt.Default)
                 .ConfigureAwait(false);
         });
 
@@ -206,56 +198,29 @@ internal static class ConfigRestoreCommandFactory
     {
         var log = new StepLog(TerminalStream.For(stderr));
         string scopeName = XboxLiveConfigurationScopes.Name(request.Scope);
-        var sent = false;
-        string? sentCorrelationId = null;
-        var answered = false;
-        long? savedSeller = null;
+        string draftName = ConfigStatusCommandFactory.Describe(request.Scope, request.Sandbox);
         try
         {
             XboxLiveConfigurationSnapshot draft;
             XboxLiveConfigurationSnapshot version;
             XboxLiveComparisonResult comparison;
-            (IReadOnlyList<XboxLiveDocumentDiff> Documents, IReadOnlyDictionary<string, byte[]> Content) titleDocuments =
-                ([], new Dictionary<string, byte[]>());
             using (RequestProgress.Start($"Reading version {request.Version}", stderr))
             {
-                var comparer = new XboxLiveConfigurationComparer(client, sellerId, request.Scope, request.Scid, request.TitleId);
-                draft = await comparer.GetDraftAsync(request.Sandbox, cancellationToken).ConfigureAwait(false);
-                version = await comparer.GetVersionAsync(request.Version, request.Sandbox, cancellationToken).ConfigureAwait(false);
+                var comparer = new XboxLiveConfigurationComparer(
+                    client, sellerId, request.Scope, request.Scid, request.Sandbox, request.TitleId, allTitleDocuments: true);
+                draft = await comparer.GetDraftAsync(cancellationToken).ConfigureAwait(false);
+                version = await comparer.GetVersionAsync(request.Version, cancellationToken).ConfigureAwait(false);
                 comparison = await comparer
                     .CompareAsync(draft, version, new XboxLiveComparisonOptions { Features = request.Features }, cancellationToken)
                     .ConfigureAwait(false);
-                if (request.Scope == XboxLiveScope.Title)
-                {
-                    titleDocuments = await CompareSandboxPublishDocumentsAsync(
-                        client, sellerId, request, draft, version, cancellationToken).ConfigureAwait(false);
-                }
             }
 
-            XboxLiveDocumentDiff[] extra = [.. titleDocuments.Documents];
-            foreach (string note in comparison.Notes.Where(note => !extra.Any(document =>
-                         request.Features.Any(feature =>
-                             note == XboxLiveConfigurationComparison.NoMatchNote(feature)
-                             && XboxLiveConfigurationComparison.Matches(feature, XboxLiveFeatureNames.NameOf(document.Name), document.Name)))))
+            foreach (string note in comparison.Notes)
             {
                 ErrorWriter.WriteWarning(TerminalText.SingleLine(note), stderr);
             }
 
-            XboxLiveConfigurationDiff diff = extra.Length == 0
-                ? comparison.Diff
-                : comparison.Diff with
-                {
-                    HasDifferences = comparison.Diff.HasDifferences || extra.Any(document => document.State != XboxLiveDocumentDifferences.Same),
-                    Features =
-                    [
-                        .. comparison.Diff.Features,
-                        .. extra.Select(document => new XboxLiveFeatureDiff
-                        {
-                            Name = XboxLiveFeatureNames.NameOf(document.Name),
-                            Documents = [document],
-                        }),
-                    ],
-                };
+            XboxLiveConfigurationDiff diff = comparison.Diff;
             string[] unmatched = [.. request.Features.Where(feature => !diff.Features.Any(group =>
                 group.Documents.Any(document => XboxLiveConfigurationComparison.Matches(feature, group.Name, document.Name))))];
             if (unmatched.Length > 0)
@@ -289,7 +254,6 @@ internal static class ConfigRestoreCommandFactory
                 }
             }
 
-            string draftName = Target(request);
             if (otherScope.Count > 0)
             {
                 ErrorWriter.WriteWarning(TerminalText.SingleLine(
@@ -337,14 +301,9 @@ internal static class ConfigRestoreCommandFactory
 
             // The version's bytes, unchanged. A download is checked against the hash the comparison used.
             IReadOnlyDictionary<string, byte[]> content = await XboxLiveConfigurationComparison
-                .ReadAsync(version, [.. restored.Where(document => !titleDocuments.Content.ContainsKey(document.Name))], scopeName, cancellationToken)
+                .ReadAsync(version, restored, scopeName, cancellationToken)
                 .ConfigureAwait(false);
-            XboxDocumentUpload[] documents =
-            [
-                .. restored.Select(document => new XboxDocumentUpload(
-                    document.Name,
-                    titleDocuments.Content.TryGetValue(document.Name, out byte[]? bytes) ? bytes : content[document.Name])),
-            ];
+            XboxDocumentUpload[] documents = [.. restored.Select(document => new XboxDocumentUpload(document.Name, content[document.Name]))];
             string? eTag = null;
             if (!request.ValidateOnly && draft.Side.Version is { } draftVersion)
             {
@@ -386,68 +345,16 @@ internal static class ConfigRestoreCommandFactory
                 documents,
                 request.TitleId,
                 request.AllowSharedConfiguration);
-            XboxLiveCommitResponse saved;
-            StatusRow? targetField = null;
-            try
+            (XboxLiveCommitResponse? saved, StatusRow? targetField, int exitCode) = await CommitDocumentsCommandFactory.CommitAsync(
+                client, sellerId, commit, output, stderr, sharedConfirmation,
+                StatusRow.Warning("Restore", "Outcome unknown", "It is unknown whether the documents were restored"),
+                _ => StatusCommand(recoveryOptions, request, sellerId),
+                cancellationToken).ConfigureAwait(false);
+            if (saved is null)
             {
-                saved = await SendAsync(commit).ConfigureAwait(false);
-            }
-            catch (XboxPartnerApiException ex) when (
-                !commit.AllowSharedConfiguration &&
-                XboxLiveConfigurationTarget.ReadSharedConfiguration(ex) is { } shared)
-            {
-                // The service refused the first send, so nothing was saved.
-                sent = false;
-                if (!await XboxLiveConfigurationTarget.ConfirmSharedConfigurationAsync(
-                    shared, ex, request.ValidateOnly, sharedConfirmation, stderr,
-                    cancellationToken).ConfigureAwait(false))
-                {
-                    return 1;
-                }
-
-                saved = await SendAsync(commit with { AllowSharedConfiguration = true }).ConfigureAwait(false);
+                return exitCode;
             }
 
-            async Task<XboxLiveCommitResponse> SendAsync(XboxLiveCommitDocumentsRequest body)
-            {
-                XboxLiveResolvedConfigurationTarget? resolved = null;
-                var read = false;
-                try
-                {
-                    using (RequestProgress.Start(CommitDocumentsCommandFactory.DescribeCommit(body), stderr))
-                    {
-                        var answer = (await client.CommitXboxLiveDocumentsAsync(
-                            sellerId, body, cancellationToken,
-                            target => resolved = target,
-                            onSending: correlationId =>
-                            {
-                                sent = true;
-                                sentCorrelationId = correlationId;
-                            }).ConfigureAwait(false)).Value;
-                        read = true;
-                        return answer;
-                    }
-                }
-                finally
-                {
-                    if (resolved is not null)
-                    {
-                        savedSeller = resolved.SellerId;
-
-                        // In the terminal format, the configuration a restore used is part of its result.
-                        if (read && output.IsTerminal)
-                        {
-                            targetField = XboxLiveConfigurationTarget.Row(resolved, sellerId);
-                        }
-                        else
-                        {
-                            XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, stderr);
-                        }
-                    }
-                }
-            }
-
-            answered = true;
             IReadOnlyList<XboxLiveValidationMessage> messages = XboxLiveValidationMessages.Read(saved.ValidationInfo);
             bool failed = CommitDocumentsCommandFactory.IsValidationFailure(saved, request.ValidateOnly, messages);
             bool committed = !request.ValidateOnly && !failed && saved.Committed == true;
@@ -456,7 +363,7 @@ internal static class ConfigRestoreCommandFactory
             {
                 Result = saved,
                 Undo = committed && undone.Length > 0 && draft.Side.Version is { } undoVersion
-                    ? UndoCommand(recoveryOptions, request, undoVersion, sellerId ?? savedSeller, undone)
+                    ? UndoCommand(recoveryOptions, request, undoVersion, sellerId, undone)
                     : null,
             };
 
@@ -486,22 +393,14 @@ internal static class ConfigRestoreCommandFactory
 
             return 0;
         }
-        catch (Exception ex) when (!request.ValidateOnly && sent && !answered
-            && XboxPartnerCommandSupport.IsUncertainSubmission(ex))
-        {
-            XboxPartnerCommandSupport.WriteUncertainCause(ex, stderr, cancellationToken, sentCorrelationId);
-            log.Write(StatusRow.Warning("Restore", "Outcome unknown", "It is unknown whether the documents were restored"));
-            log.Note($"Don't resubmit them. Check with: {StatusCommand(recoveryOptions, request, sellerId)}");
-            return XboxPartnerCommandSupport.OutcomeUnknownExitCode;
-        }
         catch (XboxPartnerApiException ex) when (
-            sent && ex.StatusCode == System.Net.HttpStatusCode.Conflict
+            ex.StatusCode == System.Net.HttpStatusCode.Conflict
             && TestAccountCommandFactory.ReadProblemString(ex.ResponseBody, "code") == "conflict")
         {
             // XBOX services refuse the save's ETag: someone saved to the draft after restore read it.
             XboxPartnerCommandSupport.WriteCorrelationRow(ex.CorrelationId, stderr);
             log.Write(StatusRow.Failed(
-                "Restore", "Not saved", $"The {Target(request)} draft changed after it was read"));
+                "Restore", "Not saved", $"The {draftName} draft changed after it was read"));
             log.Note("Nothing was saved. Run the command again.");
             return 1;
         }
@@ -613,95 +512,6 @@ internal static class ConfigRestoreCommandFactory
         stdout.WriteLine(PlayFabApiClient.FormatJson(JsonSerializer.Serialize(result, OutputJson), output.IsCompact));
     }
 
-    /// <summary>
-    /// The title documents that go live with each sandbox's own publish (<c>dataplatformconfig</c>,
-    /// <c>titlepriv</c>, and <c>nsal</c>), compared between the title's draft and the version. The
-    /// title's comparison leaves them out, because publishing the title doesn't make them live, but
-    /// they're saved in the title's draft, so a title restore puts them back too. Returns each one's
-    /// comparison and the version's bytes.
-    /// </summary>
-    private static async Task<(IReadOnlyList<XboxLiveDocumentDiff> Documents, IReadOnlyDictionary<string, byte[]> Content)> CompareSandboxPublishDocumentsAsync(
-        XboxPartnerClient client,
-        long? sellerId,
-        ConfigRestoreRequest request,
-        XboxLiveConfigurationSnapshot draft,
-        XboxLiveConfigurationSnapshot version,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyDictionary<string, byte[]> before = draft.Side.Version is { } draftVersion
-            ? await DownloadSandboxPublishDocumentsAsync(
-                client, sellerId, request.Scid, request.TitleId, TitleDraftSandbox, WorkingView, draftVersion, string.Empty, cancellationToken).ConfigureAwait(false)
-            : new Dictionary<string, byte[]>();
-        bool published = version.Side.View == XboxLiveSideViews.Published;
-        IReadOnlyDictionary<string, byte[]> after = await DownloadSandboxPublishDocumentsAsync(
-            client,
-            sellerId,
-            request.Scid,
-            request.TitleId,
-            published ? TitleLiveSandbox : TitleDraftSandbox,
-            published ? PublishedView : WorkingView,
-            request.Version,
-            published ? XboxLiveDiffDocuments.PublishedSourcePrefix : string.Empty,
-            cancellationToken).ConfigureAwait(false);
-
-        var documents = new List<XboxLiveDocumentDiff>();
-        foreach (string name in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
-        {
-            if (request.Features.Count > 0
-                && !request.Features.Any(feature => XboxLiveConfigurationComparison.Matches(feature, XboxLiveFeatureNames.NameOf(name), name)))
-            {
-                continue;
-            }
-
-            string? oldHash = before.TryGetValue(name, out byte[]? oldBytes) ? XboxLiveConfigurationComparison.Hash(oldBytes) : null;
-            string? newHash = after.TryGetValue(name, out byte[]? newBytes) ? XboxLiveConfigurationComparison.Hash(newBytes) : null;
-            documents.Add(new XboxLiveDocumentDiff
-            {
-                Name = name,
-                Scope = XboxLiveConfigurationScopes.Title,
-                State = (oldHash, newHash) switch
-                {
-                    (null, _) => XboxLiveDocumentDifferences.Added,
-                    (_, null) => XboxLiveDocumentDifferences.Removed,
-                    _ when string.Equals(oldHash, newHash, StringComparison.Ordinal) => XboxLiveDocumentDifferences.Same,
-                    _ => XboxLiveDocumentDifferences.Changed,
-                },
-                OldHash = oldHash,
-                NewHash = newHash,
-            });
-        }
-
-        return (documents, after);
-    }
-
-    /// <summary>One version's documents of the sandbox-publish title types, by name, with <paramref name="prefix"/> removed.</summary>
-    private static async Task<IReadOnlyDictionary<string, byte[]>> DownloadSandboxPublishDocumentsAsync(
-        XboxPartnerClient client,
-        long? sellerId,
-        Guid? scid,
-        string? titleId,
-        string sandbox,
-        string view,
-        ulong version,
-        string prefix,
-        CancellationToken cancellationToken)
-    {
-        XboxPartnerDocumentArchive archive = await client.GetXboxLiveDocumentsAsync(
-            sellerId,
-            new XboxLiveGetDocumentsRequest("sandbox", scid, sandbox, view, version, [], titleId),
-            cancellationToken).ConfigureAwait(false);
-        if (archive.Version != version)
-        {
-            throw new InvalidDataException($"The download was version {archive.Version}, not {version}. Nothing was saved. Run the command again.");
-        }
-
-        return XboxLiveDocumentArchives.Read(archive.Content)
-            .Where(entry => entry.Key.StartsWith(prefix, StringComparison.Ordinal) && entry.Key.Length > prefix.Length)
-            .Select(entry => (Name: entry.Key[prefix.Length..], entry.Value))
-            .Where(entry => XboxLiveConfigurationScopes.PublishesWithSandbox(entry.Name))
-            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
-    }
-
     private static string DocumentType(ConfigRestoreRequest request) =>
         request.Scope == XboxLiveScope.Account ? "account" : "sandbox";
 
@@ -712,22 +522,6 @@ internal static class ConfigRestoreCommandFactory
         XboxLiveScope.Title => TitleDraftSandbox,
         _ => null,
     };
-
-    private static string Target(ConfigRestoreRequest request) => request.Scope switch
-    {
-        XboxLiveScope.Sandbox => request.Sandbox!,
-        XboxLiveScope.Title => "title",
-        _ => "account",
-    };
-
-    private static ulong? ParseVersion(string? value) =>
-        ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out ulong version) && version > 0
-            ? version
-            : null;
-
-    private static string Name(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);
-
-    private static string FieldPath(params string[] properties) => string.Join('.', properties.Select(Name));
 }
 
 /// <summary>

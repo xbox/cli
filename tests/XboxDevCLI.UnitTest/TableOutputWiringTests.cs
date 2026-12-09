@@ -165,7 +165,7 @@ public class TableOutputWiringTests
 
         var result = await InvokeRegisteredActionAsync(
             Response,
-            ["playfab", "group", "member", "list", "--group-id", "GROUP123", "--output", "table"]);
+            ["playfab", "group", "member", "list", "--group", "0123456789ABCDEF", "--output", "table"]);
 
         Assert.Equal(0, result.ExitCode);
         AssertLooksLikeATable(result.Stdout, "MEMBER ID", "MEMBER TYPE", "ROLE ID");
@@ -188,7 +188,7 @@ public class TableOutputWiringTests
     {
         var result = await InvokeRegisteredActionAsync(
             $$"""{"code":200,"status":"OK","data":{{data}}}""",
-            ["playfab", "group", "member", "list", "--group-id", "GROUP123", "--output", "table"]);
+            ["playfab", "group", "member", "list", "--group", "0123456789ABCDEF", "--output", "table"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(string.Empty, result.Stdout);

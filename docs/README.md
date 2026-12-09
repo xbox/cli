@@ -41,6 +41,7 @@ The command pages follow the command tree:
   - [`test-account`](commands/test-account.md): XBOX test accounts and their batches
   - [`playtest`](commands/playtest.md): XBOX game playtests
   - [`store-listing`](commands/store-listing.md): a game's Store listing text (Experimental)
+  - [`age-rating`](commands/age-rating.md): a game's age ratings (Experimental)
   - [`playfab`](commands/playfab.md): PlayFab services
     - [`api`](commands/playfab/api.md): call any API endpoint directly
     - [`mps`](commands/playfab/mps.md): Multiplayer Servers (Experimental)
@@ -50,7 +51,8 @@ The command pages follow the command tree:
     - [`cloudscript`](commands/playfab/cloudscript.md): CloudScript and Azure Functions (Experimental)
     - [`group`](commands/playfab/group.md): groups and membership (Experimental)
     - [`player-data`](commands/playfab/player-data.md): player data
-    - [`economy`](commands/playfab/economy.md): Economy v2 inventory
+    - [`economy`](commands/playfab/economy.md): Economy v2 catalog and inventory
+    - [`matchmaking`](commands/playfab/matchmaking.md): matchmaking queues (Experimental)
     - [`experiment`](commands/playfab/experiment.md): experiments (Experimental)
     - [`player`](commands/playfab/player.md): player accounts (Experimental)
     - [`privacy`](commands/playfab/privacy.md): privacy exports (Experimental)

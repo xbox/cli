@@ -118,12 +118,13 @@ internal static class PlayerDataCommandFactory
             valueOnlyOption,
             ifChangedOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            playerOptions.WithClientAsync(parseResult, cancellationToken, (client, playFabId, output, stdout, stderr, cancellationToken) =>
                 RunGetAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption)!,
+                    playFabId,
                     parseResult.GetValue(visibilityOption),
                     parseResult.GetValue(publisherOption),
                     TrimValues(parseResult.GetValue(keyOption)),
@@ -142,6 +143,8 @@ internal static class PlayerDataCommandFactory
             [
                 new("Get every key in a player's client data", "xbox playfab player-data get --playfab-id PLAYER123"),
                 new("Get the value of level in a player's read-only data", "xbox playfab player-data get --playfab-id PLAYER123 --visibility read-only --key level --value-only"),
+                new("Get every key in the client data of the player with an XBOX user ID", "xbox playfab player-data get --player xbox/2533274900000001"),
+                new("Get every key in the client data of a player in a development sandbox", "xbox playfab player-data get --player xbox/2533274900000001@XDKS.1"),
             ]));
     }
 
@@ -239,12 +242,13 @@ internal static class PlayerDataCommandFactory
             dataOption,
             permissionOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            playerOptions.WithClientAsync(parseResult, cancellationToken, (client, playFabId, output, stdout, stderr, cancellationToken) =>
                 RunSetAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption)!,
+                    playFabId,
                     parseResult.GetValue(visibilityOption),
                     parseResult.GetValue(publisherOption),
                     parseResult.GetValue(keyOption),
@@ -265,6 +269,7 @@ internal static class PlayerDataCommandFactory
             [
                 new("Set level in a player's read-only data, readable by other players", "xbox playfab player-data set --playfab-id PLAYER123 --visibility read-only --key level --value 5 --permission Public --playfab-title-id ABC123"),
                 new("Set rating in a player's internal data", "xbox playfab player-data set --playfab-id PLAYER123 --visibility internal --key rating --value 1500 --playfab-title-id ABC123"),
+                new("Set rating in the internal data of the player with a title player account ID", "xbox playfab player-data set --player title/TITLEPLAYER123 --visibility internal --key rating --value 1500 --playfab-title-id ABC123"),
             ]));
     }
 
@@ -387,45 +392,56 @@ internal static class PlayerDataCommandFactory
             publisherOption,
             keyOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
-        command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+        command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
         {
             var visibility = parseResult.GetValue(visibilityOption);
             var publisher = parseResult.GetValue(publisherOption);
             if (!TryResolvePaths(visibility, publisher, out _, out var setPath, out _, out var pathError))
             {
                 ErrorWriter.WriteMessage(pathError!, Console.Error);
-                return 1;
+                return Task.FromResult(1);
             }
 
-            var playFabId = parseResult.GetValue(playFabIdOption);
-            var keys = TrimValues(parseResult.GetValue(keyOption));
-            if (!await Program.ConfirmDestructiveOperationAsync(
-                parseResult,
-                setPath!,
-                [
-                    ("Player", playFabId),
-                    ("Keys", string.Join(" · ", keys)),
-                ],
-                cancellationToken,
-                $"Delete {KeysToDelete(keys)} of player {playFabId}"))
+            // A platform ID is looked up in the title, so the title decides whose keys go, and must
+            // be on the command line. A master or title player account ID names the player itself.
+            if (PlayerReference.Read(parseResult) is (var player, not (PlayerIdKind.Master or PlayerIdKind.Title))
+                && ContextResolver.RefuseImplicitTitle(parseResult, setPath!, $"{PlayerReference.OptionName} {player}"))
             {
-                return 1;
+                return Task.FromResult(1);
             }
 
-            return await WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
-                RunDeleteAsync(
+            // Resolve the player first, so the confirmation names whose keys go.
+            return playerOptions.WithClientAsync(parseResult, cancellationToken, async (client, playFabId, output, stdout, stderr, cancellationToken) =>
+            {
+                var keys = TrimValues(parseResult.GetValue(keyOption));
+                if (!await Program.ConfirmDestructiveOperationAsync(
+                    parseResult,
+                    setPath!,
+                    [
+                        ("Player", playFabId),
+                        ("Keys", string.Join(" · ", keys)),
+                    ],
+                    cancellationToken,
+                    $"Delete {KeysToDelete(keys)} of player {playFabId}"))
+                {
+                    return 1;
+                }
+
+                return await RunDeleteAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption)!,
+                    playFabId,
                     visibility,
                     publisher,
-                    TrimValues(parseResult.GetValue(keyOption)),
+                    keys,
                     output, stdout, stderr,
-                    cancellationToken));
+                    cancellationToken);
+            });
         });
-
         return command.WithMetadata(new CommandMetadata(
             ApiPaths: SetPaths,
+            Details: "With a --player such as steam/<id>, pass --playfab-title-id on the command line.",
             Output: "The keys deleted, and the player's new data version. --output json writes DataVersion.",
             Terminal: TerminalView.Outcome(context => StatusRow.Outcome(
                 "Deleted",
@@ -434,6 +450,7 @@ internal static class PlayerDataCommandFactory
             Examples:
             [
                 new("Delete a player's level and legacyFlag keys", "xbox playfab player-data delete --playfab-id PLAYER123 --key level --key legacyFlag --playfab-title-id ABC123"),
+                new("Delete the level key of the player with a Steam ID", "xbox playfab player-data delete --player steam/76561190000000001 --key level --playfab-title-id ABC123"),
             ],
             Confirms: true));
     }

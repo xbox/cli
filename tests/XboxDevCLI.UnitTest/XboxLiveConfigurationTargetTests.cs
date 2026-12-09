@@ -10,7 +10,6 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -812,7 +811,7 @@ public sealed class XboxLiveConfigurationTargetTests : IDisposable
     [Fact]
     public async Task Save_AfterTheSharedConfigurationPrompt_LinesUpItsResultWithTheSteps()
     {
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
         var handler = new XboxPartnerHttpMessageHandler(
             Target(SharedConfigurationConflict()), Target(Operation("config", "save")));
         var prompt = new TerminalPrompt(

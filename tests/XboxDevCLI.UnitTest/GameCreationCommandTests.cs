@@ -788,7 +788,7 @@ public class GameCreationCommandTests
         Assert.Empty(result.Stdout);
         Assert.Empty(handler.Requests);
         Assert.Contains($"The request wasn't sent{NoGameCreated}", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("No cached authentication token.", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("Not signed in. Run 'xbox auth login' first.", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not resubmit", result.Stderr, StringComparison.Ordinal);
         StepRowText.AssertFailed(result.Stderr, "Submit");
     }

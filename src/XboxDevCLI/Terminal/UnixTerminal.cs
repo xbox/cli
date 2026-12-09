@@ -104,11 +104,6 @@ internal sealed class UnixTerminal : IRawTerminal
         }
     }
 
-    private sealed class Restore(Action restore) : IDisposable
-    {
-        public void Dispose() => restore();
-    }
-
 #pragma warning disable SYSLIB1054 // DllImport keeps this free of unsafe code.
     [DllImport("libc", SetLastError = true)]
     private static extern int tcgetattr(int fd, byte[] termios);

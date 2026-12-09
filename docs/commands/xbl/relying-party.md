@@ -11,8 +11,8 @@ When a game asks for a token for a URL that its title's single sign-on endpoints
 party, XBOX services issue a token for that relying party. `xbox xbl relying-party` lists, gets,
 creates, and saves the relying parties of a seller account. Reading them needs the Partner Center
 **Relying parties** Read permission, and creating or saving them needs **Relying parties** Write.
-`create` without `--business-partner-id` also reads the account's business partners, which needs
-**Relying parties** Read or **Business partners** Read.
+`create` without `--business-partner`, or with a business partner's name, also reads the account's
+business partners, which needs **Relying parties** Read or **Business partners** Read.
 
 Like every `xbl` command, these commands are Experimental: their options and output might change
 or be removed. See [Experimental commands](../../cli-command-lifecycle.md).
@@ -52,7 +52,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -subj "/CN=api.nodpublisher
 | --- | --- | --- | --- |
 | `<name>` | `get`, `create`, `save` | Yes | The relying party's name, such as `rp://api.nodpublishers.com/`. `rp://` and the trailing `/` are optional. For `create`, a host name such as `api.nodpublishers.com`, which becomes `rp://api.nodpublishers.com/`. It doesn't have to be your service's address. |
 | `--certificate-file <path>` | `create`, `save` | For `create` | The public certificate that its tokens are encrypted to. On `save`, it replaces the current one. |
-| `--business-partner-id <id>` | `create` | When the account has more than one business partner, unless you choose at the prompt | The [business partner](business-partner.md) that owns it. See [Choose its business partner](#choose-its-business-partner). |
+| `--business-partner <id-or-name>` | `create` | When the account has more than one business partner, unless you choose at the prompt | The [business partner](business-partner.md) that owns it, by its ID or name. See [Choose its business partner](#choose-its-business-partner). |
 | `--lifetime-hours <hours>` | `create`, `save` | No | How long its tokens last, from 1 to 720 hours. `create` defaults to 16, as Partner Center does. |
 | `--jku-enabled <true\|false>` | `create`, `save` | No | Whether its tokens carry a `jku` header, the address of the keys XBOX services sign them with, so your service follows key changes. `create` defaults to `true`, as Partner Center does. Partner Center strongly recommends it; otherwise your service must update the token signing certificate by hand. |
 | `--claim <name\|uri>` | `create` | No | A claim its tokens carry, by short name or claim type URI. Repeat for more. Without it, the relying party gets its business partner type's default claims. See [Claims](#claims). |
@@ -66,18 +66,20 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 730 -subj "/CN=api.nodpublisher
 
 ### Choose its business partner
 
-Without `--business-partner-id`, `create` reads the account's business partners:
+Without `--business-partner`, `create` reads the account's business partners:
 
 | The account has | `create` |
 | --- | --- |
 | None | Lets XBOX services create the account's default business partner to own it. |
 | One | Uses it, and names it when it asks you to confirm. |
 | More than one, at a terminal without `--confirm` or `--no-input` | Lists them, numbered, and asks which owns it, then names it when it asks you to confirm. Press Enter without a number to cancel. |
-| More than one, with `--confirm` or [`--no-input`](../../commands.md#prompts), or without a terminal | Fails, creates nothing, and lists their names and IDs. Run it again with `--business-partner-id`. |
+| More than one, with `--confirm` or [`--no-input`](../../commands.md#prompts), or without a terminal | Fails, creates nothing, and lists their names and IDs. Run it again with `--business-partner`. |
 
-`--business-partner-id` takes the ID that `business-partner list` shows, including the default
-business partner's. With it, `create` doesn't read the business partners, and names the business
-partner by its ID when it asks you to confirm.
+`--business-partner` takes a business partner's ID or name, as `business-partner list` shows it,
+and `create` names that business partner when it asks you to confirm. An ID is used without reading
+the business partners. A name must match exactly one of them, as
+[Name a business partner](business-partner.md#name-a-business-partner) describes. The default
+business partner often has no name, so pass its ID.
 
 ### Claims
 
@@ -154,7 +156,7 @@ xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --
 Create it for a business partner that [`business-partner list`](business-partner.md) shows, without asking:
 
 ```bash
-xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --business-partner-id 11111111-2222-3333-4444-555555555555 --seller-id 1234567 --confirm
+xbox xbl relying-party create api.nodpublishers.com --certificate-file rp.cer --business-partner "Nod Arena services" --seller-id 1234567 --confirm
 ```
 
 Change its tokens' lifetime to 4 hours:
@@ -244,12 +246,12 @@ describes. These are the ones you're most likely to see:
 | `code` | Cause |
 | --- | --- |
 | `relying_party_not_found` | The account has no relying party with that name. `list` shows their names. |
-| `relying_party_exists` | `create` of a name the account already has. Change its settings with `save`. If its settings were never saved, run `create` again with the business partner that the error's detail names as `--business-partner-id`. |
+| `relying_party_exists` | `create` of a name the account already has. Change its settings with `save`. If its settings were never saved, run `create` again with the business partner that the error's detail names as `--business-partner`. |
 | `relying_party_name_taken` | Another account has the name. Names are unique across XBOX services, so choose another. |
 | `relying_party_settings_not_saved` | `create` registered the name, but its settings weren't saved, so XBOX services don't issue its tokens. Fix what the error's detail or validation messages name, then run `create` again with the same name and business partner. |
-| `business_partner_not_found` | `--business-partner-id` names none of the account's business partners. [`business-partner list`](business-partner.md) lists them. |
+| `business_partner_not_found` | `--business-partner` is an ID that none of the account's business partners has. [`business-partner list`](business-partner.md) lists them. |
 | `validation_failed` | XBOX services refused the settings, such as a claim the business partner's type doesn't allow. The error lists each message, in a `Check` row or under `validation`. |
 | `xbox_access_denied` | You don't have the Partner Center **Relying parties** Read permission, which `list` and `get` need. |
-| `xbox_permission_denied` | You don't have the Partner Center **Relying parties** Write permission, which `create` and `save` need, or, for `create` without `--business-partner-id`, **Relying parties** Read or **Business partners** Read, which reading the business partners needs. |
+| `xbox_permission_denied` | You don't have the Partner Center **Relying parties** Write permission, which `create` and `save` need, or, for `create` without `--business-partner` or with a business partner's name, **Relying parties** Read or **Business partners** Read, which reading the business partners needs. |
 
 A `save` also fails with HTTP 409 when the relying party kept changing while it ran. Run it again.

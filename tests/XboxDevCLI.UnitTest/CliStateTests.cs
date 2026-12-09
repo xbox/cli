@@ -10,7 +10,14 @@ namespace XboxDevCLI.UnitTest;
 public class CliStateTests
 {
     [Fact]
-    public void GetDefaultDirectory_UsesADataFolderThatDoesNotExistYet()
+    public void Tests_UseTheRunsOwnStateDirectory_NotTheUsers()
+    {
+        Assert.Equal(TestEnvironment.StateDirectory, CliState.GetDefaultDirectory());
+        Assert.NotEqual(CliState.GetUserDirectory(), CliState.GetDefaultDirectory());
+    }
+
+    [Fact]
+    public void GetUserDirectory_UsesADataFolderThatDoesNotExistYet()
     {
         // The data folder comes from XDG_DATA_HOME only on Linux, where CI runs.
         if (!OperatingSystem.IsLinux())
@@ -24,7 +31,7 @@ public class CliStateTests
         {
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", dataFolder);
 
-            Assert.Equal(Path.Combine(dataFolder, "XboxDevCLI"), CliState.GetDefaultDirectory());
+            Assert.Equal(Path.Combine(dataFolder, "XboxDevCLI"), CliState.GetUserDirectory());
         }
         finally
         {
@@ -33,6 +40,9 @@ public class CliStateTests
     }
 }
 
-/// <summary>Tests in this collection change the environment variables that locate the CLI's state.</summary>
+/// <summary>
+/// Tests in this collection change where the CLI's state is, or how its token cache is registered,
+/// for the whole process.
+/// </summary>
 [CollectionDefinition(nameof(CliStateEnvironmentCollection), DisableParallelization = true)]
 public class CliStateEnvironmentCollection;

@@ -7,39 +7,32 @@ using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
 using XboxDevCLI.Telemetry;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class PlayFabFileCommandTests
 {
-    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
-    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
-
-    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
-
     [Fact]
     public async Task RunListAsync_Terminal_ShowsEachFilesNameSizeAndTime_OrThatThereAreNone()
     {
         const string Files = """
             {"code":200,"status":"OK","data":{"Metadata":{"save.json":{"FileName":"save.json","Size":2048,"LastModified":"2026-12-04T14:30:00Z","DownloadUrl":"https://nodpublishers.blob.core.windows.net/d"}}}}
             """;
-        using var _ = TerminalStream.Simulate(TerminalAt100);
-        var output = TerminalOptions("playfab", "file", "list", "--entity-id", "E1", "--entity-type", "title");
+        using var _ = TestEnvironment.SimulateTerminal();
+        var output = TestEnvironment.TerminalOptions("playfab", "file", "list", "--entity-id", "E1", "--entity-type", "title");
 
         using var client = PlayFabTestClient.Create(new MockHttpMessageHandler(Ok(Files)));
         var stdout = new StringWriter();
         Assert.Equal(0, await FileCommandFactory.RunListAsync(client, "E1", "title", output, stdout, new StringWriter(), CancellationToken.None));
         Assert.Equal(
-            Lines("NAME       SIZE        MODIFIED", "save.json  2048 bytes  Dec 4, 2026 14:30 UTC", "", "1 file"),
+            StepRowText.Lines("NAME       SIZE         MODIFIED", "save.json  2,048 bytes  Dec 4, 2026 14:30 UTC", "", "1 file"),
             stdout.ToString());
 
         using var empty = PlayFabTestClient.Create(new MockHttpMessageHandler(Ok("""{"code":200,"status":"OK","data":{}}""")));
         stdout = new StringWriter();
         Assert.Equal(0, await FileCommandFactory.RunListAsync(empty, "E1", "title", output, stdout, new StringWriter(), CancellationToken.None));
-        Assert.Equal(Lines("No files found."), stdout.ToString());
+        Assert.Equal(StepRowText.Lines("No files found."), stdout.ToString());
     }
 
     private const string ListCommand =
@@ -974,17 +967,34 @@ public class PlayFabFileCommandTests
             return Ok(string.Empty);
         });
 
-        await putStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            await putStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // After Ctrl-C, Main waits on this; a transfer still in flight must hold it.
-        var exitWait = ExitCleanup.Default.WaitAsync(TimeSpan.FromSeconds(30));
-        await Task.Delay(100);
-        Assert.False(exitWait.IsCompleted);
+            // After Ctrl-C, Main waits on this; a transfer still in flight must hold it. The put
+            // can start before RunUploadAsync gets to tracking it, so retry until it's tracked.
+            Task exitWait;
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            do
+            {
+                exitWait = ExitCleanup.Default.WaitAsync(TimeSpan.FromSeconds(30));
+                await Task.Delay(100);
+            }
+            while (exitWait.IsCompleted && DateTime.UtcNow < deadline);
 
-        releasePut.SetResult();
-        var run = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
-        await exitWait.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(0, run.Exit);
+            Assert.False(exitWait.IsCompleted, "The upload wasn't tracked in ExitCleanup.Default within 5 seconds of its transfer starting.");
+
+            releasePut.SetResult();
+            var run = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await exitWait.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(0, run.Exit);
+        }
+        finally
+        {
+            // Work left tracked in ExitCleanup.Default would make every later Program.Main call
+            // in this process wait ExitCleanup.MaxWait.
+            releasePut.TrySetResult();
+        }
     }
 
     [Theory]

@@ -166,6 +166,44 @@ public class TerminalBackgroundTests
     }
 
     [Fact]
+    public void AConsoleThatAlreadyInterpretsEscapesIsLeftAsItIs()
+    {
+        Assert.True(WindowsConsole.EnableEscapes(0x7, _ => throw new InvalidOperationException("The mode was set.")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AConsoleInterpretsEscapesOnlyWhenTurningOnVirtualTerminalProcessingSucceeds(bool succeeds)
+    {
+        uint? requested = null;
+
+        var interprets = WindowsConsole.EnableEscapes(0x3, mode =>
+        {
+            requested = mode;
+            return succeeds;
+        });
+
+        Assert.Equal(succeeds, interprets);
+        Assert.Equal(0x7u, requested);
+    }
+
+    [Fact]
+    public void AStreamThatIsntAConsoleInterpretsEscapes()
+    {
+        Assert.True(WindowsConsole.EnableEscapes(null, _ => throw new InvalidOperationException("The mode was set.")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARedirectedStreamInterpretsEscapes(bool stderr)
+    {
+        // The test host's stdout and stderr are redirected, so neither has a console mode to set.
+        Assert.True(WindowsConsole.InterpretsEscapes(stderr));
+    }
+
+    [Fact]
     public void TheLightLogoKeepsTheOrderOfTheDarkLogosShadesAndIsNeverWhite()
     {
         static double Luminance((int R, int G, int B) rgb) =>

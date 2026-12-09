@@ -22,7 +22,7 @@ internal static class XboxLiveTerminalViews
     internal static TerminalView ConfigurationSets { get; } = TerminalView.Collection(
         string.Empty,
         "configuration set",
-        new TerminalColumn("CONFIGURATION", set => ConfigurationName(String(set, "scope"), String(set, "sandbox")), 24),
+        new TerminalColumn("CONFIGURATION", set => ConfigurationName(TerminalValues.String(set, "scope"), TerminalValues.String(set, "sandbox")), 24),
         TerminalColumn.Of("DRAFT", "draft.version", 12),
         TerminalColumn.Of("PUBLISHED", "published.version", 12),
         TerminalColumn.Of("LAST PUBLISH", "lastPublish.status", 16),
@@ -109,7 +109,7 @@ internal static class XboxLiveTerminalViews
 
     /// <summary>The author's name, or their ID when the service has no name, such as for an XBOX service.</summary>
     private static Line HistoryAuthor(JsonElement entry) =>
-        (String(entry, "author.name") ?? String(entry, "author.id")) is { } author
+        (TerminalValues.String(entry, "author.name") ?? TerminalValues.String(entry, "author.id")) is { } author
             ? Line.Plain(author)
             : TerminalValues.Missing;
 
@@ -120,7 +120,7 @@ internal static class XboxLiveTerminalViews
             .. (TerminalValues.Read(entry, "documents") is { ValueKind: JsonValueKind.Array } documents
                 ? documents.EnumerateArray()
                 : [])
-                .Select(document => String(document, "description"))
+                .Select(document => TerminalValues.String(document, "description"))
                 .Where(description => !string.IsNullOrWhiteSpace(description))
                 .Select(description => Line.Plain(description)),
         ];
@@ -136,7 +136,7 @@ internal static class XboxLiveTerminalViews
         XboxLiveScope scope, string? sandbox, string view, ulong version, int files, string directory, string etagFile) =>
     [
         StatusRow.Downloaded(
-            FormattableString.Invariant($"{Capitalize(view)} version {version}"),
+            FormattableString.Invariant($"{TerminalValues.Capitalize(view)} version {version}"),
             TerminalValues.Count(files, "file")),
         StatusRow.Field("Configuration", ConfigurationName(XboxLiveConfigurationScopes.Name(scope), sandbox)),
         StatusRow.Field("Folder", directory),
@@ -158,7 +158,7 @@ internal static class XboxLiveTerminalViews
         StatusRow? configuration = null)
     {
         string name = ConfigurationName(XboxLiveConfigurationScopes.Name(scope), sandbox);
-        Line documents = Subject(TerminalValues.Count(files, "document"));
+        Line documents = TerminalValues.Count(files, "document").In(StyleNames.GridValueSubject);
         yield return failed
             ? StatusRow.Failed(validateOnly ? "Invalid" : "Not saved", documents, "Nothing was saved")
             : committed
@@ -183,7 +183,7 @@ internal static class XboxLiveTerminalViews
     internal static IEnumerable<StatusRow> Restored(
         XboxLiveRestoreResult result, string draft, bool failed, StatusRow? configuration = null)
     {
-        Line version = Subject(FormattableString.Invariant($"Version {result.Version}"));
+        Line version = Line.Plain(FormattableString.Invariant($"Version {result.Version}")).In(StyleNames.GridValueSubject);
         bool committed = !result.ValidateOnly && !failed && result.Result?.Committed == true;
         yield return result.Restored.Count == 0
             ? StatusRow.Outcome("Unchanged", version, "Nothing to restore")
@@ -227,7 +227,7 @@ internal static class XboxLiveTerminalViews
     {
         // The service can send a message that's only spaces, which says nothing.
         message = string.IsNullOrWhiteSpace(message) ? null : message.Trim();
-        Line subject = Subject(target);
+        Line subject = Line.Plain(target).In(StyleNames.GridValueSubject);
         bool published = !validateOnly && string.Equals(status, "Success", StringComparison.OrdinalIgnoreCase);
         yield return validateOnly
             ? StatusRow.Outcome("Validated", subject, "Not published")
@@ -290,8 +290,8 @@ internal static class XboxLiveTerminalViews
                 TerminalValues.Count(context.Payload.GetArrayLength(), "schema"),
                 context.Payload.EnumerateArray().Select(path => Path.GetDirectoryName(path.GetString())).FirstOrDefault())
             : StatusRow.Downloaded(
-                FormattableString.Invariant($"{String(context.Payload, "type")} version {TerminalValues.Text(context.Payload, "version").ToPlainText()}"),
-                String(context.Payload, "path")));
+                FormattableString.Invariant($"{TerminalValues.String(context.Payload, "type")} version {TerminalValues.Text(context.Payload, "version").ToPlainText()}"),
+                TerminalValues.String(context.Payload, "path")));
 
     // achievement-image
 
@@ -317,7 +317,7 @@ internal static class XboxLiveTerminalViews
     {
         if (assetId)
         {
-            yield return StatusRow.Field("Asset ID", Subject(TerminalValues.Text(image, "assetId")));
+            yield return StatusRow.Field("Asset ID", TerminalValues.Text(image, "assetId").In(StyleNames.GridValueSubject));
         }
 
         yield return StatusRow.Field("File", CdnFileName(image));
@@ -330,7 +330,7 @@ internal static class XboxLiveTerminalViews
     internal static TerminalView ImagesDownloaded { get; } = TerminalView.Outcome(
         context => StatusRow.Downloaded(TerminalValues.Count(Items(context.Payload).Count(), "image"), "with thumbnails"),
         context => Items(context.Payload).Select(download =>
-            StatusRow.Field(string.Empty, TerminalValues.Text(download, "assetId"), String(download, "destination"))));
+            StatusRow.Field(string.Empty, TerminalValues.Text(download, "assetId"), TerminalValues.String(download, "destination"))));
 
     // global-storage
 
@@ -364,13 +364,13 @@ internal static class XboxLiveTerminalViews
 
     /// <summary>A game's binding.</summary>
     internal static TerminalView Binding { get; } = TerminalView.Rows(context =>
-        [StatusRow.Field("Game", Subject(TerminalValues.Text(context.Payload, "storeId"))), .. BindingFields(context.Payload)]);
+        [StatusRow.Field("Game", TerminalValues.Text(context.Payload, "storeId").In(StyleNames.GridValueSubject)), .. BindingFields(context.Payload)]);
 
     /// <summary>How a bind ended, then the binding.</summary>
     internal static TerminalView Bound { get; } = TerminalView.Outcome(
-        context => BindingOutcome(context.Payload, String(context.Payload, "primaryTitleId") is { } primary
+        context => BindingOutcome(context.Payload, TerminalValues.String(context.Payload, "primaryTitleId") is { } primary
             ? StatusRow.Outcome("Bound", TerminalValues.Text(context.Payload, "storeId"), $"to {primary}")
-            : StatusRow.Failed("Not bound", Subject(TerminalValues.Text(context.Payload, "storeId")))),
+            : StatusRow.Failed("Not bound", TerminalValues.Text(context.Payload, "storeId").In(StyleNames.GridValueSubject))),
         context => BindingFields(context.Payload));
 
     /// <summary>
@@ -378,12 +378,12 @@ internal static class XboxLiveTerminalViews
     /// <c>--no-wait</c>, unless the unbind failed.
     /// </summary>
     internal static TerminalView Unbound { get; } = TerminalView.Outcome(
-        context => String(context.Payload, "primaryTitleId") is not { } primary
+        context => TerminalValues.String(context.Payload, "primaryTitleId") is not { } primary
             ? BindingOutcome(
                 context.Payload,
                 StatusRow.Outcome("Unbound", TerminalValues.Text(context.Payload, "storeId"), "Uses its own configuration"))
-            : string.Equals(String(context.Payload, "status"), "Failed", StringComparison.OrdinalIgnoreCase)
-                ? StatusRow.Failed("Failed", Subject(TerminalValues.Text(context.Payload, "storeId")), $"Still bound to {primary}")
+            : string.Equals(TerminalValues.String(context.Payload, "status"), "Failed", StringComparison.OrdinalIgnoreCase)
+                ? StatusRow.Failed("Failed", TerminalValues.Text(context.Payload, "storeId").In(StyleNames.GridValueSubject), $"Still bound to {primary}")
                 : BindingStarted(context.Payload),
         context => BindingFields(context.Payload));
 
@@ -391,10 +391,10 @@ internal static class XboxLiveTerminalViews
         StatusRow.Outcome("Started", TerminalValues.Text(binding, "storeId"), "Continues on the service");
 
     private static StatusRow BindingOutcome(JsonElement binding, StatusRow finished) =>
-        String(binding, "status")?.ToUpperInvariant() switch
+        TerminalValues.String(binding, "status")?.ToUpperInvariant() switch
         {
             "RUNNING" => BindingStarted(binding),
-            "FAILED" => StatusRow.Failed("Failed", Subject(TerminalValues.Text(binding, "storeId")), String(binding, "statusMessage")),
+            "FAILED" => StatusRow.Failed("Failed", TerminalValues.Text(binding, "storeId").In(StyleNames.GridValueSubject), TerminalValues.String(binding, "statusMessage")),
             _ => finished,
         };
 
@@ -403,7 +403,7 @@ internal static class XboxLiveTerminalViews
         StatusRow.Field("Title ID", TerminalValues.Text(binding, "titleId")),
         StatusRow.Field("Bound to", TerminalValues.Text(binding, "primaryTitleId")),
         StatusRow.Field("Bound with", TerminalValues.Text(binding, "boundStoreIds")),
-        StatusRow.Field("Status", TerminalValues.Text(binding, "status"), String(binding, "statusMessage")),
+        StatusRow.Field("Status", TerminalValues.Text(binding, "status"), TerminalValues.String(binding, "statusMessage")),
     ];
 
     // web-service
@@ -419,11 +419,11 @@ internal static class XboxLiveTerminalViews
 
     /// <summary>One web service.</summary>
     internal static TerminalView WebService { get; } = TerminalView.Rows(context =>
-        [StatusRow.Field("Name", Subject(TerminalValues.Text(context.Payload, "name"))), .. WebServiceFields(context.Payload)]);
+        [StatusRow.Field("Name", TerminalValues.Text(context.Payload, "name").In(StyleNames.GridValueSubject)), .. WebServiceFields(context.Payload)]);
 
     /// <summary>A web service a change created, updated, or deleted, named by <paramref name="change"/>.</summary>
     internal static TerminalView WebServiceChanged(string change) => TerminalView.Outcome(
-        context => StatusRow.Outcome(change, TerminalValues.Text(context.Payload, "name"), String(context.Payload, "webServiceId")),
+        context => StatusRow.Outcome(change, TerminalValues.Text(context.Payload, "name"), TerminalValues.String(context.Payload, "webServiceId")),
         context => WebServiceFields(context.Payload).Skip(1));
 
     private static IEnumerable<StatusRow> WebServiceFields(JsonElement service) =>
@@ -440,7 +440,7 @@ internal static class XboxLiveTerminalViews
         context =>
         [
             StatusRow.Field("Service ID", TerminalValues.Text(context.Payload, "webServiceId")),
-            StatusRow.Field("Sandbox", String(context.Payload, "sandbox") ?? "Every sandbox"),
+            StatusRow.Field("Sandbox", TerminalValues.String(context.Payload, "sandbox") ?? "Every sandbox"),
             StatusRow.Field("Thumbprint", TerminalValues.Text(context.Payload, "thumbprint")),
             StatusRow.Field("Expires", TerminalValues.Time(context.Payload, "notAfter")),
         ]);
@@ -454,12 +454,12 @@ internal static class XboxLiveTerminalViews
         "relying parties",
         TerminalColumn.Of("NAME", "name", 48),
         new TerminalColumn("LIFETIME", Lifetime, 10),
-        new TerminalColumn("CERTIFICATE EXPIRES", party => Date(party, "encryptionCertificate.notAfter"), 19),
+        new TerminalColumn("CERTIFICATE EXPIRES", party => TerminalValues.Date(party, "encryptionCertificate.notAfter"), 19),
         TerminalColumn.Of("BUSINESS PARTNER", "businessPartnerId", 36));
 
     /// <summary>One relying party.</summary>
     internal static TerminalView RelyingParty { get; } = TerminalView.Rows(context =>
-        [StatusRow.Field("Name", Subject(TerminalValues.Text(context.Payload, "name"))), .. RelyingPartyFields(context.Payload)]);
+        [StatusRow.Field("Name", TerminalValues.Text(context.Payload, "name").In(StyleNames.GridValueSubject)), .. RelyingPartyFields(context.Payload)]);
 
     /// <summary>A relying party a change created or saved, named by <paramref name="change"/>.</summary>
     internal static TerminalView RelyingPartyChanged(string change) => TerminalView.Outcome(
@@ -475,9 +475,9 @@ internal static class XboxLiveTerminalViews
             TerminalValues.Text(party, "encryptionType"),
             Line.Join(
             [
-                String(party, "encryptionCertificate.subject") is { } subject ? Line.Plain(subject) : null,
+                TerminalValues.String(party, "encryptionCertificate.subject") is { } subject ? Line.Plain(subject) : null,
                 TerminalValues.Read(party, "encryptionCertificate.notAfter") is { ValueKind: JsonValueKind.String }
-                    ? Line.Plain("expires ").Then(Date(party, "encryptionCertificate.notAfter"))
+                    ? Line.Plain("expires ").Then(TerminalValues.Date(party, "encryptionCertificate.notAfter"))
                     : null,
             ])),
         StatusRow.Field("JKU", TerminalValues.Text(party, "jkuEnabled")),
@@ -514,7 +514,7 @@ internal static class XboxLiveTerminalViews
 
     /// <summary>One business partner.</summary>
     internal static TerminalView BusinessPartner { get; } = TerminalView.Rows(context =>
-        [StatusRow.Field("Name", Subject(PartnerName(context.Payload))), .. BusinessPartnerFields(context.Payload)]);
+        [StatusRow.Field("Name", PartnerName(context.Payload).In(StyleNames.GridValueSubject)), .. BusinessPartnerFields(context.Payload)]);
 
     /// <summary>A business partner a change created or saved, named by <paramref name="change"/>.</summary>
     internal static TerminalView BusinessPartnerChanged(string change) => TerminalView.Outcome(
@@ -540,8 +540,6 @@ internal static class XboxLiveTerminalViews
     /// <summary>A byte count, as in <c>12,345 bytes</c>.</summary>
     internal static Line Bytes(long bytes) =>
         Line.Plain(string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} {(bytes == 1 ? "byte" : "bytes")}"));
-
-    private static Line Subject(Line value) => value.In(StyleNames.GridValueSubject);
 
     private static Line Version(XboxLiveConfigurationVersion? version, string never) =>
         version?.Version is { } number
@@ -581,14 +579,11 @@ internal static class XboxLiveTerminalViews
     private static Line Names(IReadOnlyList<string> names) =>
         names.Count == 0 ? TerminalValues.Missing : Line.Join(names.Select(name => (Line?)name));
 
-    private static string Capitalize(string text) =>
-        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
-
     private static IEnumerable<JsonElement> Items(JsonElement payload) =>
         payload.ValueKind == JsonValueKind.Array ? payload.EnumerateArray() : [payload];
 
     private static Line CdnFileName(JsonElement image) =>
-        AchievementImageCdnFileName.FromUrl(String(image, "cdnUrl")) is { } name ? Line.Plain(name) : TerminalValues.Missing;
+        AchievementImageCdnFileName.FromUrl(TerminalValues.String(image, "cdnUrl")) is { } name ? Line.Plain(name) : TerminalValues.Missing;
 
     private static Line ImageSize(JsonElement image) =>
         Long(image, "widthInPixels") is { } width && Long(image, "heightInPixels") is { } height
@@ -599,7 +594,7 @@ internal static class XboxLiveTerminalViews
         Long(party, "lifetimeInHours") is { } hours ? TerminalValues.Count((int)hours, "hour") : TerminalValues.Missing;
 
     private static Line PartnerName(JsonElement partner) =>
-        String(partner, "name") is { Length: > 0 } name
+        TerminalValues.String(partner, "name") is { Length: > 0 } name
             ? Line.Plain(name)
             : TerminalValues.Read(partner, "isDefault") is { ValueKind: JsonValueKind.True }
                 ? Line.Styled("(default)", StyleNames.GridDetail)
@@ -607,15 +602,6 @@ internal static class XboxLiveTerminalViews
 
     private static Line Link(JsonElement element, string path) =>
         TerminalValues.Read(element, path) is { ValueKind: JsonValueKind.String } value ? TerminalValues.Link(value) : TerminalValues.Missing;
-
-    private static Line Date(JsonElement element, string path) =>
-        String(element, path) is { } text
-            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
-                ? Line.Plain(date.UtcDateTime.ToString("MMM d, yyyy", CultureInfo.InvariantCulture))
-                : TerminalValues.Missing;
-
-    private static string? String(JsonElement element, string path) =>
-        TerminalValues.Read(element, path) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     private static long? Long(JsonElement element, string path) =>
         TerminalValues.Read(element, path) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out long number)

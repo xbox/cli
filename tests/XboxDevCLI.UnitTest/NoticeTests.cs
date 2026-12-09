@@ -19,7 +19,7 @@ public sealed partial class NoticeTests
     public void NoticeListsEveryShippedPackageAtItsVersion()
     {
         var shipped = ShippedPackages();
-        var notice = File.ReadAllText(Path.Combine(RepositoryRoot(), "NOTICE.md"));
+        var notice = File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot(), "NOTICE.md"));
         var listed = ComponentRow().Matches(notice)
             .ToDictionary(match => match.Groups["name"].Value, match => match.Groups["version"].Value);
 
@@ -62,18 +62,6 @@ public sealed partial class NoticeTests
 
         Assert.NotEmpty(packages);
         return packages;
-    }
-
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "XboxDevCLI.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
-        return directory!.FullName;
     }
 
     // A components table row for a package: a NuGet ID, then a version starting with a digit. The

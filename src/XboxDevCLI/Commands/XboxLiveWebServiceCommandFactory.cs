@@ -129,14 +129,9 @@ internal static partial class XboxLiveWebServiceCommandFactory
         {
             Description = "Let it publish app channels to consoles, as a media provider.",
         };
-        var businessPartner = new Option<string?>("--business-partner-id")
-        {
-            HelpName = "id",
-            Description = "The business partner the web service acts for, from 'xbox xbl business-partner list'. "
-                + "Can't be changed later. Default: the seller's default business partner.",
-        };
-        businessPartner.Validators.Add(ValidateGuid(id =>
-            $"Invalid --business-partner-id '{id}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));
+        var businessPartner = BusinessPartnerLookup.CreateOption(
+            "Business partner it acts for, by ID or name. Can't be changed later. Default: the seller's default "
+            + "business partner.");
         var command = new Command("create", "Create a web service");
         seller.AddTo(command);
         command.Options.Add(name);
@@ -144,12 +139,24 @@ internal static partial class XboxLiveWebServiceCommandFactory
         command.Options.Add(appChannels);
         command.Options.Add(businessPartner);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, (client, sellerId) =>
+            RunAsync(result, seller, async (client, sellerId) =>
             {
                 string serviceName = result.GetRequiredValue(name);
                 string shown = XboxPartnerCommandSupport.ForTerminal(serviceName);
-                Guid? businessPartnerId = result.GetValue(businessPartner) is { } id ? Guid.Parse(id) : null;
-                return ChangeAsync(
+                Guid? businessPartnerId = null;
+                if (result.GetValue(businessPartner) is { } requested)
+                {
+                    if (await BusinessPartnerLookup.FindAsync(client, result, sellerId, requested, cancellationToken)
+                        is not { } target)
+                    {
+                        return 1;
+                    }
+
+                    BusinessPartnerLookup.WriteFound(target);
+                    businessPartnerId = target.Id;
+                }
+
+                return await ChangeAsync(
                     result,
                     new Change(
                         $"Creating web service '{shown}'",
@@ -172,7 +179,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
             }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.RemoteMutation,
-            Details: "Creates it for the business partner --business-partner-id names, or the seller's default "
+            Details: "Creates it for the business partner --business-partner names, or the seller's default "
                 + "business partner. Its business partner can't be changed later.",
             Output: "The web service it created, with its ID, then its business partner and access. --output json "
                 + "writes the new web service as web-service get does.",
@@ -180,7 +187,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
             [
                 new("Create a web service", "xbox xbl web-service create --name \"Nod Arena matchmaker\" --seller-id 1234567"),
                 new("Create one that can read the seller's game telemetry", "xbox xbl web-service create --name stats.nodpublishers.com --telemetry-access --seller-id 1234567"),
-                new("Create one for another business partner", "xbox xbl web-service create --name \"Nod Arena matchmaker\" --business-partner-id 11111111-2222-3333-4444-555555555555 --seller-id 1234567"),
+                new("Create one for another business partner", "xbox xbl web-service create --name \"Nod Arena matchmaker\" --business-partner \"Nod Arena services\" --seller-id 1234567"),
             ],
             ExitCodes:
             [

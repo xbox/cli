@@ -52,7 +52,7 @@ internal sealed record TerminalColumn(string Header, Func<JsonElement, Line> Rea
 {
     /// <summary>A column showing the field at <paramref name="property"/>, a dotted path.</summary>
     internal static TerminalColumn Of(string header, string property, int maximumWidth = 40) =>
-        new(header, record => TerminalValues.Read(record, property) is { } value ? TerminalValues.Text(value) : TerminalValues.Missing, maximumWidth);
+        new(header, record => TerminalValues.Text(record, property), maximumWidth);
 }
 
 /// <summary>
@@ -163,17 +163,14 @@ internal abstract record TerminalView
         internal override IRenderable Render(TerminalContext context, bool unicode)
         {
             var rows = TableFormatter.ExtractRows(context.Payload, View, out var expandedItems);
-            return (ToList(rows) with { Count = View.Expand is null ? null : expandedItems }).ToRenderable(unicode);
-        }
-
-        /// <summary>The list for rows already read, such as from a gateway's bare JSON array.</summary>
-        internal ListView ToList(IReadOnlyList<string[]> rows) =>
-            new(
+            return new ListView(
                 [.. View.Columns.Select(column => new ListColumn(column.Header, column.MaximumWidth))],
                 [.. rows.Select(row => (IReadOnlyList<Line>)
                     [.. row.Select(cell => TableFormatter.IsMissing(cell) ? TerminalValues.Missing : Line.Styled(cell, StyleNames.TableCell))])],
                 Noun,
-                Plural);
+                Plural,
+                View.Expand is null ? null : expandedItems).ToRenderable(unicode);
+        }
     }
 
     internal sealed record CollectionView(
@@ -271,6 +268,20 @@ internal static class TerminalValues
     internal static Line Time(JsonElement element, string path) =>
         Read(element, path) is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } value ? Time(value) : Missing;
 
+    /// <summary>The date at <paramref name="path"/> in UTC, as in <c>Dec 4, 2026</c>, or <see cref="Missing"/> when there's no date there.</summary>
+    internal static Line Date(JsonElement element, string path) =>
+        TryParseUtc(String(element, path), out var date)
+            ? Line.Plain(date.ToString("MMM d, yyyy", CultureInfo.InvariantCulture))
+            : Missing;
+
+    /// <summary>The string at <paramref name="path"/>, or <c>null</c> when it's missing or isn't a string.</summary>
+    internal static string? String(JsonElement element, string path) =>
+        Read(element, path) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    /// <summary>The number at <paramref name="path"/> as the response writes it, or <c>-</c>.</summary>
+    internal static string Number(JsonElement element, string path) =>
+        Read(element, path) is { ValueKind: JsonValueKind.Number } value ? value.GetRawText() : "-";
+
     /// <summary>
     /// A value as text: a scalar as itself, a list of scalars joined with dots, and a list or
     /// object of records as how many it holds.
@@ -361,6 +372,10 @@ internal static class TerminalValues
 
     /// <summary>A link, in the link style.</summary>
     internal static Line Link(JsonElement value) => Text(value).In(StyleNames.Link);
+
+    /// <summary><paramref name="text"/> with its first letter in upper case.</summary>
+    internal static string Capitalize(string text) =>
+        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     private static bool IsScalar(JsonElement value) =>
         value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array);

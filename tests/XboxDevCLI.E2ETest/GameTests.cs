@@ -24,9 +24,20 @@ public class GameTests
     public async Task Get_ByTitleId_ReturnsTheGame() =>
         CheckIsTheGame(await Cli.RunForSellerAsync("game", "get", Settings.TitleId));
 
+    // Other games' names on the seller can contain the keyword too, and Partner Center can't delete a game, so this
+    // finds the game among the matches.
     [LiveFact]
-    public async Task Get_ByKeyword_ReturnsTheGame() =>
-        CheckIsTheGame(await Cli.RunForSellerAsync("game", "get", "--keyword", Settings.GameKeyword));
+    public async Task Get_ByKeyword_ReturnsTheGame()
+    {
+        CliResult result = await Cli.RunForSellerAsync("game", "get", "--keyword", Settings.GameKeyword);
+
+        JsonElement[] games = result.Json().Items("games");
+        result.Check(
+            games.All(game =>
+                game.Text("name")?.Contains(Settings.GameKeyword, StringComparison.OrdinalIgnoreCase) == true),
+            $"Expected every game's name to contain {Settings.GameKeyword}, ignoring case.");
+        CheckIsTheGame(result, [.. games.Where(game => game.Is("storeId", Settings.StoreId))]);
+    }
 
     [LiveFact]
     public async Task Get_ByStoreId_ShowsTheGameInATable()

@@ -8,8 +8,6 @@ using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
-// LoginAsync registers the real token cache, which warns on stderr when Linux has no keyring.
-[Collection("ConsoleRedirect")]
 public class AuthenticationServiceLoginTests
 {
     [Fact]

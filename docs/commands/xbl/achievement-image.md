@@ -6,12 +6,13 @@ description: Upload, get, list, and download XBOX achievement images.
 # Achievement images
 
 `xbox xbl achievement-image` uploads PNG images for a title's achievements and reads back the
-images registered for it. `--scid` takes the title's service configuration identifier (SCID).
+images registered for it. Each command takes the title's service configuration identifier (SCID)
+with `--scid`, or its XBOX title ID with `--title-id`.
 `upload` returns an `iconImageId` to put in the title's achievement configuration.
 
 | Command | Effect |
 | --- | --- |
-| `achievement-image upload` | Upload a new image and register it for the SCID. |
+| `achievement-image upload` | Upload a new image and register it for the title. |
 | `achievement-image get` | Look up one registered image. |
 | `achievement-image list` | List the images registered for a title. |
 | `achievement-image download` | Save full images and thumbnails under `--dest`. |
@@ -20,24 +21,28 @@ images registered for it. `--scid` takes the title's service configuration ident
 
 | Option | Command | Required | Description |
 | --- | --- | --- | --- |
-| `--scid <guid>` | all | For `upload`; for the others, this or `--title-id` | SCID of the XBOX title. |
-| `--title-id <id>` | `get`, `list`, `download` | Or `--scid` | XBOX title ID, such as `1234ABCD`. See [Title targeting](../xbl.md#title-targeting). |
+| `--scid <guid>` | all | This or `--title-id` | SCID of the XBOX title. |
+| `--title-id <id>` | all | Or `--scid` | XBOX title ID, such as `1234ABCD`. See [Title targeting](../xbl.md#title-targeting). |
 | `--seller-id <id>` | all | No | Partner Center seller ID. Defaults as [Context](../context.md) describes, then to your only seller. |
 | `--file <path>` | `upload` | Yes | Local `.png` file, exactly **1920 × 1080 pixels** and at most **20 MiB**. |
+| `--allow-shared-configuration` | `upload` | No | Upload by `--title-id` to configuration other titles are bound to, without asking. See [Title targeting](../xbl.md#title-targeting). |
 | `--asset-id <guid>` | `get`, `download` | For `get`; one of `--asset-id` or `--all` for `download` | Asset ID returned by `upload` or found with `list`. |
 | `--all` | `download` | Alternative to `--asset-id` | Download every image registered for the title. |
 | `--dest <directory>` | `download` | Yes | Save each image and its thumbnail in a subfolder named for its asset ID. |
 | `--output <format>` | all | No | `terminal` (default), `table`, `json`, or `json-compact`. |
 
-Without `--scid` or `--title-id`, `get`, `list`, and `download` use the title set as
-[Context](../context.md) describes. `upload` takes only `--scid`, so you name the configuration
-it adds the image to. A title bound to another title shares that title's configuration, images
-included. To find a title's SCID, run `xbox xbl config status --scope title --title-id 1234ABCD`,
-and use its `scid` field.
+Without `--scid` or `--title-id`, the commands use the title set as [Context](../context.md)
+describes.
 
 ## Examples
 
-Upload an image:
+Upload an image for a title:
+
+```bash
+xbox xbl achievement-image upload --title-id 1234ABCD --seller-id 1234567 --file achievement-1920x1080.png
+```
+
+Upload an image by SCID:
 
 ```bash
 xbox xbl achievement-image upload --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --seller-id 1234567 --file achievement-1920x1080.png
@@ -109,5 +114,6 @@ To inspect the full image and thumbnail, download them:
 xbox xbl achievement-image download --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --asset-id 11111111-2222-3333-4444-555555555555 --dest achievement-images
 ```
 
-`upload` doesn't ask before it registers an image, and `--confirm` doesn't apply to it. See
+`upload` doesn't ask before it registers an image, except by `--title-id` to configuration other
+titles are bound to, and `--confirm` doesn't apply to it. See
 [Safety and destructive operations](../../safety.md).

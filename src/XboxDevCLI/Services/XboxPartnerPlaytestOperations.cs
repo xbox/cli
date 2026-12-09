@@ -265,7 +265,7 @@ internal sealed partial class XboxPartnerClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sellerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(storeId);
-        return $"xboxpartner/v1/games/{Uri.EscapeDataString(storeId)}/playtests";
+        return $"xboxpartner/v2/games/{Uri.EscapeDataString(storeId)}/playtests";
     }
 
     // The gateway reads the seller from the query on these routes, and only as a number.

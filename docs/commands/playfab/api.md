@@ -39,8 +39,8 @@ without validating it.
 
 ```bash
 xbox playfab api /Catalog/GetCatalogConfig --playfab-title-id ABC123
-xbox playfab api /Match/ListMatchmakingQueues --data-only --output json-compact --playfab-title-id ABC123
-xbox playfab api /Catalog/SearchItems --body-file search.json --playfab-title-id ABC123
+xbox playfab api /Leaderboard/ListLeaderboardDefinitions --data-only --output json-compact --playfab-title-id ABC123
+xbox playfab api /Leaderboard/GetLeaderboardDefinition --body-file leaderboard.json --playfab-title-id ABC123
 ```
 
 ### Read the request body from stdin
@@ -94,3 +94,8 @@ writes the error to stderr and exits with code `1`; see
 [Error responses](../../playfab-api.md#error-responses).
 
 `playfab api` doesn't accept `--output table`.
+
+Responses can contain credentials, including passwords, connection strings, and
+pre-authenticated URLs. See the
+[PlayFab REST API reference](https://learn.microsoft.com/rest/api/playfab/) for the
+operation's response fields and credential validity.

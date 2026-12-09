@@ -2,9 +2,11 @@
 // Licensed under the MIT License.
 
 using System.CommandLine;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Services;
+using XboxDevCLI.Terminal;
 
 namespace XboxDevCLI.Commands;
 
@@ -63,6 +65,11 @@ internal static class SellerCommandFactory
                 : clientFactory(configuration);
             var result = await client.GetSellersAsync(baseUrl, cancellationToken);
             XboxPartnerCommandSupport.WriteSellerOutput(result.ResponseBody, parseResult);
+            if (HasNoSellers(result.ResponseBody))
+            {
+                ErrorWriter.WriteRows(XboxPartnerCommandSupport.NoSellerRows(failed: false), Console.Error);
+            }
+
             return 0;
         }
         catch (XboxPartnerApiException exception)
@@ -77,5 +84,14 @@ internal static class SellerCommandFactory
             return XboxPartnerCommandSupport.WriteLocalError(
                 new TimeoutException("The request timed out.", exception));
         }
+    }
+
+    private static bool HasNoSellers(string responseBody)
+    {
+        using var document = JsonDocument.Parse(responseBody);
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty("sellers", out var sellers)
+            && sellers.ValueKind == JsonValueKind.Array
+            && sellers.GetArrayLength() == 0;
     }
 }

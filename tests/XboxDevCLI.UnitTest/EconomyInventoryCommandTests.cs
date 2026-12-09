@@ -5,6 +5,7 @@ using System.CommandLine;
 using System.Net;
 using System.Text.Json;
 using XboxDevCLI.PlayFab.Commands;
+using XboxDevCLI.PlayFab.Generated.Economy;
 using XboxDevCLI.Output;
 using Xunit;
 
@@ -348,9 +349,9 @@ public class EconomyInventoryCommandTests
         var json = """[{"Add":{"Item":{"Id":"sword"},"Amount":1}},{"Subtract":{"Item":{"Id":"gold"},"Amount":5}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, "coll1", json, null, "idem2",
+            client, Player, "coll1", Operations(json), "idem2",
             OutputOptions.Json, new StringWriter(), new StringWriter(),
-            CancellationToken.None);
+            CancellationToken.None, confirmed: false);
 
         Assert.Equal(0, exit);
         Assert.Contains(EconomyCommandFactory.ExecuteInventoryOperationsPath, handler.LastRequestUri);
@@ -362,25 +363,17 @@ public class EconomyInventoryCommandTests
     }
 
     [Fact]
-    public async Task RunOpsAsync_OperationsFile_ReadsAndSendsBatch()
+    public async Task ReadOperationsAsync_OperationsFile_ReadsTheBatch()
     {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
-
         // Write to the process working directory and delete it in the finally below, so no file
         // is left behind wherever the test host happens to run.
         var path = Path.Combine(Directory.GetCurrentDirectory(), $"ops-{Guid.NewGuid():N}.json");
         await File.WriteAllTextAsync(path, """[{"Add":{"Item":{"Id":"sword"},"Amount":1}}]""");
         try
         {
-            var exit = await EconomyCommandFactory.RunOpsAsync(
-                client, Player, null, null, path, null,
-                OutputOptions.Json, new StringWriter(), new StringWriter(),
-                CancellationToken.None);
+            var operations = await EconomyCommandFactory.ReadOperationsAsync(null, path, new StringWriter(), CancellationToken.None);
 
-            Assert.Equal(0, exit);
-            using var doc = JsonDocument.Parse(handler.LastRequestBody!);
-            Assert.Equal(1, doc.RootElement.GetProperty("Operations").GetArrayLength());
+            Assert.Single(operations!);
         }
         finally
         {
@@ -389,54 +382,37 @@ public class EconomyInventoryCommandTests
     }
 
     [Fact]
-    public async Task RunOpsAsync_BothSources_ReturnsOneWithoutCalling()
+    public async Task ReadOperationsAsync_BothSources_ReturnsNull()
     {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
 
-        var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, "[{\"Add\":{}}]", "some-file.json", null,
-            OutputOptions.Json, new StringWriter(), stderr,
-            CancellationToken.None);
+        var operations = await EconomyCommandFactory.ReadOperationsAsync(
+            "[{\"Add\":{}}]", "some-file.json", stderr, CancellationToken.None);
 
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
+        Assert.Null(operations);
         Assert.Contains("exactly one", stderr.ToString());
     }
 
     [Fact]
-    public async Task RunOpsAsync_MalformedInlineJson_ReturnsOneWithoutCalling()
+    public async Task ReadOperationsAsync_MalformedInlineJson_ReturnsNull()
     {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
 
-        var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, "[{bad}]", null, null,
-            OutputOptions.Json, new StringWriter(), stderr,
-            CancellationToken.None);
+        var operations = await EconomyCommandFactory.ReadOperationsAsync("[{bad}]", null, stderr, CancellationToken.None);
 
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
+        Assert.Null(operations);
         Assert.Contains("--operations", stderr.ToString());
     }
 
     [Fact]
-    public async Task RunOpsAsync_MissingFile_ReturnsOneWithoutCalling()
+    public async Task ReadOperationsAsync_MissingFile_ReturnsNull()
     {
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
         var stderr = new StringWriter();
         var missing = Path.Combine(Directory.GetCurrentDirectory(), $"missing-{Guid.NewGuid():N}.json");
 
-        var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, null, missing, null,
-            OutputOptions.Json, new StringWriter(), stderr,
-            CancellationToken.None);
+        var operations = await EconomyCommandFactory.ReadOperationsAsync(null, missing, stderr, CancellationToken.None);
 
-        Assert.Equal(1, exit);
-        Assert.Null(handler.LastRequestUri);
+        Assert.Null(operations);
         Assert.Contains("--operations-file", stderr.ToString());
     }
 
@@ -452,7 +428,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, json, null, null,
+            client, Player, null, Operations(json), null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None, confirmed: false);
 
@@ -469,7 +445,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, json, null, null,
+            client, Player, null, Operations(json), null,
             OutputOptions.Json, new StringWriter(), new StringWriter(),
             CancellationToken.None, confirmed: true);
 
@@ -487,7 +463,7 @@ public class EconomyInventoryCommandTests
         var json = """[{"Add":{"Item":{"Id":"gold"},"Amount":1}},{"Delete":{"Item":{"Id":"sword"}}}]""";
 
         var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, json, null, null,
+            client, Player, null, Operations(json), null,
             OutputOptions.Json, new StringWriter(), stderr,
             CancellationToken.None, confirmed: false);
 
@@ -495,21 +471,10 @@ public class EconomyInventoryCommandTests
         Assert.Null(handler.LastRequestUri);
     }
 
-    [Fact]
-    public async Task RunOpsAsync_NonDeleteBatch_DoesNotRequireConfirm()
+    private static List<InventoryOperation> Operations(string json)
     {
-        // Only Delete is gated; ordinary batches must not regress into needing --confirm.
-        var handler = new MockHttpMessageHandler(Ok());
-        using var client = PlayFabTestClient.Create(handler);
-        var json = """[{"Add":{"Item":{"Id":"sword"},"Amount":1}},{"Subtract":{"Item":{"Id":"gold"},"Amount":5}}]""";
-
-        var exit = await EconomyCommandFactory.RunOpsAsync(
-            client, Player, null, json, null, null,
-            OutputOptions.Json, new StringWriter(), new StringWriter(),
-            CancellationToken.None, confirmed: false);
-
-        Assert.Equal(0, exit);
-        Assert.Contains(EconomyCommandFactory.ExecuteInventoryOperationsPath, handler.LastRequestUri);
+        Assert.True(EconomyCommandFactory.TryParseOperations(json, out var operations, out _));
+        return operations!;
     }
 
     #endregion

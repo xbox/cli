@@ -75,13 +75,13 @@ internal static class ResultWriter
         ArgumentNullException.ThrowIfNull(output);
         if (output.IsJson)
         {
-            stdout.WriteLine(Program.FormatOutput(response, output.IsCompact, envelope && output.DataOnly));
+            Write(response, output, stdout, stderr, envelope);
             return;
         }
 
         SetApart(stderr);
         var written = rows().Select((row, index) => index == 0 && elapsed is { } took ? StepLog.WithElapsed(row, took) : row);
-        WriteTerminal(new StatusGrid(written, GridLayout.Steps).ToRenderable(Unicode(stdout)), stdout);
+        WriteRows(written, stdout, GridLayout.Steps);
     }
 
     /// <summary>
@@ -96,9 +96,12 @@ internal static class ResultWriter
         }
     }
 
-    /// <summary>Writes a result's rows, laid out as <see cref="GridLayout.Steps"/> are.</summary>
-    internal static void WriteRows(IEnumerable<StatusRow> rows, TextWriter stdout) =>
-        WriteTerminal(new StatusGrid(rows, GridLayout.Steps).ToRenderable(Unicode(stdout)), stdout);
+    /// <summary>
+    /// Writes <paramref name="rows"/> to <paramref name="writer"/>, laid out with
+    /// <paramref name="layout"/>, or sized by the rows themselves when it's <c>null</c>.
+    /// </summary>
+    internal static void WriteRows(IEnumerable<StatusRow> rows, TextWriter writer, GridLayout? layout) =>
+        WriteTerminal(new StatusGrid(rows, layout).ToRenderable(Unicode(writer)), writer);
 
     /// <summary>Writes terminal output that a command built itself.</summary>
     internal static void WriteTerminal(IRenderable result, TextWriter stdout) => TerminalStream.For(stdout).Write(result);

@@ -110,6 +110,16 @@ internal static class GameCommandFactory
             HelpName = "text",
         };
         var detailsOption = CreateDetailsOption();
+        // The title-id argument can't be filled in from context, so this hidden option carries the
+        // saved title when no selector is given.
+        var savedTitleIdOption = XboxPartnerCommandSupport.CreateTitleIdOption(
+            "XBOX title ID, such as 1234ABCD.",
+            result => result.GetValue(titleIdArgument) is null
+                && result.GetResult(storeIdOption) is not { Implicit: false }
+                && result.GetResult(keywordOption) is not { Implicit: false });
+        savedTitleIdOption.Hidden = true;
+        titleIdArgument.Description += $" Default: {ContextResolver.GetVariable(savedTitleIdOption)}, then saved "
+            + "context, unless you pass --store-id or --keyword.";
         var sellerIdOption = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrlOption = XboxPartnerCommandSupport.CreateBaseUrlOption();
         var command = new Command(
@@ -118,9 +128,17 @@ internal static class GameCommandFactory
         command.Arguments.Add(titleIdArgument);
         command.Options.Add(storeIdOption);
         command.Options.Add(keywordOption);
+        command.Options.Add(savedTitleIdOption);
         command.Options.Add(detailsOption);
         command.Options.Add(sellerIdOption);
         command.Options.Add(baseUrlOption);
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(titleIdArgument) is not null && result.GetResult(savedTitleIdOption) is { Implicit: false })
+            {
+                result.AddError("Pass the title ID once, as title-id or --title-id.");
+            }
+        });
         command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Output:
@@ -128,6 +146,7 @@ internal static class GameCommandFactory
                 "array, as game list does. A title ID can match more than one game.",
             Examples:
             [
+                new("Get the games of the title in saved context", "xbox game get"),
                 new("Get a game by its Store ID", "xbox game get --store-id 9N0000000000"),
                 new("Get the games with an XBOX title ID, with every identifier", "xbox game get 1234ABCD --details"),
                 new("Find games by name", "xbox game get --keyword \"nod arena\""),
@@ -139,6 +158,7 @@ internal static class GameCommandFactory
             GetAsync(
                 parseResult,
                 titleIdArgument,
+                savedTitleIdOption,
                 storeIdOption,
                 keywordOption,
                 detailsOption,
@@ -191,6 +211,7 @@ internal static class GameCommandFactory
     private static async Task<int> GetAsync(
         ParseResult parseResult,
         Argument<string?> titleIdArgument,
+        Option<string?> savedTitleIdOption,
         Option<string?> storeIdOption,
         Option<string?> keywordOption,
         Option<bool> detailsOption,
@@ -204,7 +225,7 @@ internal static class GameCommandFactory
             return 1;
         }
 
-        var rawTitleId = Normalize(parseResult.GetValue(titleIdArgument));
+        var rawTitleId = Normalize(parseResult.GetValue(titleIdArgument) ?? parseResult.GetValue(savedTitleIdOption));
         string? titleId = null;
         var rawStoreId = parseResult.GetValue(storeIdOption);
         var rawKeyword = parseResult.GetValue(keywordOption);
@@ -234,7 +255,19 @@ internal static class GameCommandFactory
 
         if (titleId == null && storeId == null && keyword == null)
         {
-            WriteError("At least one of title-id, --store-id, or --keyword is required.");
+            var invocation = Program.GetInvocation(parseResult);
+            if (!invocation.IsAutomationSelected && await ContextResolver.ReadIdentityAsync(parseResult) is null)
+            {
+                TelemetryRecorder.RecordError(TelemetryErrorTypes.Auth);
+                WriteError(AuthenticationService.NotSignedInMessage);
+                return 1;
+            }
+
+            var hint = invocation.IsAutomationSelected
+                ? "To use a default title, set XBOX_TITLE_ID."
+                : "To use a default title, set XBOX_TITLE_ID or run "
+                    + $"'{ContextProfiles.ContextCommand(ContextProfiles.From(parseResult), "set title-id <id>")}'.";
+            WriteError($"At least one of title-id, --store-id, or --keyword is required. {hint}");
             return 1;
         }
 

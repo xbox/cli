@@ -35,11 +35,12 @@ internal static partial class TestAccountCommandFactory
             Examples:
             [
                 new("Check a creation job", "xbox test-account job get 11111111-2222-3333-4444-555555555555 --batch-id 123456"),
+                new("Check the batch's running job", "xbox test-account job get --batch-id 123456"),
             ],
             ExitCodes:
             [
                 new(0, "The job succeeded or is still running."),
-                new(1, "The job couldn't be read."),
+                new(1, "The job couldn't be read, or the batch has no running job."),
                 new(2, "The job failed."),
             ],
             Table: XboxPartnerCommandSupport.TestAccountJobView,
@@ -49,17 +50,17 @@ internal static partial class TestAccountCommandFactory
         sellerOption.AddTo(command);
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            string jobId = parseResult.GetValue(jobIdArgument)!.Trim();
+            string? givenJobId = parseResult.GetValue(jobIdArgument)?.Trim();
             long batchId = parseResult.GetValue(batchIdOption);
             return InvokeAsync(
                 parseResult,
                 sellerOption,
-                $"Reading test account job {jobId} of batch {batchId} using the signed in Entra ID token",
+                DescribeJobRead(givenJobId, batchId),
                 async (client, sellerId, stdout, stderr, output, token) =>
                 {
                     var recovery = new RecoveryCommands(parseResult, sellerId);
                     TestAccountJobResult? result = await ReadJobAsync(
-                        client, sellerId, batchId, jobId, recovery, output, stderr, token).ConfigureAwait(false);
+                        client, sellerId, batchId, givenJobId, recovery, output, stderr, token).ConfigureAwait(false);
                     if (result is null)
                     {
                         return 1;
@@ -68,7 +69,7 @@ internal static partial class TestAccountCommandFactory
                     string? running = result.RetryAfter is { } retryAfter
                         ? $"Check again in {FormatDuration(retryAfter)}."
                         : null;
-                    return Finish(result, recovery, output, stdout, stderr, running);
+                    return Finish(result, recovery, output, stdout, stderr, running, afterSteps: givenJobId is null);
                 },
                 cancellationToken);
         });
@@ -89,11 +90,12 @@ internal static partial class TestAccountCommandFactory
             Examples:
             [
                 new("Wait up to two hours for a creation job", "xbox test-account job wait 11111111-2222-3333-4444-555555555555 --batch-id 123456 --timeout 2h"),
+                new("Wait for the batch's running job", "xbox test-account job wait --batch-id 123456"),
             ],
             ExitCodes:
             [
                 new(0, "The job succeeded."),
-                new(1, "The job couldn't be read."),
+                new(1, "The job couldn't be read, or the batch has no running job."),
                 new(2, "The job failed."),
                 new(4, "The wait ended before the job stopped. stderr gives a command to resume waiting."),
             ],
@@ -105,7 +107,7 @@ internal static partial class TestAccountCommandFactory
         command.Options.Add(timeoutOption);
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
         {
-            string jobId = parseResult.GetValue(jobIdArgument)!.Trim();
+            string? givenJobId = parseResult.GetValue(jobIdArgument)?.Trim();
             long batchId = parseResult.GetValue(batchIdOption);
             TimeSpan timeout = ReadTimeout(parseResult, timeoutOption);
             var dependencies = Dependencies;
@@ -113,12 +115,12 @@ internal static partial class TestAccountCommandFactory
             return InvokeAsync(
                 parseResult,
                 sellerOption,
-                $"Reading test account job {jobId} of batch {batchId} using the signed in Entra ID token",
+                DescribeJobRead(givenJobId, batchId),
                 async (client, sellerId, stdout, stderr, output, token) =>
                 {
                     var recovery = new RecoveryCommands(parseResult, sellerId);
                     TestAccountJobResult? initial = await ReadJobAsync(
-                        client, sellerId, batchId, jobId, recovery, output, stderr, token).ConfigureAwait(false);
+                        client, sellerId, batchId, givenJobId, recovery, output, stderr, token).ConfigureAwait(false);
                     if (initial is null)
                     {
                         return 1;
@@ -126,7 +128,7 @@ internal static partial class TestAccountCommandFactory
 
                     if (!initial.Job.IsRunning)
                     {
-                        return Finish(initial, recovery, output, stdout, stderr, runningNote: null);
+                        return Finish(initial, recovery, output, stdout, stderr, runningNote: null, afterSteps: givenJobId is null);
                     }
 
                     return await WaitAndFinishAsync(
@@ -142,7 +144,8 @@ internal static partial class TestAccountCommandFactory
     {
         var jobIdArgument = new Argument<string>("job-id")
         {
-            Description = "Creation job ID, from batch create or batch list.",
+            Description = "Creation job ID, from batch create. Default: the batch's running job.",
+            Arity = ArgumentArity.ZeroOrOne,
         };
         jobIdArgument.Validators.Add(result =>
         {
@@ -168,11 +171,20 @@ internal static partial class TestAccountCommandFactory
         return (jobIdArgument, batchIdOption, new XdtsSellerOption());
     }
 
+    private static string DescribeJobRead(string? jobId, long batchId) =>
+        jobId is null
+            ? $"Reading the running job of test account batch {batchId} using the signed in Entra ID token"
+            : $"Reading test account job {jobId} of batch {batchId} using the signed in Entra ID token";
+
+    /// <summary>
+    /// Reads the job, or without <paramref name="jobId"/>, the batch's running job, which it names on
+    /// stderr. Returns null, having written why, when either can't be read or the batch has no running job.
+    /// </summary>
     private static async Task<TestAccountJobResult?> ReadJobAsync(
         XboxPartnerClient client,
         long? sellerId,
         long batchId,
-        string jobId,
+        string? jobId,
         RecoveryCommands recovery,
         OutputOptions output,
         TextWriter stderr,
@@ -180,6 +192,22 @@ internal static partial class TestAccountCommandFactory
     {
         try
         {
+            if (jobId is null)
+            {
+                string body = await client.GetTestAccountBatchAsync(sellerId, batchId, cancellationToken).ConfigureAwait(false);
+                jobId = TestAccountBatchWaiter.ReadBatch(body).JobId;
+                if (string.IsNullOrWhiteSpace(jobId))
+                {
+                    WriteFailure(
+                        stderr,
+                        $"Batch {batchId} has no running job. Pass the job ID from batch create. " +
+                        $"To see how the batch's last job ended, run: {recovery.GetBatch(batchId)}");
+                    return null;
+                }
+
+                Steps(stderr).Write(StatusRow.Info("Job", Clean(jobId), $"Running job of batch {batchId}"));
+            }
+
             return await client.GetTestAccountJobAsync(sellerId, batchId, jobId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is XboxPartnerApiException or XboxPartnerResponseException)
@@ -384,12 +412,6 @@ internal static partial class TestAccountCommandFactory
                 stderr.WriteLine(note);
             }
 
-            return;
-        }
-
-        if (output.IsJson)
-        {
-            stdout.WriteLine(PlayFabApiClient.FormatJson(result.RawResponse, output.IsCompact));
             return;
         }
 

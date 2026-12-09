@@ -24,9 +24,9 @@ removed in the next one.
 
 ### `xbox game`, `xbox xbl`, and similar commands don't accept service principals yet
 
-A service principal can sign in, but the `audience`, `game`, `package`, `playtest`, `sandbox`,
-`seller`, `store-listing`, `test-account`, and `xbl` commands fail with an authorization error when
-it runs them, because the service they call doesn't accept service principals yet.
+A service principal can sign in, but the `age-rating`, `audience`, `game`, `package`, `playtest`, `sandbox`,
+`seller`, `store-listing`, `test-account`, and `xbl` commands fail with an authorization error
+when it runs them, because the service they call doesn't accept service principals yet.
 
 **Workaround:** run those commands as a signed-in user. `xbox playfab` commands work with a
 service principal once a person grants it access with
@@ -50,12 +50,18 @@ be denied, and selecting it in Partner Center isn't known to help.
 
 ### `xbox game` commands ignore `--seller-id`
 
-[`xbox game list`, `xbox game get`, and `xbox game create`](commands/game.md), and
-[`xbox store-listing get`](commands/store-listing.md), use the seller you last selected in Partner
-Center, not the one you pass with `--seller-id` or save in [context](commands/context.md), so
-`game create` can create the game in another seller, and `store-listing get` doesn't find a game of
-another of your sellers. A seller ID that isn't yours, such as a mistyped one, doesn't make them
-fail; they work on your own games.
+These commands use the seller you last selected in Partner Center, not the one you pass with
+`--seller-id` or save in [context](commands/context.md):
+
+- [`xbox game list`, `xbox game get`, and `xbox game create`](commands/game.md)
+- [`xbox store-listing get`](commands/store-listing.md)
+- [`xbox age-rating get`](commands/age-rating.md)
+
+As a result, `game create` can create the game in another seller, and `store-listing get`
+and `age-rating get` don't find a game of another of your sellers.
+
+A seller ID that isn't yours, such as a mistyped one, doesn't make these commands fail. They still
+use the seller you last selected in Partner Center.
 
 **Workaround:** select the seller you want in Partner Center, then check that `xbox game list`
 shows its games before you create one. The change can take up to 15 minutes to reach the CLI.
@@ -83,8 +89,9 @@ that seller. The change can take up to 15 minutes to reach the CLI.
 
 ### `xbox audience list` can time out
 
-[`xbox audience list`](commands/audience.md) can take long enough that the request times
-out. `--name` doesn't help, because it filters the list after every audience is read.
+**Fixed**
+
+[`xbox audience list`](commands/audience.md) no longer times out.
 
 ## XBOX services configuration
 
@@ -108,29 +115,19 @@ draft with what's published, is still right.
 **Workaround:** trust `state` for whether a document differs. To see every difference, run
 `xbox xbl config diff --lines`, which shows each changed line of the draft against the published version.
 
-## PlayFab
+### `xbl config history` fails on some histories longer than one page
 
-### `xbox playfab api /Admin/UpdatePolicy` can overwrite the policy without confirmation
+[`xbox xbl config history`](commands/xbl.md#config-history) reads a sandbox's history 100
+entries at a time. For some sandboxes, the request for the second 100 is rejected, and the
+command lists no entries and exits `1` with HTTP 502 and `downstream_request_rejected`.
 
-**Fixed**
+**Workaround:** pass `--limit 50` without `--action` or `--feature`, so the command stops
+before it asks for more entries. A `--limit` of up to 100 also works, but entries older than the
+newest 100 of an affected sandbox can't be read yet.
 
-With `"OverwritePolicy": true` in the request body, this call now asks first, and refuses a
-title from saved context or `XBOX_PLAYFAB_TITLE_ID`: pass `--playfab-title-id`.
-
-With `"OverwritePolicy": true` in the request body, this call replaces the title's whole API
-access policy without the safeguards of `xbox playfab api-policy set --overwrite`: it doesn't
-require `--confirm`, and it can use the title from saved context or `XBOX_PLAYFAB_TITLE_ID`.
-A wrong policy can lock every player out of the title.
-
-### `playfab title-data delete` and `playfab player-data delete` don't ask first
-
-**Fixed**
-
-Both now ask before they delete, and without a terminal they refuse unless you pass
-`--confirm`.
-
-Other commands that delete something ask before they run, or refuse without `--confirm`. These
-two delete the keys you name immediately.
+```bash
+xbox xbl config history --sandbox-id XDKS.1 --limit 50
+```
 
 ## Scripts and agents
 

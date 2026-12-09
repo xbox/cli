@@ -351,7 +351,7 @@ internal static class XboxLiveConfigurationComparison
 
         documents.Sort((left, right) =>
         {
-            int byScope = ScopeOrder(left.Document.Scope).CompareTo(ScopeOrder(right.Document.Scope));
+            int byScope = Order(left.Document).CompareTo(Order(right.Document));
             return byScope != 0 ? byScope : StringComparer.OrdinalIgnoreCase.Compare(left.Document.Name, right.Document.Name);
         });
 
@@ -437,11 +437,15 @@ internal static class XboxLiveConfigurationComparison
     private static string ScopeOf(string name, XboxLiveConfigurationSnapshot old, XboxLiveConfigurationSnapshot @new) =>
         (@new.Documents.GetValueOrDefault(name) ?? old.Documents[name]).Scope;
 
-    private static int ScopeOrder(string scope) => scope switch
+    /// <summary>
+    /// Sandbox documents first, then title documents, with those each sandbox's own publish makes live
+    /// last, as <c>config status</c> lists them, then account documents.
+    /// </summary>
+    private static int Order(XboxLiveDocumentDiff document) => document.Scope switch
     {
         XboxLiveConfigurationScopes.Sandbox => 0,
-        XboxLiveConfigurationScopes.Title => 1,
-        _ => 2,
+        XboxLiveConfigurationScopes.Title => XboxLiveConfigurationScopes.PublishesWithSandbox(document.Name) ? 2 : 1,
+        _ => 3,
     };
 
     internal static string NoMatchNote(string feature) => $"--feature '{feature}' matches no compared document.";

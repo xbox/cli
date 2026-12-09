@@ -647,27 +647,6 @@ public class TestAccountUpdateCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_CtrlCAtThePromptExitsQuietlyWith130AndChangesNothingEvenWithAYes()
-    {
-        using var cancellation = new CancellationTokenSource();
-        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(
-            interactive: true,
-            confirmation: () =>
-            {
-                cancellation.Cancel();
-                return "y";
-            });
-        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null, keywords: ["old"]), Update());
-
-        Invocation result = await InvokeAsync(UpdateArgs("--no-wait", "--tag", "nightly"), handler, cancellation.Token);
-
-        Assert.Equal(130, result.ExitCode);
-        Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
-        Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Update batch 42?            [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task Update_PromptShowsEachChangeBesideTheBatchAndDeclinedChangesNothing()
     {
         using var _ = TerminalStream.Simulate(

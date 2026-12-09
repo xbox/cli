@@ -118,7 +118,8 @@ public partial class TerminalOutputTests
             ResultWriter.WriteRows(
                 Commands.XboxLiveTerminalViews.Downloaded(
                     Commands.XboxLiveScope.Sandbox, "XDKS.1", "draft", 42, 2, "nod-arena", "nod-arena.etag"),
-                stdout);
+                stdout,
+                GridLayout.Steps);
         }
 
         var validated = Render(Plain, new StatusGrid(Commands.XboxLiveTerminalViews.Saved(
@@ -476,6 +477,22 @@ public partial class TerminalOutputTests
     }
 
     [Fact]
+    public void AnIdInAValueWithADetail_StaysWholeWhenTheRowWraps()
+    {
+        var scid = "SCID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        var grid = new StatusGrid(
+            [StatusRow.Info("Target", scid, "seller 1234567 (only authorized seller) · title 1234ABCD")],
+            GridLayout.Steps);
+
+        var start = $"· Target      {scid}  ";
+        var indent = new string(' ', start.Length);
+
+        Assert.Equal(
+            Lines(start + "seller 1234567 (only", indent + "authorized seller) ·", indent + "title 1234ABCD"),
+            Render(Plain with { Width = 80 }, grid));
+    }
+
+    [Fact]
     public void APlayFabError_KeepsTheWaitAndAResponseThatIsntAPlayFabError()
     {
         using var throttled = new StringWriter();
@@ -486,12 +503,12 @@ public partial class TerminalOutputTests
             new Services.PlayFabApiException(
                 429,
                 "TooManyRequests",
-                """{"code":429,"status":"TooManyRequests","error":"APIClientRequestRateLimitExceeded","errorCode":1199,"errorMessage":"Slow down.","retryAfterSeconds":30}"""),
+                """{"code":429,"status":"TooManyRequests","error":"APIClientRequestRateLimitExceeded","errorCode":1199,"errorMessage":"Slow down.","errorDetails":{"Keys":["Too many keys."]},"retryAfterSeconds":30}"""),
             throttled);
         ErrorWriter.Write(new Services.PlayFabApiException(502, "BadGateway", "<html>Bad gateway</html>"), gateway);
 
         Assert.Matches(@"(?m)^✗ APIClientRequestRateLimitExceeded +Slow down\. +HTTP 429 · code 1199\r?$", throttled.ToString());
-        Assert.Matches(@"(?m)^  Retry after +30 seconds\r?$", throttled.ToString());
+        Assert.Matches(@"(?m)^  Keys +Too many keys\.\r?\n  Retry after +30 seconds\r?$", throttled.ToString());
         Assert.Matches(@"(?m)^✗ Error +PlayFab API request failed with HTTP 502 BadGateway +HTTP 502\r?$", gateway.ToString());
         Assert.Matches(@"(?m)^  Response +<html>Bad gateway</html>\r?$", gateway.ToString());
     }
@@ -564,6 +581,14 @@ public partial class TerminalOutputTests
         {
             Assert.False(ProgressLine.StderrIsTerminal);
         }
+    }
+
+    [Fact]
+    public void ATerminalThatShowsEscapeCodesAsText_KeepsItsLayoutWithoutColorOrAnimation()
+    {
+        var capabilities = TerminalCapabilities.Detect(isRedirected: false, unicode: true, () => 80, interpretsEscapes: () => false);
+
+        Assert.Equal(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 80), capabilities);
     }
 
     [Fact]

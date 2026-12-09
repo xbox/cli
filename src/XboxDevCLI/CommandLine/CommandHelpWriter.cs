@@ -3,7 +3,6 @@
 
 using System.CommandLine;
 using System.CommandLine.Help;
-using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 
 namespace XboxDevCLI.CommandLine;
@@ -164,9 +163,9 @@ internal static class CommandHelpWriter
             writer,
             "EXAMPLES",
             useAnsi,
-            $"$ {cliName} auth status",
-            $"$ {cliName} playfab title-data get --playfab-title-id abc123",
-            $"$ {cliName} help playfab file list");
+            $"$ {cliName} game list",
+            $"$ {cliName} xbl config list --title-id 1234ABCD",
+            $"$ {cliName} playfab title-data get --playfab-title-id ABC123");
 
         WriteTextSection(
             writer,
@@ -771,8 +770,7 @@ internal static class CommandHelpWriter
         }
     }
 
-    internal static bool ShouldUseAnsi() =>
-        WelcomeExperience.SupportsColor(Console.IsOutputRedirected);
+    internal static bool ShouldUseAnsi() => Terminal.TerminalStream.For(Console.Out).Capabilities.Color;
 
     private static IEnumerable<string> Wrap(string value, int width)
     {

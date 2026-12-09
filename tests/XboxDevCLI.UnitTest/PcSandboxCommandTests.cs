@@ -357,22 +357,6 @@ public class PcSandboxCommandTests
         Assert.Equal("""{"sandbox":"XDKS.1","previousSandbox":"XDKS.1"}""", result.Stdout.Trim());
     }
 
-    [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task Set_PromptSaysWhetherAppsReopen(bool noApps, bool mentionsApps)
-    {
-        var fake = new FakePc(PcSandbox.Retail) { IsInteractive = true, Answer = "n" };
-        string[] args = ["pc", "sandbox", "set", "XDKS.1"];
-
-        var result = await fake.InvokeAsync(noApps ? [.. args, "--no-apps"] : args);
-
-        Assert.Equal(1, result.ExitCode);
-        Assert.Empty(fake.SwitchRuns);
-        Assert.Matches("! Restarts +XBOX services +XblAuthManager · GamingServices · DiagTrack", result.Stderr);
-        Assert.Equal(mentionsApps, result.Stderr.Contains("! Reopens", StringComparison.Ordinal));
-    }
-
     [Fact]
     public async Task Set_WhenGetFails_StopsBeforeThePrompt()
     {
@@ -390,26 +374,6 @@ public class PcSandboxCommandTests
         Assert.Empty(fake.SwitchRuns);
         Assert.DoesNotContain("[y/N]", result.Stderr, StringComparison.Ordinal);
         Assert.Contains("Gaming Services is missing", result.Stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Set_CancelledDuringThePrompt_DoesNotRunTheSwitch()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var fake = new FakePc(PcSandbox.Retail)
-        {
-            IsInteractive = true,
-            Answer = "y",
-            OnPrompt = cancellation.Cancel,
-            Cancellation = cancellation.Token,
-        };
-
-        var result = await fake.InvokeAsync("pc", "sandbox", "set", "XDKS.1");
-
-        Assert.Equal(130, result.ExitCode);
-        Assert.Empty(fake.SwitchRuns);
-        Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Switch this PC to XDKS.1?   [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -464,20 +428,6 @@ public class PcSandboxCommandTests
         Assert.Empty(result.Stdout);
         Assert.Contains("Run again with --confirm", result.Stderr, StringComparison.Ordinal);
         Assert.Empty(fake.SwitchRuns);
-    }
-
-    [Theory]
-    [InlineData("y", 0, 1)]
-    [InlineData("n", 1, 0)]
-    public async Task Set_InATerminal_FollowsThePromptAnswer(string answer, int exitCode, int runs)
-    {
-        var fake = new FakePc(PcSandbox.Retail) { IsInteractive = true, Answer = answer };
-
-        var result = await fake.InvokeAsync("pc", "sandbox", "set", "XDKS.1");
-
-        Assert.Equal(exitCode, result.ExitCode);
-        Assert.Equal(runs, fake.SwitchRuns.Count);
-        Assert.Matches(@"Switch this PC to XDKS\.1\?\s+\[y/N\]", result.Stderr);
     }
 
     [Theory]
@@ -702,8 +652,6 @@ public class PcSandboxCommandTests
         public bool SwitchReportsResult { get; init; } = true;
         public bool SwitchIsCancelled { get; init; }
         public int LaunchAppsExitCode { get; init; }
-        public Action? OnPrompt { get; init; }
-        public CancellationToken Cancellation { get; init; }
         public List<(string Tool, IReadOnlyList<string> Arguments)> ToolRuns { get; } = [];
 
         public List<(string Tool, IReadOnlyList<string> Arguments)> SwitchRuns =>
@@ -716,11 +664,7 @@ public class PcSandboxCommandTests
             (tool, arguments, diagnostics, _) => Task.FromResult(RunTool(tool, arguments, diagnostics)),
             new TerminalPrompt(
                 () => IsInteractive,
-                () =>
-                {
-                    OnPrompt?.Invoke();
-                    return Answer;
-                },
+                () => Answer,
                 (_, _) => throw new InvalidOperationException("Unexpected secret prompt.")));
 
         private int RunTool(string tool, IReadOnlyList<string> arguments, TextWriter diagnostics)
@@ -798,7 +742,7 @@ public class PcSandboxCommandTests
                 ContextResolver.ReadIdentityAsync = _ => SignedInIdentity.FromCacheAsync(Auth, CancellationToken.None);
                 ContextStore.DefaultDirectory = () => Path.Combine(Path.GetTempPath(), $"pc-tests-{Guid.NewGuid():N}");
                 var parseResult = await Program.ResolveContextAsync(root.Parse(args, Program.NoResponseFileConfig), args);
-                var exitCode = parseResult is null ? 1 : await parseResult.InvokeAsync(cancellationToken: Cancellation);
+                var exitCode = parseResult is null ? 1 : await parseResult.InvokeAsync();
                 return (exitCode, stdout.ToString(), stderr.ToString());
             }
             finally

@@ -38,6 +38,13 @@
     ],
     "apis": {}
   },
+  "includeOperations": {
+    "Server": [
+      "GetPlayFabIDsFromNintendoServiceAccountIds",
+      "GetPlayFabIDsFromPSNAccountIDs",
+      "GetPlayFabIDsFromSteamIDs"
+    ]
+  },
   "preferences": {
     "nullableReferenceTypes": true,
     "generateXmlDocs": true

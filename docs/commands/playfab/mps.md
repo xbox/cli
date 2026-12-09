@@ -88,8 +88,8 @@ xbox playfab mps server list --build 11111111-2222-3333-4444-555555555555 --regi
 
 | Option | Sets | Commands |
 | --- | --- | --- |
-| `--build <id>` | `BuildId` | `build get`, `build update-name`, `build delete`, `build region update`, `build region update-all`, `build region delete`, `server list`, `server list-archived`, `virtual-machine list`, `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
-| `--alias <id>` | `AliasId` | `build alias get`, `build alias update`, `build alias delete` |
+| `--build <build>` | `BuildId` | `build get`, `build update-name`, `build delete`, `build region update`, `build region update-all`, `build region delete`, `server list`, `server list-archived`, `virtual-machine list`, `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
+| `--alias <alias>` | `AliasId` | `build alias get`, `build alias update`, `build alias delete` |
 | `--region <region>` | `Region`, an Azure region such as `EastUs` | `build region delete`, `server list`, `server list-archived`, `virtual-machine list`, `remote-user create`, `remote-user delete`, `remote-login get-endpoint` |
 | `--session-id <id>` | `SessionId` | `server get`, `server shutdown`, `server get-session-logs` |
 | `--server-id <id>` | `ServerId`, from `server list-archived` | `server get-logs` |
@@ -100,7 +100,24 @@ xbox playfab mps server list --build 11111111-2222-3333-4444-555555555555 --regi
 | `--asset-name <name>` | `FileName` | `asset delete`, `asset get-upload-url`, `asset get-download-url` |
 | `--request-id <id>` | `RequestId`, from `quota change list` | `quota change get` |
 
-`--build` and `--alias` take IDs; you can find them with `build list` and `build alias list`.
+`--build` and `--alias` take an ID or a name. A name is matched without regard to case, and
+the command shows the ID it found on stderr. When no build or alias has that name, or several
+do, the command fails without sending the request; pass the ID instead, from `build list` or
+`build alias list`.
+
+When a command takes `--region` and you pass `--build` without `--region`, it uses the build's
+region if the build runs in only one, and shows that region on stderr. A build in several
+regions needs `--region`. `build region delete`
+and `remote-user delete` always need it.
+
+```bash
+xbox playfab mps server list --build nod-arena-1.0.2 --playfab-title-id ABC123
+```
+
+```text
+✓ Build       nod-arena-1.0.2             11111111-2222-3333-4444-555555555555
+· Region      EastUs                      the build's only region
+```
 
 For the rest of the request, pass the body:
 
@@ -174,6 +191,21 @@ writes them. After `container-registry credentials rollover`, run
 `container-registry credentials get --output json` to see the new password; running the
 rollover again would replace it. `remote-user create` shows the new user's password, because
 the service returns it only then.
+
+## Credentials in output
+
+Anyone holding one of the passwords or pre-authenticated URLs below can use the access it
+grants. `--output json` writes the credential unchanged.
+
+| Command | Credential in JSON |
+| --- | --- |
+| `container-registry credentials get` | The [registry password](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/get-container-registry-credentials). |
+| `container-registry credentials rollover` | The [new registry password](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/rollover-container-registry-credentials). |
+| `remote-user create` | The [generated VM login password and expiration time](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/create-remote-user). The user expires after one day unless the request specifies `ExpirationTime`. |
+| `asset get-upload-url` | A [pre-authenticated URL granting asset upload access](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/get-asset-upload-url). |
+| `asset get-download-url` | A [pre-authenticated URL granting asset download access](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/get-asset-download-url). |
+| `server get-logs` | A [URL granting access to the server's logs](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/get-multiplayer-server-logs). |
+| `server get-session-logs` | A [URL granting access to the session's logs](https://learn.microsoft.com/rest/api/playfab/multiplayer/multiplayer-server/get-multiplayer-session-logs-by-session-id). |
 
 ## Table output
 
@@ -251,8 +283,8 @@ process listings. Neither accepts `--output table`.
 | `certificate upload` | `GameCertificate` (`Name`, `Base64EncodedValue`, and `Password` if the PFX has one), `ForceUpdate`, `CustomTags` |
 | `secret upload` | `GameSecret` (`Name`, `Value`, `ExpirationDate`), `ForceUpdate`, `CustomTags` |
 
-`ForceUpdate` replaces a certificate or secret that already has the name. Keep the body
-file out of source control, and delete it once it's uploaded.
+`ForceUpdate` replaces a certificate or secret that already has the name. The body file holds
+the password or secret in plain text, and is left in place after the upload.
 
 `certificate.json` holds the Base64-encoded PFX and its password:
 

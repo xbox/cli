@@ -21,12 +21,9 @@ internal static class InfoCommandFactory
         {
             var isInteractiveOutput = isInteractive?.Invoke()
                 ?? (Environment.UserInteractive && !Console.IsOutputRedirected);
-            var colorEnabled =
-                useColor?.Invoke() ?? WelcomeExperience.SupportsColor(Console.IsOutputRedirected);
+            var colorEnabled = useColor?.Invoke() ?? TerminalStream.For(Console.Out).Capabilities.Color;
             WelcomeExperience.WriteLogo(Console.Out, colorEnabled);
-            ResultWriter.WriteTerminal(
-                new StatusGrid(Rows(CliIdentity.Version)).ToRenderable(ResultWriter.Unicode(Console.Out)),
-                Console.Out);
+            ResultWriter.WriteRows(Rows(CliIdentity.Version), Console.Out, layout: null);
 
             if (isInteractiveOutput)
             {

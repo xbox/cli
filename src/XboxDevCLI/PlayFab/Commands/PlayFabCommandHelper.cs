@@ -31,6 +31,16 @@ internal static class PlayFabCommandHelper
     };
 
     /// <summary>
+    /// The options, each with a leading space, that make a follow-up command reach the same title
+    /// with the same identity as this invocation.
+    /// </summary>
+    public static string RecoveryOptions(ParseResult parseResult) =>
+        RecoveryCommandArguments.Suffix(parseResult) +
+        (parseResult.GetSharedValue(Program.PlayFabTitleIdOption)?.Trim() is { Length: > 0 } titleId
+            ? $" --playfab-title-id {ShellQuoting.Quote(titleId)}"
+            : "");
+
+    /// <summary>
     /// Creates a configured <see cref="PlayFabApiClient"/> from the current parse result.
     /// Caller is responsible for disposing the returned client.
     /// </summary>

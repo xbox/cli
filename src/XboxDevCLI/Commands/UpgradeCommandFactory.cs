@@ -84,10 +84,7 @@ internal static class UpgradeCommandFactory
             CliUpdateResult result;
             try
             {
-                using var client = createClient?.Invoke() ?? new HttpClient
-                {
-                    Timeout = CliUpdateChecker.CheckTimeout,
-                };
+                using var client = createClient?.Invoke() ?? new HttpClient();
                 result = await new CliUpdateChecker(client, installation).CheckAsync(
                     currentVersion?.Invoke() ?? CliUpdateChecker.CurrentVersion, cancellationToken);
             }
@@ -251,8 +248,8 @@ internal static class UpgradeCommandFactory
     /// </summary>
     private static IEnumerable<StatusRow> Rows(JsonElement result)
     {
-        var current = Text(result, "currentVersion");
-        var latest = Text(result, "latestVersion");
+        var current = TerminalValues.Text(result, "currentVersion");
+        var latest = TerminalValues.Text(result, "latestVersion");
         if (TerminalValues.Read(result, "updateAvailable") is not { ValueKind: JsonValueKind.True })
         {
             yield return StatusRow.Done("Up to date", current, Line.Plain("Latest release ").Then(latest));
@@ -260,14 +257,9 @@ internal static class UpgradeCommandFactory
         }
 
         yield return StatusRow.Warning("Update", Line.Range(current, latest), "Newer release available");
-        yield return StatusRow.Field("Release", Line.Styled(Text(result, "releaseNotesUrl").ToPlainText(), StyleNames.Link));
+        yield return StatusRow.Field("Release", Line.Styled(TerminalValues.Text(result, "releaseNotesUrl").ToPlainText(), StyleNames.Link));
         yield return TerminalValues.Read(result, "packageManager") is { ValueKind: JsonValueKind.String } manager
             ? StatusRow.Field("Install", "xbox upgrade --install", Line.Plain("with ").Then(TerminalValues.Text(manager)))
             : StatusRow.Field("Manual", Line.Styled(ProjectLinks.InstallationGuide, StyleNames.Link));
     }
-
-    private static Line Text(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value
-            ? TerminalValues.Text(value)
-            : TerminalValues.Missing;
 }

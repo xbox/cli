@@ -4,6 +4,7 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.RegularExpressions;
+using XboxDevCLI.UnitTest;
 using Xunit;
 
 namespace XboxDevCLI.Tests;
@@ -22,12 +23,7 @@ public sealed partial class DocumentedCommandsTests
     public void EveryCommandsHelpLinksToADocsPageThatExists()
     {
         var root = Program.BuildRootCommand();
-        var repository = RepositoryRoot();
-        var docs = Path.Combine(repository, "docs", "public");
-        if (!Directory.Exists(docs))
-        {
-            docs = Path.Combine(repository, "docs");
-        }
+        var docs = TestEnvironment.UserDocs();
 
         var missing = Walk(root)
             .Where(command => !command.Hidden)
@@ -53,6 +49,24 @@ public sealed partial class DocumentedCommandsTests
             .ToList();
 
         Assert.True(problems.Count == 0, "The docs name commands or options the CLI doesn't have:\n" + string.Join('\n', problems));
+    }
+
+    /// <summary>
+    /// The docs and the skill say how the CLI works, not how to behave. These phrases are common
+    /// ways of giving advice, not the whole rule; see "Public-facing language" in AGENTS.md.
+    /// </summary>
+    [Fact]
+    public void DocsInformRatherThanInstruct()
+    {
+        var repository = TestEnvironment.RepositoryRoot();
+        var found = Directory.GetFiles(TestEnvironment.UserDocs(), "*.md", SearchOption.AllDirectories)
+            .Append(Path.Combine(repository, "src", "XboxDevCLI", "Resources", "SKILL.md"))
+            .Order(StringComparer.Ordinal)
+            .SelectMany(file => Advice().Matches(Whitespace().Replace(File.ReadAllText(file), " "))
+                .Select(match => $"{Path.GetRelativePath(repository, file).Replace('\\', '/')}: {match.Value.Trim()}"))
+            .ToArray();
+
+        Assert.True(found.Length == 0, string.Join('\n', found));
     }
 
     [Theory]
@@ -157,15 +171,8 @@ public sealed partial class DocumentedCommandsTests
     /// </summary>
     private static IEnumerable<(string File, int Line, string Text)> DocumentedCommands()
     {
-        var repository = RepositoryRoot();
-
-        // The development repository keeps the user docs in docs/public, and the released source
-        // keeps them in docs.
-        var docs = Path.Combine(repository, "docs", "public");
-        if (!Directory.Exists(docs))
-        {
-            docs = Path.Combine(repository, "docs");
-        }
+        var repository = TestEnvironment.RepositoryRoot();
+        var docs = TestEnvironment.UserDocs();
 
         var files = Directory.GetFiles(repository, "*.md")
             .Concat(Directory.GetFiles(docs, "*.md", SearchOption.AllDirectories))
@@ -288,18 +295,6 @@ public sealed partial class DocumentedCommandsTests
         return tokens;
     }
 
-    private static string RepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "XboxDevCLI.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.True(directory is not null, "Could not locate the repository root from the test directory.");
-        return directory!.FullName;
-    }
-
     [GeneratedRegex("""^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:&\s*)?(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"']*[\\/])?xbox(?:\.exe)?["']?(?:\s+|$)""")]
     private static partial Regex Invocation();
 
@@ -308,6 +303,12 @@ public sealed partial class DocumentedCommandsTests
 
     [GeneratedRegex(@"\G<[^\s<>]+>")]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"[^.]*\b(keep\b[^.]{0,40}\b(out of|secret)|(don't|do not|never) (share|paste|post|commit)|make sure|be careful|be sure to|get approval|ask (the user|for approval))\b[^.]*\.?", RegexOptions.IgnoreCase)]
+    private static partial Regex Advice();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
 
     [GeneratedRegex(@"^(```+|~~~+)")]
     private static partial Regex Fence();

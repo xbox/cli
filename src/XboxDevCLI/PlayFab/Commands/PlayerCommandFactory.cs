@@ -83,12 +83,13 @@ internal static class PlayerCommandFactory
         {
             playFabIdOption,
         };
+        var playerOptions = PlayerOptions.AddTo(command, playFabIdOption);
 
         command.SetAction((ParseResult parseResult, CancellationToken cancellationToken) =>
-            WithClientAsync(parseResult, cancellationToken, (client, output, stdout, stderr, cancellationToken) =>
+            playerOptions.WithClientAsync(parseResult, cancellationToken, (client, playFabId, output, stdout, stderr, cancellationToken) =>
                 RunGetAccountAsync(
                     client,
-                    parseResult.GetValue(playFabIdOption),
+                    playFabId,
                     output, stdout, stderr,
                     cancellationToken)));
 
@@ -101,6 +102,7 @@ internal static class PlayerCommandFactory
             Examples:
             [
                 new("Get a player's account", "xbox playfab player account get --playfab-id PLAYER123"),
+                new("Get the account of the player with an XBOX user ID", "xbox playfab player account get --player xbox/2533274900000001"),
             ],
             Terminal: AccountView));
     }

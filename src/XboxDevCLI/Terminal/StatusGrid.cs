@@ -73,16 +73,15 @@ internal sealed record StatusRow(Glyph? Glyph, Line Label, Line Value, Line? Det
 }
 
 /// <summary>
-/// Fixed widths for a grid's label and value columns, and whether it keeps a column for glyphs,
-/// so rows written at different times, such as a command's steps on stderr and its result on
-/// stdout, line up as one grid.
+/// Fixed widths for a grid's label and value columns, so rows written at different times, such as
+/// a command's steps on stderr and its result on stdout, line up as one grid. Every row of a grid
+/// with a layout keeps the glyph column, even a row without a glyph.
 /// </summary>
 /// <param name="LabelWidth">The label column's width in cells.</param>
 /// <param name="ValueWidth">The value column's width in cells.</param>
-/// <param name="Glyphs">Whether every row keeps the glyph column, even a row without a glyph.</param>
 /// <param name="LabelGap">The cells between the label column and the value.</param>
 /// <param name="ValueGap">The cells between the value column and the detail.</param>
-internal sealed record GridLayout(int LabelWidth, int ValueWidth, bool Glyphs = true, int LabelGap = 3, int ValueGap = 3)
+internal sealed record GridLayout(int LabelWidth, int ValueWidth, int LabelGap = 3, int ValueGap = 3)
 {
     /// <summary>
     /// The layout of a command's steps and the result under them, the design lead's: values from the
@@ -119,12 +118,10 @@ internal sealed class StatusGrid(IEnumerable<StatusRow> rows, GridLayout? layout
 
     private readonly IReadOnlyList<StatusRow> _rows = [.. rows];
 
-    internal IReadOnlyList<StatusRow> Rows => _rows;
-
     /// <summary>The grid as a Spectre.Console renderable.</summary>
     internal IRenderable ToRenderable(bool unicode)
     {
-        var glyphs = layout?.Glyphs == true || _rows.Any(row => row.Glyph is not null);
+        var glyphs = layout is not null || _rows.Any(row => row.Glyph is not null);
         var widestLabel = _rows.Select(row => Width(row.Label, unicode)).DefaultIfEmpty(0).Max();
         var widestValue = _rows.Where(HasDetail).Select(row => Width(row.Value, unicode)).DefaultIfEmpty(0).Max();
         var steps = GridLayout.Steps;
@@ -198,10 +195,13 @@ internal sealed class StatusGrid(IEnumerable<StatusRow> rows, GridLayout? layout
             cells.Add(row.Label.ToRenderable(unicode));
 
             var detail = HasDetail(row);
+
+            // NoWrap keeps the grid from shrinking the value's column and breaking an ID in it.
+            // Only the detail wraps, and BreaksAWord checked it has room for its longest word.
             var value = new GridColumn().Padding(0, 0, detail ? MinimumGap : 0, 0);
             if (detail)
             {
-                value.Width(_valueCell - MinimumGap);
+                value.Width(_valueCell - MinimumGap).NoWrap();
             }
 
             grid.AddColumn(value);
@@ -225,31 +225,14 @@ internal sealed class StatusGrid(IEnumerable<StatusRow> rows, GridLayout? layout
                 cells.Add((row.Glyph is null ? Line.Empty : Line.Of(row.Glyph), 1 + GlyphGap));
             }
 
-            var detail = HasDetail(row);
             cells.Add((row.Label, _labelCell));
             cells.Add((row.Value, _valueCell));
-            if (detail)
+            if (HasDetail(row))
             {
                 cells.Add((row.Detail!, 0));
             }
 
-            foreach (var (line, width) in cells)
-            {
-                var segments = ((IRenderable)line.ToRenderable(unicode))
-                    .Render(options, int.MaxValue)
-                    .Where(segment => !segment.IsLineBreak)
-                    .ToList();
-                foreach (var segment in segments)
-                {
-                    yield return segment;
-                }
-
-                var padding = width - Segment.CellCount(segments);
-                if (padding > 0)
-                {
-                    yield return new Segment(new string(' ', padding));
-                }
-            }
+            return cells.SelectMany(cell => cell.Line.PadRight(options, unicode, cell.Width));
         }
     }
 }

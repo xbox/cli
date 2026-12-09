@@ -65,15 +65,15 @@ public class PlayFabGroupCommandTests
     public void EntityTargetedCommands_RequireAnEntity(string verb)
     {
         var result = Program.BuildRootCommand().Parse(
-            $"playfab group {verb} --group-id GROUP123", Program.NoResponseFileConfig);
+            $"playfab group {verb} --group 0123456789ABCDEF", Program.NoResponseFileConfig);
 
         Assert.Contains(result.Errors, e => e.Message == EntityOptions.RequiredError);
     }
 
     [Theory]
     [InlineData("create --group-name Guild")]
-    [InlineData("invite accept --group-id GROUP123")]
-    [InlineData("application apply --group-id GROUP123")]
+    [InlineData("invite accept --group 0123456789ABCDEF")]
+    [InlineData("application apply --group 0123456789ABCDEF")]
     [InlineData("membership list")]
     [InlineData("membership opportunity list")]
     public void TitleDefaultCommands_DoNotRequireAnEntity(string verb)
@@ -110,21 +110,25 @@ public class PlayFabGroupCommandTests
     [Fact]
     public void BuildGetGroupCall_ById_MapsIdWithoutType()
     {
-        var (apiPath, request) = GroupCommandFactory.BuildGetGroupCall("G1", null);
+        var (apiPath, request) = GroupCommandFactory.BuildGetGroupCall("0123456789ABCDEF");
 
         Assert.Equal("/Group/GetGroup", apiPath);
-        Assert.Equal("G1", request.Group!.Id);
+        Assert.Equal("0123456789ABCDEF", request.Group!.Id);
         Assert.Null(request.Group!.Type);
         Assert.Null(request.GroupName);
     }
 
-    [Fact]
-    public void BuildGetGroupCall_ByName_MapsNameAndOmitsGroup()
+    [Theory]
+    [InlineData("Guild")]
+    [InlineData("0123456789ABCDEG")]
+    [InlineData("0123456789ABCDE")]
+    [InlineData(" Nod Arena clan ")]
+    public void BuildGetGroupCall_ByName_MapsNameAndOmitsGroup(string name)
     {
-        var (_, request) = GroupCommandFactory.BuildGetGroupCall(null, "Guild");
+        var (_, request) = GroupCommandFactory.BuildGetGroupCall(name);
 
         Assert.Null(request.Group);
-        Assert.Equal("Guild", request.GroupName);
+        Assert.Equal(name, request.GroupName);
     }
 
     [Fact]
@@ -200,7 +204,7 @@ public class PlayFabGroupCommandTests
 
     private static string[] MemberCommand(string verb, params string[] memberArgs)
     {
-        string[] prefix = ["--disable-telemetry", "playfab", "group", "member", verb, "--group-id", "GROUP123", "--playfab-title-id", "TEST123"];
+        string[] prefix = ["--disable-telemetry", "playfab", "group", "member", verb, "--group", "0123456789ABCDEF"];
         string[] suffix = verb == MemberChangeRole
             ? ["--member-type", "title_player_account", "--origin-role-id", "members", "--destination-role-id", "officers"]
             : ["--member-type", "title_player_account"];
@@ -213,76 +217,21 @@ public class PlayFabGroupCommandTests
     [InlineData(MemberChangeRole, "/Group/ChangeMemberRole")]
     public async Task MemberCommand_RepeatedMemberId_SendsEachIdOnceWithSharedType(string verb, string apiPath)
     {
-        var (exitCode, handler, stderr) = await InvokeMemberCommandAsync(MemberCommand(
+        var result = await PlayFabCommandRunner.InvokeAsync(MemberCommand(
             verb, "--member-id", "TITLEPLAYER123", "--member-id", " TITLEPLAYER456 ", "--member-id", "TITLEPLAYER123"));
 
-        Assert.Equal(0, exitCode);
-        Assert.Contains(apiPath, handler.LastRequestUri);
-        Assert.DoesNotContain("deprecated", stderr, StringComparison.Ordinal);
-        AssertMembers(handler, "TITLEPLAYER123", "TITLEPLAYER456");
-    }
-
-    [Theory]
-    [InlineData(MemberAdd)]
-    [InlineData(MemberRemove)]
-    [InlineData(MemberChangeRole)]
-    public async Task MemberCommand_DeprecatedMemberIds_StillSendsTheListAndWarns(string verb)
-    {
-        var (exitCode, handler, stderr) = await InvokeMemberCommandAsync(
-            MemberCommand(verb, "--member-ids", "TITLEPLAYER123, TITLEPLAYER456,"));
-
-        Assert.Equal(0, exitCode);
-        Assert.StartsWith(GroupCommandFactory.MemberIdOptions.DeprecationWarning + Environment.NewLine, stderr, StringComparison.Ordinal);
-        AssertMembers(handler, "TITLEPLAYER123", "TITLEPLAYER456");
-    }
-
-    [Theory]
-    [InlineData("--member-ids can't be combined with --member-id; repeat --member-id for each member.", "--member-id", "TITLEPLAYER123", "--member-ids", "TITLEPLAYER456")]
-    [InlineData("Each --member-id requires a non-empty value.", "--member-id", "TITLEPLAYER123", "--member-id", " ")]
-    [InlineData("--member-ids requires at least one member ID.", "--member-ids", " , ")]
-    [InlineData("Option '--member-id' is required.")]
-    public void MemberCommand_InvalidMemberIds_AreRefusedByTheParser(string expectedError, params string[] memberArgs)
-    {
-        foreach (var verb in new[] { MemberAdd, MemberRemove, MemberChangeRole })
-        {
-            var parseResult = Program.BuildRootCommand().Parse(MemberCommand(verb, memberArgs), Program.NoResponseFileConfig);
-
-            Assert.Equal(expectedError, Assert.Single(parseResult.Errors).Message);
-        }
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(apiPath, result.Handler.LastRequestUri);
+        AssertMembers(result.Handler, "TITLEPLAYER123", "TITLEPLAYER456");
     }
 
     private static void AssertMembers(MockHttpMessageHandler handler, params string[] expectedIds)
     {
         using var doc = JsonDocument.Parse(handler.LastRequestBody!);
-        Assert.Equal("GROUP123", doc.RootElement.GetProperty("Group").GetProperty("Id").GetString());
+        Assert.Equal("0123456789ABCDEF", doc.RootElement.GetProperty("Group").GetProperty("Id").GetString());
         var members = doc.RootElement.GetProperty("Members").EnumerateArray().ToList();
         Assert.Equal(expectedIds, members.Select(m => m.GetProperty("Id").GetString()));
         Assert.All(members, m => Assert.Equal("title_player_account", m.GetProperty("Type").GetString()));
-    }
-
-    private static async Task<(int ExitCode, MockHttpMessageHandler Handler, string Stderr)> InvokeMemberCommandAsync(string[] args)
-    {
-        var handler = new MockHttpMessageHandler(
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"code":200,"status":"OK","data":{}}""") });
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        var stderr = new StringWriter();
-        Program.ApiClientFactory = _ => PlayFabTestClient.Create(handler);
-        Console.SetOut(new StringWriter());
-        Console.SetError(stderr);
-        try
-        {
-            var parseResult = Program.BuildRootCommand().Parse(args, Program.NoResponseFileConfig);
-            Assert.Empty(parseResult.Errors);
-            var exitCode = await parseResult.InvokeAsync();
-            return (exitCode, handler, TestEnvironment.WithoutEndpointWarnings(stderr.ToString()));
-        }
-        finally
-        {
-            Program.ApiClientFactory = null;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
     }
 
     #endregion
@@ -383,14 +332,14 @@ public class PlayFabGroupCommandTests
     public async Task Get_ShowsTheGroupsFieldsWithItsRoleIds()
     {
         var (exitCode, stdout, _) = await RenderAsync(
-            """{"GroupName":"Nod Arena clan","Group":{"Id":"GROUP123","Type":"group"},"AdminRoleId":"admins","MemberRoleId":"members","Roles":{"admins":"Administrators","members":"Members"},"Created":"2026-12-01T17:30:00Z","ProfileVersion":3}""",
-            "group", "get", "--group-id", "GROUP123");
+            """{"GroupName":"Nod Arena clan","Group":{"Id":"0123456789ABCDEF","Type":"group"},"AdminRoleId":"admins","MemberRoleId":"members","Roles":{"admins":"Administrators","members":"Members"},"Created":"2026-12-01T17:30:00Z","ProfileVersion":3}""",
+            "group", "get", "--group", "0123456789ABCDEF");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
                 "Name              Nod Arena clan",
-                "Group ID          GROUP123",
+                "Group ID          0123456789ABCDEF",
                 "Roles             admins · members",
                 "Admin role        admins",
                 "Member role       members",
@@ -400,21 +349,20 @@ public class PlayFabGroupCommandTests
     }
 
     [Fact]
-    public async Task MemberAdd_NamesTheMembersFromItsOptions_AndWarnsOnceForMemberIds()
+    public async Task MemberAdd_NamesTheMembersFromItsOptions()
     {
-        var (exitCode, stdout, stderr) = await RenderAsync(
+        var (exitCode, stdout, _) = await RenderAsync(
             "{}",
-            "group", "member", "add", "--group-id", "GROUP123", "--member-ids", "TITLEPLAYER123,TITLEPLAYER456", "--member-type", "title_player_account");
+            "group", "member", "add", "--group", "0123456789ABCDEF", "--member-id", "TITLEPLAYER123", "--member-id", "TITLEPLAYER456", "--member-type", "title_player_account");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
                 "● Added       2 members",
-                "  Group       GROUP123",
+                "  Group       0123456789ABCDEF",
                 "  Role        Member role",
                 "  Members     TITLEPLAYER123 · TITLEPLAYER456"),
             stdout);
-        Assert.Equal(GroupCommandFactory.MemberIdOptions.DeprecationWarning + Environment.NewLine, stderr);
     }
 
     [Fact]
@@ -422,12 +370,12 @@ public class PlayFabGroupCommandTests
     {
         var (exitCode, stdout, _) = await RenderAsync(
             """{"SetResult":"None","OperationReason":"The profile version is 4, not 3.","ProfileVersion":4}""",
-            "group", "update", "--group-id", "GROUP123", "--group-name", "Nod Arena clan", "--expected-profile-version", "3");
+            "group", "update", "--group", "0123456789ABCDEF", "--group-name", "Nod Arena clan", "--expected-profile-version", "3");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
-                "! Skipped     GROUP123                    The profile version is 4, not 3.",
+                "! Skipped     0123456789ABCDEF            The profile version is 4, not 3.",
                 "  Name        Nod Arena clan",
                 "  Profile version  4"),
             stdout);
@@ -438,7 +386,7 @@ public class PlayFabGroupCommandTests
     {
         var (exitCode, stdout, _) = await RenderAsync(
             """{"Invitations":[{"InvitedEntity":{"Key":{"Id":"TITLEPLAYER123","Type":"title_player_account"}},"RoleId":"members","Expires":"2026-12-08T17:30:00Z"}]}""",
-            "group", "invite", "list", "--group-id", "GROUP123");
+            "group", "invite", "list", "--group", "0123456789ABCDEF");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
@@ -454,14 +402,14 @@ public class PlayFabGroupCommandTests
     public async Task MembershipList_ShowsTheEntitysRolesInEachGroup()
     {
         var (exitCode, stdout, _) = await RenderAsync(
-            """{"Groups":[{"GroupName":"Nod Arena clan","Group":{"Id":"GROUP123","Type":"group"},"Roles":[{"RoleId":"admins","RoleName":"Administrators"},{"RoleId":"members","RoleName":"Members"}]}]}""",
+            """{"Groups":[{"GroupName":"Nod Arena clan","Group":{"Id":"0123456789ABCDEF","Type":"group"},"Roles":[{"RoleId":"admins","RoleName":"Administrators"},{"RoleId":"members","RoleName":"Members"}]}]}""",
             "group", "membership", "list");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(
             Lines(
                 "NAME            ROLES             GROUP ID",
-                "Nod Arena clan  admins · members  GROUP123",
+                "Nod Arena clan  admins · members  0123456789ABCDEF",
                 string.Empty,
                 "1 group"),
             stdout);
@@ -472,7 +420,7 @@ public class PlayFabGroupCommandTests
     {
         var (exitCode, stdout, _) = await RenderAsync(
             """{"IsMember":true}""",
-            "group", "member", "is-member", "--group-id", "GROUP123", "--entity-id", "TITLEPLAYER123", "--entity-type", "title_player_account", "--output", "json-compact", "--data-only");
+            "group", "member", "is-member", "--group", "0123456789ABCDEF", "--entity-id", "TITLEPLAYER123", "--entity-type", "title_player_account", "--output", "json-compact", "--data-only");
 
         Assert.Equal(0, exitCode);
         Assert.Equal("""{"IsMember":true}""" + Environment.NewLine, stdout);
@@ -481,10 +429,14 @@ public class PlayFabGroupCommandTests
     private static string Lines(params string[] lines) =>
         string.Concat(lines.Select(line => line + Environment.NewLine));
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RenderAsync(string data, params string[] args)
+    private static Task<(int ExitCode, string Stdout, string Stderr)> RenderAsync(string data, params string[] args) =>
+        RenderAsync(
+            new MockHttpMessageHandler(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"code":200,"status":"OK","data":{{data}}}""") }),
+            args);
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RenderAsync(HttpMessageHandler handler, params string[] args)
     {
-        var handler = new MockHttpMessageHandler(
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"code":200,"status":"OK","data":{{data}}}""") });
         var originalOut = Console.Out;
         var originalError = Console.Error;
         var stdout = new StringWriter();
@@ -509,6 +461,103 @@ public class PlayFabGroupCommandTests
             Console.SetError(originalError);
         }
     }
+
+    #endregion
+
+    #region Finding a group by name or ID
+
+    // Any refusal of the lookup is reported as the service sent it; the error code doesn't matter.
+    private const string Refused =
+        """{"code":400,"status":"BadRequest","error":"InvalidParams","errorCode":1000,"errorMessage":"Invalid input parameters"}""";
+
+    private const string FoundByName =
+        """{"code":200,"status":"OK","data":{"Group":{"Id":"GROUP123","Type":"group"},"GroupName":"Nod Arena clan"}}""";
+
+    private const string FoundById =
+        """{"code":200,"status":"OK","data":{"Group":{"Id":"0123456789ABCDEF","Type":"group"},"GroupName":"Nod Arena clan"}}""";
+
+    private const string Ok = """{"code":200,"status":"OK","data":{}}""";
+
+    private const string GroupIdValue = "0123456789ABCDEF";
+
+    [Fact]
+    public async Task Group_ThatIsAnId_IsSentWithoutALookupOrARow()
+    {
+        var handler = Answering(Ok);
+
+        var (exitCode, _, stderr) = await RenderAsync(
+            handler, "group", "member", "list", "--group", GroupIdValue, "--output", "json-compact");
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(string.Empty, stderr);
+        Assert.Equal(["/Group/ListGroupMembers"], Paths(handler));
+        Assert.Equal(GroupIdValue, GroupId(handler.Requests[0].Text));
+    }
+
+    [Fact]
+    public async Task Group_ThatIsAName_IsNamedOnStderr_AndItsIdIsSent()
+    {
+        var handler = Answering(FoundByName);
+
+        var (exitCode, _, stderr) = await RenderAsync(
+            handler, "group", "member", "list", "--group", "Nod Arena clan", "--output", "json-compact");
+
+        Assert.Equal(0, exitCode);
+        Assert.Matches(@"^✓ Group +Nod Arena clan +GROUP123\r?\n$", stderr);
+        Assert.Equal(["/Group/GetGroup", "/Group/ListGroupMembers"], Paths(handler));
+        using (var lookup = JsonDocument.Parse(handler.Requests[0].Text))
+        {
+            Assert.Equal("Nod Arena clan", lookup.RootElement.GetProperty("GroupName").GetString());
+        }
+
+        Assert.Equal("GROUP123", GroupId(handler.Requests[1].Text));
+    }
+
+    [Fact]
+    public async Task Group_ThatMatchesNothing_WritesTheServiceJsonError_WithoutSendingTheCommand()
+    {
+        var handler = Answering(Refused, HttpStatusCode.BadRequest);
+
+        var (exitCode, _, stderr) = await RenderAsync(
+            handler, "group", "member", "list", "--group", "Nod Rally clan", "--output", "json-compact");
+
+        Assert.Equal(1, exitCode);
+        using var error = JsonDocument.Parse(stderr);
+        Assert.Equal("InvalidParams", error.RootElement.GetProperty("error").GetString());
+        Assert.Equal(1000, error.RootElement.GetProperty("errorCode").GetInt32());
+        Assert.Equal("--group Nod Rally clan", error.RootElement.GetProperty("lookup").GetString());
+        Assert.Equal(["/Group/GetGroup"], Paths(handler));
+    }
+
+    [Theory]
+    [InlineData("Nod Arena clan", FoundByName, "GROUP123")]
+    [InlineData(GroupIdValue, FoundById, GroupIdValue)]
+    public async Task Delete_ConfirmsWithTheNameAndId_ThenDeletesThatId(string group, string lookup, string groupId)
+    {
+        var handler = Answering(lookup);
+
+        var (exitCode, _, stderr) = await RenderAsync(
+            handler, "group", "delete", "--group", group, "--confirm", "--output", "json-compact");
+
+        Assert.Equal(0, exitCode);
+        Assert.Matches(
+            $@"^✓ Title +ABC123\r?\n✓ Group +Nod Arena clan\r?\n✓ Group ID +{groupId}\r?\n! Destructive +/Group/DeleteGroup +Can't be undone\r?\n✓ Confirm +DeleteGroup on ABC123\? +--confirm\r?\n$",
+            stderr);
+        Assert.Equal(["/Group/GetGroup", "/Group/DeleteGroup"], Paths(handler));
+        Assert.Equal(groupId, GroupId(handler.Requests[^1].Text));
+    }
+
+    private static string? GroupId(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("Group").GetProperty("Id").GetString();
+    }
+
+    /// <summary>Answers the lookup with <paramref name="lookup"/>, and every other request with success.</summary>
+    private static RoutingHttpHandler Answering(string lookup, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(request => request.Path == "/Group/GetGroup" ? RoutingHttpHandler.Json(lookup, status) : RoutingHttpHandler.Json(Ok));
+
+    private static string[] Paths(RoutingHttpHandler handler) => [.. handler.Requests.Select(request => request.Path)];
 
     #endregion
 }

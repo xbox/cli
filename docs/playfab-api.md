@@ -135,6 +135,9 @@ A failed call exits with code `1`:
   instead. When the call might have changed something, the JSON also has an `outcomeUnknown`
   field that says so; see
   [An interrupted write reports that its outcome is unknown](safety.md#an-interrupted-write-reports-that-its-outcome-is-unknown).
+  When the error came from looking up a [`--player`](commands/playfab/player.md#name-a-player-with---player)
+  or a [`--group`](commands/playfab/group.md) name, the JSON has a `lookup` field naming it, such as
+  `"lookup": "--player steam/76561190000000001"`, and the command's own request wasn't sent.
 - Other failures, such as network errors, write a row with their message to stderr, whatever
   `--output` is.
 - With `--data-only`, stdout is empty on an error.

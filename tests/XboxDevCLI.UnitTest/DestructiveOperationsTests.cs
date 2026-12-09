@@ -97,9 +97,9 @@ public class DestructiveOperationsTests
     [InlineData("Admin\\DeleteTitle")]
     [InlineData("/Admin/%44eleteTitle")]
     [InlineData("/MultiplayerServer/RolloverContainerRegistryCredentials")]
-    public void GetContextTarget_TitleWideOperationsActOnThePlayFabTitle(string apiPath)
+    public void GetContextTargets_TitleWideOperationsActOnThePlayFabTitle(string apiPath)
     {
-        Assert.Equal(new ContextTarget("--playfab-title-id"), DestructiveOperations.GetContextTarget(apiPath));
+        Assert.Equal([new ContextTarget("--playfab-title-id")], DestructiveOperations.GetContextTargets(apiPath));
     }
 
     /// <summary>Everything else acts on what its request names, or isn't destructive at all.</summary>
@@ -111,8 +111,8 @@ public class DestructiveOperationsTests
     [InlineData("/Admin/DeletePlayer")]
     [InlineData("/MultiplayerServer/DeleteBuild")]
     [InlineData("/Admin/GetTitleData")]
-    public void GetContextTarget_OtherOperationsHaveNone(string? apiPath)
+    public void GetContextTargets_OtherOperationsHaveNone(string? apiPath)
     {
-        Assert.Null(DestructiveOperations.GetContextTarget(apiPath));
+        Assert.Empty(DestructiveOperations.GetContextTargets(apiPath));
     }
 }

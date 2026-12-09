@@ -54,7 +54,7 @@ internal static class ContextCommandFactory
         "keys",
         [
             new TableColumn("KEY", "name", 24),
-            new TableColumn("USED BY", "usedBy", 88),
+            new TableColumn("USED BY", "usedBy", 100),
         ]);
 
     /// <summary>The table <c>context profile list</c> and <c>delete</c> render: one row per profile.</summary>
@@ -336,7 +336,7 @@ internal static class ContextCommandFactory
                 context =>
                 [
                     StatusRow.Field("Value", FirstValue(context.Payload, "value")),
-                    StatusRow.Field("Profile", Text(context.Payload, "profile")),
+                    StatusRow.Field("Profile", TerminalValues.Text(context.Payload, "profile")),
                 ])));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
@@ -413,8 +413,8 @@ internal static class ContextCommandFactory
                     "Removed",
                     context.ParseResult?.GetValue(allOption) == true
                         ? "All saved values"
-                        : Line.Join(Values(context.Payload).Select(value => (Line?)Text(value, "key")))),
-                context => [StatusRow.Field("Profile", Text(context.Payload, "profile"))])));
+                        : Line.Join(Values(context.Payload).Select(value => (Line?)TerminalValues.Text(value, "key")))),
+                context => [StatusRow.Field("Profile", TerminalValues.Text(context.Payload, "profile"))])));
 
         command.SetAction((parseResult, cancellationToken) => RunAsync(async () =>
         {
@@ -540,8 +540,7 @@ internal static class ContextCommandFactory
         }
 
         TelemetryRecorder.RecordError(TelemetryErrorTypes.Auth);
-        throw new InvalidOperationException(
-            $"Not signed in. Run '{CliIdentity.CommandName} auth login' first.");
+        throw new InvalidOperationException(AuthenticationService.NotSignedInMessage);
     }
 
     /// <summary>
@@ -631,12 +630,12 @@ internal static class ContextCommandFactory
         yield return StatusRow.Field(
             "Account",
             TerminalValues.Read(payload, "account.username") is { ValueKind: JsonValueKind.String } username
-                ? Subject(TerminalValues.Text(username))
+                ? TerminalValues.Text(username).In(StyleNames.GridValueSubject)
                 : "Not signed in");
-        yield return StatusRow.Field("Profile", Text(payload, "profile"));
+        yield return StatusRow.Field("Profile", TerminalValues.Text(payload, "profile"));
         foreach (var value in Values(payload))
         {
-            yield return StatusRow.Field(Text(value, "key").ToPlainText(), Text(value, "value"));
+            yield return StatusRow.Field(TerminalValues.Text(value, "key").ToPlainText(), TerminalValues.Text(value, "value"));
         }
     }
 
@@ -644,19 +643,12 @@ internal static class ContextCommandFactory
         TerminalValues.Read(payload, "values") is { ValueKind: JsonValueKind.Array } values ? values.EnumerateArray() : [];
 
     private static Line FirstValue(JsonElement payload, string property) =>
-        Values(payload).Select(value => Text(value, property)).FirstOrDefault() ?? TerminalValues.Missing;
+        Values(payload).Select(value => TerminalValues.Text(value, property)).FirstOrDefault() ?? TerminalValues.Missing;
 
     private static Line FirstName(JsonElement payload, string collection) =>
         TerminalValues.Read(payload, collection) is { ValueKind: JsonValueKind.Array } items && items.GetArrayLength() > 0
-            ? Text(items[0], "name")
+            ? TerminalValues.Text(items[0], "name")
             : TerminalValues.Missing;
-
-    private static Line Text(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
-            ? TerminalValues.Text(value)
-            : TerminalValues.Missing;
-
-    private static Line Subject(Line line) => line.In(StyleNames.GridValueSubject);
 
     private sealed record ContextRow(string Key, string? Value);
 

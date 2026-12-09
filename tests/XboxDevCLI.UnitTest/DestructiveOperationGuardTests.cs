@@ -202,8 +202,8 @@ public class DestructiveOperationGuardTests
     public static TheoryData<string[], string> DestructiveCommands => new()
     {
         { ["playfab", "api", "/Admin/DeleteTitle"], "/Admin/DeleteTitle" },
-        { ["playfab", "group", "delete", "--group-id", "G1"], "/Group/DeleteGroup" },
-        { ["playfab", "group", "role", "delete", "--group-id", "G1", "--role-id", "R1"], "/Group/DeleteRole" },
+        { ["playfab", "group", "delete", "--group", "0123456789ABCDEF"], "/Group/DeleteGroup" },
+        { ["playfab", "group", "role", "delete", "--group", "0123456789ABCDEF", "--role-id", "R1"], "/Group/DeleteRole" },
         {
             ["playfab", "file", "delete", "--entity-id", "E1", "--entity-type", "title_player_account", "save.dat"],
             "/File/DeleteFiles"
@@ -218,7 +218,7 @@ public class DestructiveOperationGuardTests
     [MemberData(nameof(DestructiveCommands))]
     public async Task MissingTitle_FailsBeforeAnyConfirmationPrompt(string[] command, string apiPath)
     {
-        var handler = SuccessHandler();
+        var handler = RoutingSuccessHandler();
 
         var result = await InvokeWithClientSeamAsync(handler, command);
 
@@ -226,7 +226,7 @@ public class DestructiveOperationGuardTests
         Assert.Contains("No playfab-title-id is set. Pass --playfab-title-id, set XBOX_PLAYFAB_TITLE_ID, or run 'xbox context set playfab-title-id <value>'.", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Can't be undone", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(apiPath, result.Stderr, StringComparison.Ordinal);
-        Assert.Null(handler.LastRequest);
+        Assert.Empty(handler.Requests);
     }
 
     /// <summary>With <c>--confirm</c>, a destructive command shows what it changes, without a blank line or a question, and sends its request.</summary>
@@ -234,7 +234,7 @@ public class DestructiveOperationGuardTests
     [MemberData(nameof(DestructiveCommands))]
     public async Task Confirmed_SendsTheRequest(string[] command, string apiPath)
     {
-        var handler = SuccessHandler();
+        var handler = RoutingSuccessHandler();
 
         var result = await InvokeWithClientSeamAsync(
             handler, [.. command, "--confirm", "--playfab-title-id", "ABC12"]);
@@ -243,18 +243,18 @@ public class DestructiveOperationGuardTests
         Assert.Matches(
             $@"! Destructive  {apiPath} +Can't be undone\r?\n✓ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +--confirm",
             result.Stderr);
-        Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
+        Assert.Equal(apiPath, handler.Requests[^1].Path);
     }
 
     /// <summary>
     /// Without <c>--confirm</c>, and with nobody to answer the prompt, a destructive command warns
-    /// and sends nothing.
+    /// and sends no change.
     /// </summary>
     [Theory]
     [MemberData(nameof(DestructiveCommands))]
     public async Task Unconfirmed_WarnsAndSendsNothing(string[] command, string apiPath)
     {
-        var handler = SuccessHandler();
+        var handler = RoutingSuccessHandler();
 
         var result = await InvokeWithClientSeamAsync(handler, [.. command, "--playfab-title-id", "ABC12"]);
 
@@ -262,8 +262,14 @@ public class DestructiveOperationGuardTests
         Assert.Contains($"! Destructive  {apiPath}", result.Stderr, StringComparison.Ordinal);
         Assert.Matches($@"(\r?\n){{2}}✗ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +Not confirmed", result.Stderr);
         Assert.Empty(result.Stdout);
-        Assert.Null(handler.LastRequest);
+        AssertSentOnlyALookup(handler);
     }
+
+    /// <summary>
+    /// A group command looks up the group it deletes, a read, before it asks; nothing else may be sent.
+    /// </summary>
+    private static void AssertSentOnlyALookup(RoutingHttpHandler handler) =>
+        Assert.All(handler.Requests, request => Assert.Equal("/Group/GetGroup", request.Path));
 
     /// <summary>
     /// The confirmation names the title a request goes to, but not for a studio operation, which
@@ -287,14 +293,14 @@ public class DestructiveOperationGuardTests
 
     /// <summary>
     /// With <c>--no-input</c>, a destructive command refuses even at a terminal that would answer
-    /// <c>yes</c>, names <c>--confirm</c>, and sends nothing. Without it, the same terminal is asked,
+    /// <c>yes</c>, names <c>--confirm</c>, and sends no change. Without it, the same terminal is asked,
     /// which shows the refusal came from <c>--no-input</c> rather than from a missing terminal.
     /// </summary>
     [Theory]
     [MemberData(nameof(DestructiveCommands))]
     public async Task NoInput_RefusesAtATerminalAndSendsNothing(string[] command, string apiPath)
     {
-        var handler = SuccessHandler();
+        var handler = RoutingSuccessHandler();
         int reads = 0;
         var terminal = new TerminalPrompt(
             () => true,
@@ -313,7 +319,7 @@ public class DestructiveOperationGuardTests
         Assert.Matches($@"✗ Confirm     {DestructiveOperations.GetOperationName(apiPath)} on ABC12\? +Not confirmed", result.Stderr);
         Assert.Contains("--confirm", result.Stderr, StringComparison.Ordinal);
         Assert.Equal(0, reads);
-        Assert.Null(handler.LastRequest);
+        AssertSentOnlyALookup(handler);
         // --no-input ends with the invocation that passed it.
         Assert.True(terminal.IsInteractive);
 
@@ -322,7 +328,7 @@ public class DestructiveOperationGuardTests
         Assert.Equal(0, asked.ExitCode);
         Assert.Contains("[yes/N]", asked.Stderr, StringComparison.Ordinal);
         Assert.Equal(1, reads);
-        Assert.Equal(apiPath, handler.LastRequest!.RequestUri!.AbsolutePath);
+        Assert.Equal(apiPath, handler.Requests[^1].Path);
     }
 
     /// <summary>
@@ -637,6 +643,40 @@ public class DestructiveOperationGuardTests
     }
 
     /// <summary>
+    /// A policy overwrite read from <c>--body-file -</c> needs <c>--confirm</c>, even when stdin
+    /// is a terminal that could be asked, because stdin already held the body.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 0)]
+    [InlineData(false, false, 0)]
+    public async Task PlayFabApiPolicyOverwriteFromStdin_NeedsConfirmEvenInATerminal(bool overwrite, bool confirm, int expectedExit)
+    {
+        var handler = SuccessHandler();
+        string body = $$"""{"PolicyName":"ApiPolicy","PolicyVersion":3,"OverwritePolicy":{{(overwrite ? "true" : "false")}},"Statements":[]}""";
+        using var stdin = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+        var terminal = new TerminalPrompt(
+            () => true, () => "yes", (_, _) => throw new InvalidOperationException("Must not read a secret."));
+        string[] args = ["playfab", "api", "/Admin/UpdatePolicy", "--body-file", "-", "--playfab-title-id", "ABC12"];
+
+        var result = await InvokeWithClientSeamAsync(handler, confirm ? [.. args, "--confirm"] : args, prompt: terminal, stdin: stdin);
+
+        Assert.Equal(expectedExit, result.ExitCode);
+        if (expectedExit == 0)
+        {
+            Assert.Equal(body, handler.LastRequestBody);
+        }
+        else
+        {
+            Assert.Equal(
+                "✗ Error       '/Admin/UpdatePolicy' is destructive and requires --confirm when --body-file - reads stdin."
+                    + Environment.NewLine,
+                result.Stderr);
+            Assert.Null(handler.LastRequest);
+        }
+    }
+
+    /// <summary>
     /// Named on the command line, the title's policy is overwritten as confirmed, whatever the
     /// environment says.
     /// </summary>
@@ -705,6 +745,187 @@ public class DestructiveOperationGuardTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("/File/DeleteFiles", handler.LastRequest!.RequestUri!.AbsolutePath);
+    }
+
+    /// <summary>
+    /// A <c>--player</c> other than <c>title/</c> is looked up in the title, so the title decides
+    /// whose files go, and has to be on the command line. Nothing is looked up or sent.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "saved context", "steam/76561190000000001")]
+    [InlineData(true, "XBOX_PLAYFAB_TITLE_ID", "steam/76561190000000001")]
+    [InlineData(false, "saved context", "PLAYER123")]
+    public async Task FileDeleteOfALookedUpPlayer_RefusesAnImplicitTitleAndSaysWhatToRun(bool fromVariable, string origin, string player)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--player", player, "--confirm"],
+            savedTitle: fromVariable ? null : "ABC12",
+            environmentTitle: fromVariable ? "ABC12" : null);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                $"· Context     --playfab-title-id ABC12    {origin}",
+                $"✗ Error       '/File/DeleteFiles' with --player {player} acts on playfab-title-id ABC12, which comes from {origin}.",
+                "              The target of a destructive operation must be named on the command line. To proceed, run:",
+                $"                xbox playfab file delete save.json --player {player} --confirm --playfab-title-id ABC12",
+            ],
+            result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>A title player account needs no lookup, so it names its target as fully as <c>--entity</c> does.</summary>
+    [Fact]
+    public async Task FileDeleteOfATitlePlayerAccount_AcceptsAnImplicitTitle()
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--player", "title/TITLEPLAYER123", "--confirm"],
+            savedTitle: "ABC12");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("/File/DeleteFiles", handler.LastRequest!.RequestUri!.AbsolutePath);
+        Assert.Contains("TITLEPLAYER123", handler.LastRequestBody);
+    }
+
+    /// <summary>
+    /// A batch that deletes, for a <c>--player</c> looked up in the title, acts on the title as
+    /// <c>file delete</c> does, so the title has to be on the command line. Nothing is looked up or sent.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "saved context")]
+    [InlineData(true, "XBOX_PLAYFAB_TITLE_ID")]
+    public async Task OperationExecuteThatDeletesForALookedUpPlayer_RefusesAnImplicitTitle(bool fromVariable, string origin)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "economy", "inventory", "operation", "execute", "--player", "steam/76561190000000001", "--operations", DeleteBatch, "--confirm"],
+            savedTitle: fromVariable ? null : "ABC12",
+            environmentTitle: fromVariable ? "ABC12" : null);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            $"✗ Error       '/Inventory/ExecuteInventoryOperations' with --player steam/76561190000000001 and a Delete operation acts on playfab-title-id ABC12, which comes from {origin}.",
+            result.Stderr);
+        Assert.Contains("<operations>", result.Stderr);
+        Assert.Contains("--confirm --playfab-title-id ABC12", result.Stderr);
+        Assert.DoesNotContain("sword", result.Stderr);
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>
+    /// Deleting keys of a player looked up by a platform ID in a title from saved context or the
+    /// environment lets the title decide whose keys go, so it's refused. Nothing is looked up or sent.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "saved context")]
+    [InlineData(true, "XBOX_PLAYFAB_TITLE_ID")]
+    public async Task PlayerDataDeleteOfAPlatformPlayer_RefusesAnImplicitTitle(bool fromVariable, string origin)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "player-data", "delete", "--player", "steam/76561190000000001", "--key", "Level", "--confirm"],
+            savedTitle: fromVariable ? null : "ABC12",
+            environmentTitle: fromVariable ? "ABC12" : null);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            $"✗ Error       '/Admin/UpdateUserData' with --player steam/76561190000000001 acts on playfab-title-id ABC12, which comes from {origin}.",
+            result.Stderr);
+        Assert.Contains("--confirm --playfab-title-id ABC12", result.Stderr);
+        Assert.Null(handler.LastRequest);
+    }
+
+    /// <summary>A master or title player account ID names the player itself, so an implicit title is accepted.</summary>
+    [Theory]
+    [InlineData("PLAYER123")]
+    [InlineData("master/PLAYER123")]
+    public async Task PlayerDataDeleteOfAPlayFabId_AcceptsAnImplicitTitle(string player)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "player-data", "delete", "--player", player, "--key", "Level", "--confirm"],
+            savedTitle: "ABC12");
+
+        Assert.DoesNotContain("acts on playfab-title-id", result.Stderr);
+        Assert.Equal("/Admin/UpdateUserData", handler.LastRequest!.RequestUri!.AbsolutePath);
+    }
+
+    /// <summary>
+    /// A title player account needs no lookup, and a batch that doesn't delete changes only the
+    /// player's inventory, so neither is refused an implicit title.
+    /// </summary>
+    [Theory]
+    [InlineData("title/TITLEPLAYER123", DeleteBatch, "/Inventory/ExecuteInventoryOperations")]
+    [InlineData("PLAYER123", """[{"Add":{"Item":{"Id":"sword"},"Amount":1}}]""", "/Profile/GetTitlePlayersFromMasterPlayerAccountIds")]
+    public async Task OperationExecute_AcceptsAnImplicitTitleWhenItNeedsNoLookupOrDoesNotDelete(string player, string batch, string lastPath)
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "economy", "inventory", "operation", "execute", "--player", player, "--operations", batch, "--confirm"],
+            savedTitle: "ABC12");
+
+        Assert.DoesNotContain("acts on playfab-title-id", result.Stderr);
+        Assert.Equal(lastPath, handler.LastRequest!.RequestUri!.AbsolutePath);
+    }
+
+    private const string DeleteBatch = """[{"Delete":{"Item":{"Id":"sword"}}}]""";
+
+    /// <summary>
+    /// The player is looked up before the confirmation, so the <c>· Player</c> row comes first,
+    /// and the confirmation names the title and whose files go.
+    /// </summary>
+    [Fact]
+    public async Task FileDelete_LooksThePlayerUpBeforeItAsks()
+    {
+        var handler = new MockHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"code":200,"status":"OK","data":{"TitlePlayerAccounts":{"PLAYER123":{"Id":"TITLEPLAYER123","Type":"title_player_account"}}}}"""),
+        });
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--player", "PLAYER123", "--playfab-title-id", "ABC12"]);
+
+        Assert.Equal(1, result.ExitCode);
+        var lines = result.Stderr.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Matches(@"^· Player +PLAYER123 +PLAYER123 · title player account TITLEPLAYER123$", lines[0]);
+        Assert.Matches(@"^✓ Title +ABC12$", lines[1]);
+        Assert.Matches(@"^✓ Entity +title_player_account TITLEPLAYER123$", lines[2]);
+        Assert.Matches(@"^. Confirm +DeleteFiles on ABC12\? +Not confirmed$", lines[5]);
+        Assert.Contains(lines, line => line.Contains("Not confirmed", StringComparison.Ordinal));
+        Assert.Equal("/Profile/GetTitlePlayersFromMasterPlayerAccountIds", handler.LastRequest!.RequestUri!.AbsolutePath);
+    }
+
+    /// <summary>The confirmation says where a title that isn't on the command line came from.</summary>
+    [Fact]
+    public async Task FileDelete_ConfirmationNamesWhereTheTitleCameFrom()
+    {
+        var handler = SuccessHandler();
+
+        var result = await InvokeWithClientSeamAsync(
+            handler,
+            ["playfab", "file", "delete", "save.json", "--entity", "title_player_account/TITLEPLAYER123"],
+            savedTitle: "ABC12");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Matches(@"(?m)^· Context +--playfab-title-id ABC12 +saved context\r?$", result.Stderr);
+        Assert.Contains("Entity      title_player_account TITLEPLAYER123", result.Stderr);
+        Assert.Null(handler.LastRequest);
     }
 
     /// <summary>
@@ -821,6 +1042,10 @@ public class DestructiveOperationGuardTests
             Content = new StringContent("""{"code":200,"status":"OK","data":{}}"""),
         });
 
+    /// <summary>Answers every request with its own success response, for a command that sends more than one.</summary>
+    private static RoutingHttpHandler RoutingSuccessHandler() =>
+        new(_ => RoutingHttpHandler.Json("""{"code":200,"status":"OK","data":{}}"""));
+
     /// <summary>
     /// Runs a command as Main does, filling in context values first, with
     /// <see cref="Program.ApiClientFactory"/> building the client over <paramref name="handler"/>,
@@ -830,11 +1055,12 @@ public class DestructiveOperationGuardTests
     /// <paramref name="savedTitle"/>, if saved; the developer's own variables are cleared.
     /// </summary>
     private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeWithClientSeamAsync(
-        MockHttpMessageHandler handler,
+        HttpMessageHandler handler,
         string[] args,
         string? savedTitle = null,
         string? environmentTitle = null,
-        TerminalPrompt? prompt = null)
+        TerminalPrompt? prompt = null,
+        Stream? stdin = null)
     {
         string[] variables =
         [
@@ -855,6 +1081,8 @@ public class DestructiveOperationGuardTests
             new FakeAuthenticationService(FakeAuthenticationService.CreateToken()),
             httpClient);
         Program.Prompt = prompt ?? TerminalPrompt.Default;
+        var originalInputFactory = Program.StandardInputFactory;
+        Program.StandardInputFactory = stdin is null ? originalInputFactory : () => stdin;
 
         try
         {
@@ -887,6 +1115,7 @@ public class DestructiveOperationGuardTests
         {
             Program.ApiClientFactory = null;
             Program.Prompt = TerminalPrompt.Default;
+            Program.StandardInputFactory = originalInputFactory;
             TestEnvironment.Reset();
             if (Directory.Exists(stateDirectory))
             {

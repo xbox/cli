@@ -198,21 +198,21 @@ internal static class WelcomeExperience
         }
     }
 
-    internal static bool SupportsColor(bool isRedirected) =>
+    /// <summary>
+    /// Whether <c>NO_COLOR</c>, <c>TERM</c>, and <c>CLICOLOR</c> allow color.
+    /// </summary>
+    internal static bool EnvironmentAllowsColor() =>
         SupportsColor(
-            isRedirected,
             Environment.GetEnvironmentVariable("NO_COLOR"),
             Environment.GetEnvironmentVariable("TERM"),
             Environment.GetEnvironmentVariable("CLICOLOR"));
 
     internal static bool SupportsColor(
-        bool isRedirected,
         string? noColor,
         string? term,
         string? cliColor)
     {
-        return !isRedirected
-            && noColor == null
+        return noColor == null
             && !string.Equals(term, "dumb", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(cliColor, "0", StringComparison.Ordinal);
     }

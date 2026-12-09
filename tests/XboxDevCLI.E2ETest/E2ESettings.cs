@@ -69,7 +69,7 @@ internal sealed class E2ESettings
     /// <summary>The game's service configuration ID.</summary>
     public string Scid { get; }
 
-    /// <summary>Text that, ignoring case, the game's name contains and no other game's name on the seller does.</summary>
+    /// <summary>Text that, ignoring case, the game's name contains.</summary>
     public string GameKeyword { get; }
 
     /// <summary>The job that created the game.</summary>

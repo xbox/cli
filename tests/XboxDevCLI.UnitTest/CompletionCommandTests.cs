@@ -15,7 +15,7 @@ public class CompletionCommandTests
     [InlineData("powershell", "Register-ArgumentCompleter -Native -CommandName xbox")]
     public async Task Completion_PrintsAScriptThatAsksTheCliForCandidates(string shell, string registration)
     {
-        var (exitCode, stdout, stderr) = await MainAsync(["completion", shell]);
+        var (exitCode, stdout, stderr) = await TestEnvironment.MainAsync(["completion", shell]);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stderr);
@@ -37,7 +37,7 @@ public class CompletionCommandTests
         // A service-principal mode with none of its settings fails anything that prepares sign-in.
         using var automation = TestEnvironment.UseAuthenticationMode("clientsecret");
 
-        var (exitCode, stdout, stderr) = await MainAsync([$"[suggest:{line.Length}]", line]);
+        var (exitCode, stdout, stderr) = await TestEnvironment.MainAsync([$"[suggest:{line.Length}]", line]);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(string.Empty, stderr);
@@ -49,7 +49,7 @@ public class CompletionCommandTests
     [Fact]
     public async Task CompletionQuery_ForAContextValue_OffersNoKeys()
     {
-        var (exitCode, stdout, _) = await MainAsync(["[suggest:26]", "context set sandbox-id sa"]);
+        var (exitCode, stdout, _) = await TestEnvironment.MainAsync(["[suggest:26]", "context set sandbox-id sa"]);
 
         Assert.Equal(0, exitCode);
         Assert.DoesNotContain("sandbox-id", stdout.Split(Environment.NewLine));
@@ -60,30 +60,20 @@ public class CompletionCommandTests
     [InlineData("xbl", "config", "save", "--sandbox-id")]
     public async Task SandboxIdWithoutAValue_IsAUsageError(params string[] args)
     {
-        var (exitCode, stdout, stderr) = await MainAsync(args);
+        var (exitCode, stdout, stderr) = await TestEnvironment.MainAsync(args);
 
         Assert.Equal(1, exitCode);
         Assert.Empty(stdout);
         Assert.StartsWith("Required argument missing for option: '--sandbox-id'.", stderr, StringComparison.Ordinal);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> MainAsync(string[] args)
+    [Fact]
+    public async Task CompletionWithoutAShell_ListsTheShells()
     {
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-        try
-        {
-            var exitCode = await Program.Main(args);
-            return (exitCode, stdout.ToString(), stderr.ToString());
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
+        var (exitCode, stdout, stderr) = await TestEnvironment.MainAsync(["completion"]);
+
+        Assert.Equal(1, exitCode);
+        Assert.Empty(stdout);
+        Assert.Contains("Name a shell: bash, zsh, fish, or powershell.", stderr, StringComparison.Ordinal);
     }
 }

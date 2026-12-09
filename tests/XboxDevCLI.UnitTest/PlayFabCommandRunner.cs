@@ -10,7 +10,8 @@ namespace XboxDevCLI.UnitTest;
 
 /// <summary>
 /// Runs the CLI against a mock PlayFab endpoint for title <c>ABC123</c>, capturing stdout,
-/// stderr and the request sent. Callers join the <c>ConsoleRedirect</c> collection.
+/// stderr and the request sent, or sends through <c>http</c> when given. Callers join the
+/// <c>ConsoleRedirect</c> collection.
 /// </summary>
 internal static class PlayFabCommandRunner
 {
@@ -21,7 +22,9 @@ internal static class PlayFabCommandRunner
         Stream? stdin = null,
         HttpStatusCode status = HttpStatusCode.OK,
         string responseBody = OkResponse,
-        bool telemetryEnabled = false)
+        bool telemetryEnabled = false,
+        HttpMessageHandler? http = null,
+        CancellationToken cancellationToken = default)
     {
         var originalInputFactory = Program.StandardInputFactory;
         var originalClientFactory = Program.ApiClientFactory;
@@ -33,7 +36,7 @@ internal static class PlayFabCommandRunner
         {
             Content = new StringContent(responseBody),
         });
-        using var httpClient = new HttpClient(handler);
+        using var httpClient = new HttpClient(http ?? handler);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["PlayFab:TitleId"] = "ABC123",
@@ -54,7 +57,7 @@ internal static class PlayFabCommandRunner
 
             var root = Program.BuildRootCommand();
             var parseResult = root.Parse([.. arguments, "--playfab-title-id", "ABC123"], Program.NoResponseFileConfig);
-            var exitCode = await parseResult.InvokeAsync();
+            var exitCode = await parseResult.InvokeAsync(cancellationToken: cancellationToken);
             return new PlayFabInvocation(exitCode, stdout.ToString(), stderr.ToString(), handler, root, parseResult);
         }
         finally

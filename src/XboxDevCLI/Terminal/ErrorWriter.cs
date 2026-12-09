@@ -28,7 +28,7 @@ internal static class ErrorWriter
     {
         var previous = CurrentFormat.Value;
         CurrentFormat.Value = format;
-        return new FormatScope(previous);
+        return new Restore(() => CurrentFormat.Value = previous);
     }
 
     /// <summary>
@@ -56,22 +56,36 @@ internal static class ErrorWriter
     /// says, the response itself when it isn't a PlayFab error, and, for a change whose outcome is
     /// unknown, the warning not to retry blindly.
     /// </summary>
-    internal static void Write(PlayFabApiException exception, TextWriter stderr)
+    /// <param name="exception">The failed request.</param>
+    /// <param name="stderr">Where to write the failure.</param>
+    /// <param name="lookup">
+    /// What the request was looking up, such as <c>--player steam/76561190000000001</c>, when it was a
+    /// lookup the command made before its own request: a row under the error, or <c>lookup</c> in JSON.
+    /// </param>
+    internal static void Write(PlayFabApiException exception, TextWriter stderr, string? lookup = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        if (!TryWriteJson(stderr, compact => Json(exception, compact)))
+        if (!TryWriteJson(stderr, compact => Json(exception, compact, lookup)))
         {
-            WriteRows(Rows(exception), stderr);
+            var rows = Rows(exception);
+            if (lookup is not null)
+            {
+                rows = rows.Append(StatusRow.Field(
+                    string.Empty, Line.Styled($"The request failed while looking up {lookup}.", StyleNames.ErrorMessage)));
+            }
+
+            WriteRows(rows, stderr);
         }
     }
 
     /// <summary>
     /// A failed PlayFab request as JSON: the error body PlayFab returned, with
-    /// <c>outcomeUnknown</c> added, holding the warning, when a change might have been applied.
+    /// <c>outcomeUnknown</c> added, holding the warning, when a change might have been applied, and
+    /// <c>lookup</c>, naming what was being looked up, for a lookup the command made first.
     /// <c>null</c> when there's no JSON body to write, such as when no response arrived.
     /// </summary>
-    internal static string? Json(PlayFabApiException exception, bool compact)
+    internal static string? Json(PlayFabApiException exception, bool compact, string? lookup = null)
     {
         if (exception.HttpStatusCode is null)
         {
@@ -88,7 +102,7 @@ internal static class ErrorWriter
             return null;
         }
 
-        if (exception.OutcomeWarning is null)
+        if (exception.OutcomeWarning is null && lookup is null)
         {
             return PlayFabApiClient.FormatJson(exception.RawBody, compact);
         }
@@ -98,7 +112,16 @@ internal static class ErrorWriter
             return null;
         }
 
-        error["outcomeUnknown"] = exception.OutcomeWarning;
+        if (exception.OutcomeWarning is not null)
+        {
+            error["outcomeUnknown"] = exception.OutcomeWarning;
+        }
+
+        if (lookup is not null)
+        {
+            error["lookup"] = lookup;
+        }
+
         return PlayFabApiClient.FormatJson(error.ToJsonString(), compact);
     }
 
@@ -121,11 +144,8 @@ internal static class ErrorWriter
     }
 
     /// <summary>Writes a failure's <paramref name="rows"/> to <paramref name="stderr"/>.</summary>
-    internal static void WriteRows(IEnumerable<StatusRow> rows, TextWriter stderr)
-    {
-        var stream = TerminalStream.For(stderr);
-        stream.Write(new StatusGrid(rows).ToRenderable(stream.Unicode));
-    }
+    internal static void WriteRows(IEnumerable<StatusRow> rows, TextWriter stderr) =>
+        ResultWriter.WriteRows(rows, stderr, layout: null);
 
     /// <summary>
     /// Writes a warning, such as that a service endpoint is overridden, led by <c>!</c>: its
@@ -139,7 +159,7 @@ internal static class ErrorWriter
         WriteMarked(
             stderr,
             Glyph.Warning,
-            [Line.Plain(Capitalize(first)), .. lines.Skip(1).Select(line => Line.Styled(line.Trim(), StyleNames.GridDetail))]);
+            [Line.Plain(TerminalValues.Capitalize(first)), .. lines.Skip(1).Select(line => Line.Styled(line.Trim(), StyleNames.GridDetail))]);
     }
 
     // The glyph, then the lines beside it, so a line that wraps at the terminal's edge stays
@@ -163,10 +183,7 @@ internal static class ErrorWriter
 
         protected override IEnumerable<Segment> Render(RenderOptions options, int maxWidth)
         {
-            var marker = ((IRenderable)Line.Of(glyph).ToRenderable(unicode)).Render(options, Indent)
-                .Where(segment => !segment.IsLineBreak)
-                .Append(new Segment(" "))
-                .ToList();
+            var marker = Line.Of(glyph).PadRight(options, unicode, Indent).ToList();
             var first = true;
             foreach (var line in lines)
             {
@@ -190,14 +207,6 @@ internal static class ErrorWriter
         }
     }
 
-    private sealed class FormatScope(string? previous) : IDisposable
-    {
-        public void Dispose() => CurrentFormat.Value = previous;
-    }
-
-    private static string Capitalize(string text) =>
-        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
-
     private static IEnumerable<StatusRow> Rows(PlayFabApiException exception)
     {
         if (exception.HttpStatusCode is not { } status)
@@ -211,14 +220,9 @@ internal static class ErrorWriter
             exception.ApiErrorMessage ?? exception.FailureMessage,
             Line.Join([Line.Plain($"HTTP {status}"), exception.ApiErrorCode is { } code ? Line.Plain($"code {code}") : null]));
 
-        foreach (var (field, message) in Details(exception.RawBody))
+        foreach (var row in BodyRows(exception.RawBody))
         {
-            yield return StatusRow.Field(field, message);
-        }
-
-        if (RetryAfterSeconds(exception.RawBody) is { } seconds)
-        {
-            yield return StatusRow.Field("Retry after", seconds == 1 ? "1 second" : $"{seconds} seconds");
+            yield return row;
         }
 
         if (exception.ApiErrorMessage is null && !string.IsNullOrWhiteSpace(exception.RawBody))
@@ -236,43 +240,36 @@ internal static class ErrorWriter
         }
     }
 
-    // PlayFab says how long to wait in retryAfterSeconds when it throttles a request.
-    private static long? RetryAfterSeconds(string body)
+    // PlayFab names each rejected field in errorDetails, with its messages, and says how long to
+    // wait in retryAfterSeconds when it throttles a request.
+    private static List<StatusRow> BodyRows(string body)
     {
+        List<StatusRow> rows = [];
         try
         {
             using var document = JsonDocument.Parse(body);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("retryAfterSeconds", out var seconds)
-                && seconds.ValueKind == JsonValueKind.Number
-                && seconds.TryGetInt64(out var value)
-                    ? value
-                    : null;
-        }
-        catch (Exception exception) when (exception is JsonException or ArgumentException)
-        {
-            return null;
-        }
-    }
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return rows;
+            }
 
-    // PlayFab names each rejected field in errorDetails, with its messages.
-    private static IEnumerable<(string Field, string Message)> Details(string body)
-    {
-        List<(string, string)> details = [];
-        try
-        {
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("errorDetails", out var errors)
-                && errors.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("errorDetails", out var errors) && errors.ValueKind == JsonValueKind.Object)
             {
                 foreach (var error in errors.EnumerateObject())
                 {
                     var messages = error.Value.ValueKind == JsonValueKind.Array
                         ? error.Value.EnumerateArray().Select(message => message.ToString())
                         : [error.Value.ToString()];
-                    details.AddRange(messages.Select(message => (error.Name, message)));
+                    rows.AddRange(messages.Select(message => StatusRow.Field(error.Name, message)));
                 }
+            }
+
+            if (root.TryGetProperty("retryAfterSeconds", out var seconds)
+                && seconds.ValueKind == JsonValueKind.Number
+                && seconds.TryGetInt64(out var value))
+            {
+                rows.Add(StatusRow.Field("Retry after", value == 1 ? "1 second" : $"{value} seconds"));
             }
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
@@ -280,6 +277,6 @@ internal static class ErrorWriter
             // The body isn't JSON; the message already says what failed.
         }
 
-        return details;
+        return rows;
     }
 }

@@ -64,8 +64,8 @@ internal static class ExperimentCommandFactory
                 TerminalColumn.Of("STATE", nameof(Experiment.State), 12),
                 TerminalColumn.Of("TYPE", nameof(Experiment.ExperimentType), 10),
                 new TerminalColumn("DATES", experiment => TerminalValues.DateRange(
-                    String(experiment, nameof(Experiment.StartDate)),
-                    String(experiment, nameof(Experiment.EndDate))).Range, 32),
+                    TerminalValues.String(experiment, nameof(Experiment.StartDate)),
+                    TerminalValues.String(experiment, nameof(Experiment.EndDate))).Range, 32),
                 TerminalColumn.Of("ID", nameof(Experiment.Id), 36)),
             Examples: [
                 new("List the experiments as a table", "xbox playfab experiment list --output table"),
@@ -167,6 +167,7 @@ internal static class ExperimentCommandFactory
             Terminal: TerminalView.Rows(context => TreatmentRows(context.Payload)),
             Examples: [
                 new("Get a player's treatments", "xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123"),
+                new("Get the treatments of the player with an XBOX user ID", "xbox playfab experiment treatment get --player xbox/2533274900000001"),
             ]));
 
         treatment.Subcommands.Add(leaf);
@@ -253,12 +254,12 @@ internal static class ExperimentCommandFactory
             yield break;
         }
 
-        yield return StatusRow.Field("Experiment", Text(scorecard, nameof(Scorecard.ExperimentName)).In(StyleNames.GridValueSubject));
+        yield return StatusRow.Field("Experiment", TerminalValues.Text(scorecard, nameof(Scorecard.ExperimentName)).In(StyleNames.GridValueSubject));
         yield return StatusRow.Field(
             "Generated",
-            TerminalValues.Read(scorecard, nameof(Scorecard.DateGenerated)) is { } generated ? TerminalValues.Time(generated) : TerminalValues.Missing,
-            Text(scorecard, nameof(Scorecard.LatestJobStatus)));
-        yield return StatusRow.Field("Events", Text(scorecard, nameof(Scorecard.EventsProcessed)));
+            TerminalValues.Time(scorecard, nameof(Scorecard.DateGenerated)),
+            TerminalValues.Text(scorecard, nameof(Scorecard.LatestJobStatus)));
+        yield return StatusRow.Field("Events", TerminalValues.Text(scorecard, nameof(Scorecard.EventsProcessed)));
         if (TerminalValues.Read(scorecard, nameof(Scorecard.SampleRatioMismatch)) is { ValueKind: JsonValueKind.True })
         {
             yield return StatusRow.Warning("Sample ratio", "Mismatch", "Variants didn't get the traffic they were allocated");
@@ -275,7 +276,7 @@ internal static class ExperimentCommandFactory
                     ? Line.Plain("control")
                     : null;
                 yield return StatusRow.Field(
-                    String(row, nameof(ScorecardDataRow.VariantName)) ?? "-",
+                    TerminalValues.String(row, nameof(ScorecardDataRow.VariantName)) ?? "-",
                     players,
                     Line.Join([control, Metric(row)]));
             }
@@ -285,16 +286,14 @@ internal static class ExperimentCommandFactory
     /// <summary>The variants an entity is in, then each variable it gets.</summary>
     internal static IEnumerable<StatusRow> TreatmentRows(JsonElement payload)
     {
-        var assignment = TerminalValues.Read(payload, nameof(GetTreatmentAssignmentResult.TreatmentAssignment));
-        var variants = assignment is { } value ? TerminalValues.Read(value, nameof(TreatmentAssignment.Variants)) : null;
-        yield return StatusRow.Field("Variants", variants is { } names ? TerminalValues.Text(names) : TerminalValues.Missing);
+        const string Assignment = nameof(GetTreatmentAssignmentResult.TreatmentAssignment);
+        yield return StatusRow.Field("Variants", TerminalValues.Text(payload, $"{Assignment}.{nameof(TreatmentAssignment.Variants)}"));
 
-        if (assignment is { } found
-            && TerminalValues.Read(found, nameof(TreatmentAssignment.Variables)) is { ValueKind: JsonValueKind.Array } variables)
+        if (TerminalValues.Read(payload, $"{Assignment}.{nameof(TreatmentAssignment.Variables)}") is { ValueKind: JsonValueKind.Array } variables)
         {
             foreach (var variable in variables.EnumerateArray())
             {
-                yield return StatusRow.Field(String(variable, nameof(Variable.Name)) ?? "-", Text(variable, nameof(Variable.Value)));
+                yield return StatusRow.Field(TerminalValues.String(variable, nameof(Variable.Name)) ?? "-", TerminalValues.Text(variable, nameof(Variable.Value)));
             }
         }
     }
@@ -311,18 +310,10 @@ internal static class ExperimentCommandFactory
             ? number.GetDouble().ToString("0.####", CultureInfo.InvariantCulture)
             : null;
         return Line.Join([
-            Line.Plain(string.Join(' ', new[] { String(metric, nameof(MetricData.Name)), value }.Where(part => part is not null))),
-            String(metric, nameof(MetricData.StatSigLevel)) is { } level ? Line.Plain(level) : null,
+            Line.Plain(string.Join(' ', new[] { TerminalValues.String(metric, nameof(MetricData.Name)), value }.Where(part => part is not null))),
+            TerminalValues.String(metric, nameof(MetricData.StatSigLevel)) is { } level ? Line.Plain(level) : null,
         ]);
     }
-
-    private static Line Text(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: not JsonValueKind.Null } value
-            ? TerminalValues.Text(value)
-            : TerminalValues.Missing;
-
-    private static string? String(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     #endregion
 }

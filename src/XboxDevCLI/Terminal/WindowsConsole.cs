@@ -8,7 +8,8 @@ namespace XboxDevCLI.Terminal;
 
 /// <summary>
 /// The Windows console on stdin and stdout, through kernel32. The terminal's answers arrive as
-/// key events once the input handle is in virtual terminal input mode.
+/// key events once the input handle is in virtual terminal input mode. <see cref="InterpretsEscapes"/>
+/// also turns on virtual terminal processing for stdout and stderr.
 /// </summary>
 internal sealed class WindowsConsole : IRawTerminal
 {
@@ -22,7 +23,11 @@ internal sealed class WindowsConsole : IRawTerminal
 
     private const int StandardInputHandle = -10;
     private const int StandardOutputHandle = -11;
+    private const int StandardErrorHandle = -12;
     private const uint WaitObject0 = 0;
+
+    private static readonly Lazy<bool> StdoutInterpretsEscapes = new(() => EnableEscapes(StandardOutputHandle));
+    private static readonly Lazy<bool> StderrInterpretsEscapes = new(() => EnableEscapes(StandardErrorHandle));
 
     private readonly nint input;
     private readonly nint output;
@@ -46,6 +51,34 @@ internal sealed class WindowsConsole : IRawTerminal
 
     /// <summary>The output mode for writing the query: escape sequences interpreted, not shown.</summary>
     internal static uint QueryOutputMode(uint mode) => mode | ProcessedOutput | VirtualTerminalProcessing;
+
+    /// <summary>
+    /// Whether stdout, or stderr when <paramref name="stderr"/> is set, interprets escape codes
+    /// rather than showing them as text. On Windows, the first call for each stream turns on the
+    /// console's virtual terminal processing, which stays on after the CLI exits.
+    /// </summary>
+    internal static bool InterpretsEscapes(bool stderr) => (stderr ? StderrInterpretsEscapes : StdoutInterpretsEscapes).Value;
+
+    /// <summary>
+    /// Whether an output stream whose console mode is <paramref name="mode"/> interprets escape
+    /// codes: when it isn't a console, which has no mode; when virtual terminal processing is on;
+    /// or when <paramref name="setMode"/> turns it on, which fails on a legacy console.
+    /// </summary>
+    internal static bool EnableEscapes(uint? mode, Func<uint, bool> setMode) =>
+        mode is not { } current
+        || (current & VirtualTerminalProcessing) != 0
+        || setMode(current | VirtualTerminalProcessing);
+
+    private static bool EnableEscapes(int standardHandle)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+
+        var handle = GetStdHandle(standardHandle);
+        return EnableEscapes(GetConsoleMode(handle, out var mode) ? mode : null, value => SetConsoleMode(handle, value));
+    }
 
     /// <summary>The character a key press types, or -1 for any other input event.</summary>
     internal static int TypedCharacter(InputRecord record) =>

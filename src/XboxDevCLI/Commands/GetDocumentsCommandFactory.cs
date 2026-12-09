@@ -210,7 +210,8 @@ internal static class GetDocumentsCommandFactory
                         paths.Length,
                         directory,
                         eTagPath),
-                    stdout);
+                    stdout,
+                    GridLayout.Steps);
                 return 0;
             }
 

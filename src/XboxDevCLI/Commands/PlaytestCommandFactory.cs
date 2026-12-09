@@ -61,15 +61,12 @@ internal static partial class PlaytestCommandFactory
     /// <paramref name="listCommand"/> is the <c>playtest list</c> command for the same game and
     /// seller, which a missing playtest points to. <paramref name="writing"/> is true for create,
     /// update, publish, and delete, which need permission to change the game's playtests.
-    /// <paramref name="audienceListCommand"/> is the <c>audience list</c> command for the same seller,
-    /// which an unknown audience points to.
     /// </summary>
     internal static string? DescribeRefusal(
         XboxPartnerApiException exception,
         bool comparing,
         string listCommand,
-        bool writing = false,
-        string audienceListCommand = "xbox audience list") =>
+        bool writing = false) =>
         TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") switch
         {
             XboxPartnerErrorGuidance.GameNotFoundCode => XboxPartnerErrorGuidance.DescribeGameNotFound(exception.RequestUri),
@@ -81,6 +78,9 @@ internal static partial class PlaytestCommandFactory
                 "You don't have Partner Center's Packages Read permission on this game for this seller. "
                 + "Ask a manager of the Partner Center account to give you the Developer role, which includes it, "
                 + "or pass --seller-id if the game belongs to another seller.",
+            "audience_permission_denied" =>
+                "You don't have Partner Center's customer groups Read permission for this seller, which a playtest with audiences needs. "
+                + "Ask a manager of the Partner Center account for access.",
             "playtest_not_enabled" =>
                 "Playtests aren't enabled for this game and seller, or the service couldn't check right now. "
                 + "If they should be enabled, try again later.",
@@ -99,8 +99,8 @@ internal static partial class PlaytestCommandFactory
             "playtest_not_deletable" =>
                 $"The playtest's status doesn't allow deleting it now. Check its status with '{CliIdentity.CommandName} playtest get'.",
             "playtest_audience_not_found" =>
-                "At least one --audience-id isn't one of the seller's audiences. "
-                + $"To see them, run: {audienceListCommand}",
+                "At least one --audience-id isn't one of the seller's Playtest audiences. "
+                + $"Find audience IDs with '{CliIdentity.CommandName} audience list'.",
             "playtest_package_platform_mismatch" =>
                 "A package doesn't target the platform of the option it was passed in: --pc-package-id takes a PC package "
                 + "and --console-package-id takes a console package. "
@@ -383,24 +383,19 @@ internal static partial class PlaytestCommandFactory
             name, description, longDescription, start, end, duration, pcPackage, consolePackage, audienceIds, confirm);
     }
 
-    internal const string AudienceIdFormat =
-        "An audience ID is up to 128 letters, digits, '_', '.', or '-', but not '.' or '..', "
-        + "such as 1152921504606846976, as shown by 'xbox audience list'.";
-
-    [GeneratedRegex("^[A-Za-z0-9_.-]{1,128}$")]
-    private static partial Regex AudienceIdPattern();
-
-    internal static bool IsAudienceId(string value) =>
-        AudienceIdPattern().IsMatch(value) && !XboxPartnerClient.IsDotSegment(value);
+    internal static readonly string AudienceIdFormat =
+        "An audience ID is a Playtest audience GUID, such as 11111111-2222-3333-4444-555555555555. "
+        + "Numeric customer group IDs aren't supported. "
+        + $"Find audience IDs with '{CliIdentity.CommandName} audience list'.";
 
     private static Option<string[]> CreateAudienceIdOption(bool clearable)
     {
         var option = new Option<string[]>("--audience-id")
         {
             Description = clearable
-                ? "Audience that can join, from audience list. Repeat for more. Replaces every audience; \"\" alone "
-                    + "removes them."
-                : "Audience that can join, from audience list. Repeat for more.",
+                ? "Audience that can join, by its ID from audience list. Repeat for more. Replaces every "
+                    + "audience; \"\" alone removes them."
+                : "Audience that can join, by its ID from audience list. Repeat for more.",
             HelpName = "id",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
@@ -423,7 +418,7 @@ internal static partial class PlaytestCommandFactory
                 return;
             }
 
-            foreach (var value in values.Where(value => !IsAudienceId(value)))
+            foreach (var value in values.Where(value => !XboxPartnerClient.IsAudienceId(value)))
             {
                 result.AddError($"Invalid --audience-id '{XboxPartnerCommandSupport.ForTerminal(value)}'. {AudienceIdFormat}");
             }
@@ -443,6 +438,7 @@ internal static partial class PlaytestCommandFactory
         return (result.GetValue(option) ?? [])
             .Select(value => value.Trim())
             .Where(value => value.Length > 0)
+            .Select(XboxPartnerClient.NormalizeAudienceId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
     }
@@ -565,22 +561,7 @@ internal static partial class PlaytestCommandFactory
         XboxPartnerJobDependencies dependencies)
     {
         var details = CreateDetailOptions(required: true, "Create without asking first.");
-        var idempotencyKeyOption = new Option<string?>("--idempotency-key")
-        {
-            Description = "Key that makes a repeated create return the playtest the first one made. Default: a new GUID.",
-            HelpName = "key",
-        };
-        idempotencyKeyOption.Validators.Add(result =>
-        {
-            // The service trims the key and takes 1 to 50 characters. Printable ASCII only: the HTTP stack would send a
-            // line break as it is, and refuses a non-ASCII character only after the request has started, which reads as exit 3.
-            if (result.Tokens.Count > 0
-                && result.Tokens[0].Value.Trim() is var key
-                && (key.Length is 0 or > 50 || !key.All(character => character is >= ' ' and <= '~')))
-            {
-                result.AddError("--idempotency-key must be 1 to 50 printable ASCII characters, such as a GUID.");
-            }
-        });
+        var idempotencyKeyOption = XboxPartnerCommandSupport.CreateIdempotencyKeyOption("create", "playtest");
         var game = XboxPartnerGameResolver.CreateGameOptions();
         var seller = XboxPartnerCommandSupport.CreateSellerIdOption();
         var baseUrl = XboxPartnerCommandSupport.CreateBaseUrlOption();
@@ -672,7 +653,7 @@ internal static partial class PlaytestCommandFactory
                 "writes the playtest as playtest get does. stderr gives the command that publishes it.",
             Examples:
             [
-                new("Create a playtest for an audience", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --end 2026-11-15 --audience-id 1152921504606846976"),
+                new("Create a playtest for an audience", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --end 2026-11-15 --audience-id 11111111-2222-3333-4444-555555555555"),
                 new("Create a two-week playtest", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --duration 2w"),
                 new("Create a playtest with a PC package", "xbox playtest create --store-id 9N0000000000 --name \"Nod Arena alpha\" --start 2026-11-01 --end 2026-11-15 --pc-package-id 11111111-2222-3333-4444-555555555555"),
             ],
@@ -898,7 +879,7 @@ internal static partial class PlaytestCommandFactory
             Examples:
             [
                 new("Change the end date, only if nobody changed the playtest since you read it", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --end 2026-11-30 --if-match 0x8DD1234ABCD5678"),
-                new("Replace the audiences", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --audience-id 1152921504606846976 --audience-id 1152921504606846977"),
+                new("Replace the audiences", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --audience-id 22222222-3333-4444-5555-666666666666 --audience-id 33333333-4444-5555-6666-777777777777"),
                 new("Replace the PC package, and remove the console package", "xbox playtest update 11111111-2222-3333-4444-555555555555 --store-id 9N0000000000 --pc-package-id 22222222-3333-4444-5555-666666666666 --console-package-id \"\""),
             ],
             ExitCodes:
@@ -1007,8 +988,14 @@ internal static partial class PlaytestCommandFactory
         if (request.AudienceIds is { } audiences)
         {
             yield return audiences.Count == 0
-                ? StatusRow.Field("Audiences", "None", "It can't be published until it has one")
-                : StatusRow.Field("Audiences", Line.Join(audiences.Select(audience => (Line?)audience)));
+                ? StatusRow.Field(
+                    "Audiences",
+                    "None",
+                    "Removes every audience, including any not in audience list. It can't be published until it has one")
+                : StatusRow.Field(
+                    "Audiences",
+                    Line.Join(audiences.Select(audience => (Line?)audience)),
+                    "Replaces every audience, including any not in audience list");
         }
 
         if (Packages(request) is { IsEmpty: false } packages)
@@ -1064,7 +1051,6 @@ internal static partial class PlaytestCommandFactory
     {
         // Set once the game is known, so a missing playtest can point to its list.
         var listCommand = "xbox playtest list";
-        var audienceListCommand = "xbox audience list";
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1081,7 +1067,6 @@ internal static partial class PlaytestCommandFactory
             {
                 sellerId = await XboxPartnerCommandSupport.GetSellerIdAsync(result, sellerOption)
                     .WaitAsync(cancellationToken);
-                audienceListCommand = XboxPartnerCommandSupport.BuildRecoveryCommand(result, "audience list", sellerId);
                 storeId = await XboxPartnerGameResolver.ResolveStoreIdAsync(
                     result, game, client, baseUrl, sellerId, cancellationToken);
             }
@@ -1102,7 +1087,7 @@ internal static partial class PlaytestCommandFactory
             return 1;
         }
         catch (XboxPartnerApiException exception)
-            when (DescribeRefusal(exception, comparing, listCommand, writing, audienceListCommand) is { } diagnosis)
+            when (DescribeRefusal(exception, comparing, listCommand, writing) is { } diagnosis)
         {
             XboxPartnerCommandSupport.WriteGatewayError(exception, result, diagnosis, exception.CorrelationId);
             return 1;

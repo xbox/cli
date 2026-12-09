@@ -52,8 +52,8 @@ internal static partial class XboxLiveWebServiceCommandFactory
         var destination = new Option<string>("--dest")
         {
             HelpName = "file",
-            Description = "New file to save the certificate and its private key in: .pfx or .p12, protected by a "
-                + "password, or .pem, unencrypted, on macOS and Linux. With --public-key-file, .pem, .cer, or .crt.",
+            Description = "New file for the certificate and its private key: .pfx or .p12 with a password, or "
+                + "unencrypted .pem on macOS and Linux.",
             Required = true,
         };
         var sandbox = new Option<string?>("--sandbox-id")
@@ -71,8 +71,8 @@ internal static partial class XboxLiveWebServiceCommandFactory
         var publicKeyFile = new Option<string?>("--public-key-file")
         {
             HelpName = "file",
-            Description = "Certify your own 2048-bit RSA public key instead of making one: a PEM file, or the base64 "
-                + "key blob Partner Center's PowerShell script prints, or - for stdin.",
+            Description = "Certify your own 2048-bit RSA public key: a PEM file, the base64 blob Partner Center's "
+                + "PowerShell script prints, or - for stdin.",
         };
         var confirm = CreateConfirmOption("Create without asking first.");
         var command = new Command("create", "Create a certificate for a web service, and save it with its private key");
@@ -261,8 +261,7 @@ internal static partial class XboxLiveWebServiceCommandFactory
             if (key is not null && !pfx)
             {
                 ErrorWriter.WriteWarning(
-                    $"Saved the certificate and its private key to '{input.Destination}', unencrypted. Keep the file "
-                        + "secret.",
+                    $"Saved the certificate and its private key to '{input.Destination}', unencrypted.",
                     Console.Error);
             }
             else

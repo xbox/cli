@@ -20,7 +20,7 @@ internal static class XboxPartnerGameDetailsFormatter
         var stream = TerminalStream.For(stdout);
         if (details.Rows.Count > 0)
         {
-            stream.Write(new StatusGrid(details.Rows).ToRenderable(stream.Unicode));
+            ResultWriter.WriteRows(details.Rows, stdout, layout: null);
         }
 
         if (details.Caption is { } caption)

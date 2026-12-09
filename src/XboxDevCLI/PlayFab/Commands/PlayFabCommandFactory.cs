@@ -23,6 +23,7 @@ internal static class PlayFabCommandFactory
         playFabCommand.Subcommands.Add(Experimental(GroupCommandFactory.Create()));
         playFabCommand.Subcommands.Add(PlayerDataCommandFactory.Create());
         playFabCommand.Subcommands.Add(EconomyCommandFactory.Create());
+        playFabCommand.Subcommands.Add(Experimental(MatchmakingCommandFactory.Create()));
         playFabCommand.Subcommands.Add(Experimental(ExperimentCommandFactory.Create()));
         playFabCommand.Subcommands.Add(Experimental(PlayerCommandFactory.Create()));
         playFabCommand.Subcommands.Add(Experimental(PrivacyCommandFactory.Create()));
@@ -31,6 +32,6 @@ internal static class PlayFabCommandFactory
         return playFabCommand.Requires(CommandRequirement.Authentication).Calls(ServiceEndpoints.PlayFab);
     }
 
-    private static Command Experimental(Command command) =>
+    internal static Command Experimental(Command command) =>
         command.WithMetadata(CommandMetadataRegistry.GetMetadata(command) with { Stage = CommandStage.Experimental });
 }

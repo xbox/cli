@@ -8,19 +8,12 @@ using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.PlayFab.Commands;
 using XboxDevCLI.Output;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
 public class CloudScriptCommandTests
 {
-    private static readonly TerminalCapabilities TerminalAt100 = new(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100);
-
-    private static OutputOptions TerminalOptions(params string[] args) => OutputOptions.From(Program.BuildRootCommand().Parse(args));
-
-    private static string Lines(params string[] lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
-
     [Fact]
     public async Task FunctionList_ShowsEachFunctionsAddressWithoutItsKey()
     {
@@ -32,15 +25,15 @@ public class CloudScriptCommandTests
             """));
         using var client = PlayFabTestClient.Create(handler);
         var stdout = new StringWriter();
-        using var _ = TerminalStream.Simulate(TerminalAt100);
+        using var _ = TestEnvironment.SimulateTerminal();
 
         var exit = await CloudScriptFunctionCommandFactory.RunListAsync(
-            client, null, TerminalOptions("playfab", "cloudscript", "function", "list"), stdout, new StringWriter(), CancellationToken.None);
+            client, null, TestEnvironment.TerminalOptions("playfab", "cloudscript", "function", "list"), stdout, new StringWriter(), CancellationToken.None);
 
         Assert.Equal(0, exit);
         Assert.DoesNotContain("SECRET", stdout.ToString(), StringComparison.Ordinal);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "NAME          TRIGGER  ADDRESS",
                 "MatchWebhook  HTTP     https://nodpublishers.azurewebsites.net/api/MatchWebhook",
                 "OnQueue       Queue    -",

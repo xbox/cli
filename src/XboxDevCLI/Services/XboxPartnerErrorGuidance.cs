@@ -15,7 +15,10 @@ internal static class XboxPartnerErrorGuidance
     internal const string RateLimitedHint =
         "You sent too many requests in a short time. If a script runs these commands, slow it down.";
 
-    /// <summary>The problem <c>code</c> of a 404 for a Store ID the seller has no game with, on the package and playtest routes.</summary>
+    /// <summary>
+    /// The problem <c>code</c> of a 404 for a Store ID the seller has no game with, on the package and playtest routes,
+    /// and for a Store ID whose product isn't a game, on the age ratings route.
+    /// </summary>
     internal const string GameNotFoundCode = "game_not_found";
 
     /// <summary>
@@ -24,7 +27,53 @@ internal static class XboxPartnerErrorGuidance
     /// </summary>
     internal const string SellerNotAuthorizedCode = "identity_override_not_authorized";
 
-    /// <summary>Whether <paramref name="exception"/> is a <c>game_not_found</c> rather than a missing package or playtest.</summary>
+    /// <summary>The problem <c>code</c> of a 403 for a signed-in account that doesn't belong to any Partner Center seller.</summary>
+    internal const string NoSellerCode = "partner_center_user_not_found";
+
+    /// <summary>What's wrong when the signed-in account doesn't belong to a seller.</summary>
+    internal const string NoSellerMessage = "Your account doesn't belong to a Partner Center seller.";
+
+    /// <summary>The ways out when the signed-in account doesn't belong to a seller, one per line.</summary>
+    internal static readonly string[] NoSellerHints =
+    [
+        "If you use Partner Center, sign in with that account.",
+        "If your studio uses Partner Center, ask an owner or manager to add you.",
+        "If you're new to XBOX development, sign up at https://developer.microsoft.com/games/partner/signup",
+    ];
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is a refusal because the signed-in account doesn't belong to a seller:
+    /// a 403 with <see cref="NoSellerCode"/>, or a 403 whose detail says it couldn't find a Partner Center user
+    /// or that the account isn't authorized for any XBOX seller account.
+    /// </summary>
+    internal static bool IsNoSeller(XboxPartnerApiException exception)
+    {
+        if (exception.StatusCode != HttpStatusCode.Forbidden)
+        {
+            return false;
+        }
+
+        if (Commands.TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") == NoSellerCode)
+        {
+            return true;
+        }
+
+        string? detail = Commands.TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "detail");
+        return detail is not null
+            && (detail.Contains(NoPartnerCenterUserDetail, StringComparison.OrdinalIgnoreCase)
+                || detail.Contains(NoAuthorizedSellerDetail, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The words a service without <see cref="NoSellerCode"/> uses in its detail for the same refusal.</summary>
+    private const string NoPartnerCenterUserDetail = "couldn't find a Partner Center user";
+
+    /// <summary>
+    /// The words of the 403 for an account that belongs to no seller. Its code, <c>xbox_seller_not_authorized</c>,
+    /// is also used when Partner Center couldn't verify the account, so only the detail identifies it.
+    /// </summary>
+    private const string NoAuthorizedSellerDetail = "not authorized for an XBOX seller account";
+
+    /// <summary>Whether <paramref name="exception"/> is a <c>game_not_found</c> rather than another 404.</summary>
     internal static bool IsGameNotFound(XboxPartnerApiException exception) =>
         exception.StatusCode == HttpStatusCode.NotFound
         && Commands.TestAccountCommandFactory.ReadProblemString(exception.ResponseBody, "code") == GameNotFoundCode;

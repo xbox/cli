@@ -92,12 +92,8 @@ internal sealed record PackageUpgrader(
 
     private static IReadOnlyList<int> FindOtherRunningCopies()
     {
-        var executable = Environment.ProcessPath;
-        if (string.IsNullOrEmpty(executable))
-        {
-            return [];
-        }
-
+        // Only a copy Detect found a package manager for gets here, and Detect needs the path.
+        var executable = Environment.ProcessPath!;
         var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
         try
         {

@@ -11,8 +11,6 @@ namespace XboxDevCLI.UnitTest;
 /// <summary>
 /// MSAL's account lookup takes no cancellation token, so Ctrl-C must still end the wait on it.
 /// </summary>
-// Registering the real token cache warns on stderr when Linux has no keyring.
-[Collection("ConsoleRedirect")]
 public class AuthenticationServiceCancellationTests
 {
     public static TheoryData<string> AccountReads => ["account", "token", "logout"];

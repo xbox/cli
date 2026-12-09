@@ -13,7 +13,12 @@ namespace XboxDevCLI.Commands;
 /// The draft and published sides come from the configuration status, which has every document's hash,
 /// so they're read without downloading anything; their bytes are downloaded, pinned to the
 /// status's versions, only for a line diff. Any other version is downloaded whole. Each side holds
-/// the documents XBOX services compare for its scope, the same ones <c>config status</c> lists.
+/// the documents XBOX services compare for its scope, the same ones <c>config status</c> lists. With
+/// <paramref name="allTitleDocuments"/>, the title's sides that <see cref="GetDraftAsync"/> and
+/// <see cref="GetVersionAsync"/> return also hold <c>dataplatformconfig</c>, <c>titlepriv</c>, and
+/// <c>nsal</c>, which go live with each sandbox's own publish rather than through <c>HIDDEN</c>: they're
+/// saved in the title's draft, so a title restore puts them back too.
+/// <paramref name="sandbox"/> is the sandbox, for the sandbox scope.
 /// A title named by <paramref name="titleId"/> is resolved to its SCID by the first status read,
 /// which every comparison starts with, and the rest of the reads use that SCID.
 /// </remarks>
@@ -22,36 +27,37 @@ internal sealed class XboxLiveConfigurationComparer(
     long? sellerId,
     XboxLiveScope scope,
     Guid? scid,
-    string? titleId = null)
+    string? sandbox,
+    string? titleId = null,
+    bool allTitleDocuments = false)
 {
     private const string TitleDraftSandbox = XboxLiveConfigurationScope.TitleDraftSandbox;
     private const string TitlePublishedSandbox = XboxLiveConfigurationScope.TitleLiveSandbox;
     private const string WorkingView = "working";
     private const string PublishedView = "published";
 
-    private readonly Dictionary<string, (XboxLiveConfigurationStatus Status, IReadOnlyList<string> Notes)> _statuses = new(StringComparer.Ordinal);
+    private (XboxLiveConfigurationStatus Status, IReadOnlyList<string> Notes)? _status;
 
     /// <summary>
     /// The scope's draft compared with its published version, with what each save since the last
     /// publish changed, as <c>config status</c> describes it.
     /// </summary>
     public async Task<XboxLiveComparisonResult> CompareDraftWithLiveAsync(
-        string? sandbox,
         XboxLiveComparisonOptions options,
         CancellationToken cancellationToken)
     {
-        (XboxLiveConfigurationStatus status, IReadOnlyList<string> notes) = await ReadStatusAsync(sandbox, cancellationToken).ConfigureAwait(false);
+        (XboxLiveConfigurationStatus status, IReadOnlyList<string> notes) = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
         Dictionary<string, XboxLiveDocumentStatus> descriptions = (status.Documents ?? [])
             .Where(document => document.DescriptionStatus is not null)
             .ToDictionary(document => document.Name!, StringComparer.Ordinal);
         XboxLiveComparisonResult result = await XboxLiveConfigurationComparison
-            .CompareAsync(scope, scid, Published(status, sandbox), Draft(status, sandbox), descriptions, options, cancellationToken)
+            .CompareAsync(scope, scid, Published(status), Draft(status), descriptions, options, cancellationToken)
             .ConfigureAwait(false);
         return result with { Notes = [.. notes, .. result.Notes] };
     }
 
     /// <summary>
-    /// Compares two sides. A sandbox's published version compared with its own draft is described as
+    /// Compares two sides. The published version compared with the draft is described as
     /// <see cref="CompareDraftWithLiveAsync"/> describes it, from the same status.
     /// </summary>
     public Task<XboxLiveComparisonResult> CompareAsync(
@@ -59,37 +65,58 @@ internal sealed class XboxLiveConfigurationComparer(
         XboxLiveConfigurationSnapshot @new,
         XboxLiveComparisonOptions options,
         CancellationToken cancellationToken) =>
-        old.Origin == XboxLiveSnapshotOrigin.Published
-        && @new.Origin == XboxLiveSnapshotOrigin.Draft
-        && string.Equals(old.Side.Sandbox, @new.Side.Sandbox, StringComparison.Ordinal)
-            ? CompareDraftWithLiveAsync(@new.Side.Sandbox, options, cancellationToken)
+        old.Origin == XboxLiveSnapshotOrigin.Published && @new.Origin == XboxLiveSnapshotOrigin.Draft
+            ? CompareDraftWithLiveAsync(options, cancellationToken)
             : XboxLiveConfigurationComparison.CompareAsync(scope, scid, old, @new, null, options, cancellationToken);
 
-    /// <summary>The scope's latest draft. <paramref name="sandbox"/> names the sandbox, for the sandbox scope.</summary>
-    public async Task<XboxLiveConfigurationSnapshot> GetDraftAsync(string? sandbox, CancellationToken cancellationToken) =>
-        Draft(await GetStatusAsync(sandbox, cancellationToken).ConfigureAwait(false), sandbox);
+    /// <summary>The scope's latest draft.</summary>
+    public async Task<XboxLiveConfigurationSnapshot> GetDraftAsync(CancellationToken cancellationToken) =>
+        Draft(await GetStatusAsync(cancellationToken).ConfigureAwait(false));
 
     /// <summary>
-    /// A version of <paramref name="sandbox"/>'s configuration, or of the title's or the account's
-    /// for those scopes, by its number: the draft or published version it names. The current draft or
+    /// A version of the sandbox's configuration, or of the title's or the account's for those
+    /// scopes, by its number: the draft or published version it names. The current draft or
     /// published version reads from the scope's status, which has every document's hash. Any other
     /// version is downloaded from the scope's drafts, and then, if they don't hold it, from its
     /// published versions.
     /// </summary>
-    public async Task<XboxLiveConfigurationSnapshot> GetVersionAsync(
-        ulong version,
-        string? sandbox,
-        CancellationToken cancellationToken)
+    public async Task<XboxLiveConfigurationSnapshot> GetVersionAsync(ulong version, CancellationToken cancellationToken)
     {
-        XboxLiveConfigurationStatus status = await GetStatusAsync(sandbox, cancellationToken).ConfigureAwait(false);
+        XboxLiveConfigurationStatus status = await GetStatusAsync(cancellationToken).ConfigureAwait(false);
         if (status.Draft?.Version == version)
         {
-            return Draft(status, sandbox);
+            return Draft(status);
         }
 
         if (status.Published?.Version == version)
         {
-            return Published(status, sandbox);
+            XboxLiveConfigurationSnapshot live = Published(status);
+            if (scope != XboxLiveScope.Title || !allTitleDocuments)
+            {
+                return live;
+            }
+
+            // The title's status has no published hash for the documents each sandbox's own publish
+            // makes live, so they're read from the version's copies.
+            var liveDocuments = new Dictionary<string, XboxLiveSnapshotDocument>(live.Documents, StringComparer.Ordinal);
+            foreach ((string name, byte[] content) in await DownloadAsync(
+                         PublishedSet, PublishedView, version, [], XboxLiveDiffDocuments.PublishedSourcePrefix, cancellationToken)
+                     .ConfigureAwait(false))
+            {
+                if (XboxLiveConfigurationScopes.PublishesWithSandbox(name))
+                {
+                    liveDocuments[name] = new XboxLiveSnapshotDocument(
+                        name, XboxLiveConfigurationScopes.Title, XboxLiveConfigurationComparison.Hash(content), content);
+                }
+            }
+
+            return new XboxLiveConfigurationSnapshot
+            {
+                Side = live.Side,
+                Origin = live.Origin,
+                Documents = liveDocuments,
+                ReadContentAsync = live.ReadContentAsync,
+            };
         }
 
         XboxPartnerDocumentArchive? archive = null;
@@ -97,8 +124,8 @@ internal sealed class XboxLiveConfigurationComparer(
         string? notFoundCorrelationId = null;
         foreach ((string? set, string view) in new[]
                  {
-                     (DraftSet(sandbox), WorkingView),
-                     (PublishedSet(sandbox), PublishedView),
+                     (DraftSet, WorkingView),
+                     (PublishedSet, PublishedView),
                  })
         {
             try
@@ -150,7 +177,7 @@ internal sealed class XboxLiveConfigurationComparer(
             Side = new XboxLiveDiffSide
             {
                 View = published ? XboxLiveSideViews.Published : XboxLiveSideViews.Draft,
-                Sandbox = SideSandbox(sandbox),
+                Sandbox = SideSandbox,
                 Version = archive.Version,
             },
             Origin = XboxLiveSnapshotOrigin.Version,
@@ -158,27 +185,25 @@ internal sealed class XboxLiveConfigurationComparer(
             HoldsTitleDocuments = scope != XboxLiveScope.Sandbox || published,
         };
     }
-    private async Task<XboxLiveConfigurationStatus> GetStatusAsync(string? sandbox, CancellationToken cancellationToken) =>
-        (await ReadStatusAsync(sandbox, cancellationToken).ConfigureAwait(false)).Status;
+    private async Task<XboxLiveConfigurationStatus> GetStatusAsync(CancellationToken cancellationToken) =>
+        (await ReadStatusAsync(cancellationToken).ConfigureAwait(false)).Status;
 
     /// <summary>
-    /// A scope's status, read once, as <c>config status</c> reads it: for a sandbox, with what
+    /// The scope's status, read once, as <c>config status</c> reads it: for a sandbox, with what
     /// each save since the last publish changed, and a note when that couldn't be read.
     /// </summary>
     private async Task<(XboxLiveConfigurationStatus Status, IReadOnlyList<string> Notes)> ReadStatusAsync(
-        string? sandbox,
         CancellationToken cancellationToken)
     {
-        if (!_statuses.TryGetValue(Key(sandbox), out var read))
+        if (_status is null)
         {
-            read = await ConfigStatusCommandFactory
+            _status = await ConfigStatusCommandFactory
                 .GetAsync(client, sellerId, scope, scid, sandbox, cancellationToken, scid is null ? titleId : null, readLastPublish: false)
                 .ConfigureAwait(false);
-            scid ??= read.Status.Scid;
-            _statuses[Key(sandbox)] = read;
+            scid ??= _status.Value.Status.Scid;
         }
 
-        return read;
+        return _status.Value;
     }
     /// <summary>
     /// The scope a document of a found version belongs to, or null when the scope's comparison
@@ -192,7 +217,7 @@ internal sealed class XboxLiveConfigurationComparer(
             case XboxLiveScope.Account:
                 return XboxLiveConfigurationScopes.Account;
             case XboxLiveScope.Title:
-                return XboxLiveConfigurationScopes.PublishesWithSandbox(name) ? null : XboxLiveConfigurationScopes.Title;
+                return !allTitleDocuments && XboxLiveConfigurationScopes.PublishesWithSandbox(name) ? null : XboxLiveConfigurationScopes.Title;
         }
 
         if (XboxLiveDiffDocuments.IsInternal(name))
@@ -213,9 +238,9 @@ internal sealed class XboxLiveConfigurationComparer(
         return XboxLiveConfigurationScopes.Sandbox;
     }
 
-    private XboxLiveConfigurationSnapshot Draft(XboxLiveConfigurationStatus status, string? sandbox) => new()
+    private XboxLiveConfigurationSnapshot Draft(XboxLiveConfigurationStatus status) => new()
     {
-        Side = XboxLiveDiffSide.From(XboxLiveSideViews.Draft, SideSandbox(sandbox), status.Draft),
+        Side = XboxLiveDiffSide.From(XboxLiveSideViews.Draft, SideSandbox, status.Draft),
         Origin = XboxLiveSnapshotOrigin.Draft,
         Documents = Documents(status, document => document.DraftHash),
         ReadContentAsync = async (documents, cancellationToken) =>
@@ -241,13 +266,13 @@ internal sealed class XboxLiveConfigurationComparer(
         },
     };
 
-    private XboxLiveConfigurationSnapshot Published(XboxLiveConfigurationStatus status, string? sandbox) => new()
+    private XboxLiveConfigurationSnapshot Published(XboxLiveConfigurationStatus status) => new()
     {
-        Side = XboxLiveDiffSide.From(XboxLiveSideViews.Published, SideSandbox(sandbox), status.Published),
+        Side = XboxLiveDiffSide.From(XboxLiveSideViews.Published, SideSandbox, status.Published),
         Origin = XboxLiveSnapshotOrigin.Published,
         Documents = Documents(status, document => document.PublishedHash),
         ReadContentAsync = (documents, cancellationToken) => DownloadAsync(
-            PublishedSet(sandbox),
+            PublishedSet,
             PublishedView,
             status.Published?.Version,
             documents,
@@ -255,10 +280,10 @@ internal sealed class XboxLiveConfigurationComparer(
             cancellationToken),
     };
 
-    private string? SideSandbox(string? sandbox) => scope == XboxLiveScope.Sandbox ? sandbox : null;
+    private string? SideSandbox => scope == XboxLiveScope.Sandbox ? sandbox : null;
 
     /// <summary>The sandbox whose draft holds the scope's draft: the title's is <c>ALL</c>.</summary>
-    private string? DraftSet(string? sandbox) => scope switch
+    private string? DraftSet => scope switch
     {
         XboxLiveScope.Sandbox => sandbox,
         XboxLiveScope.Title => TitleDraftSandbox,
@@ -266,7 +291,7 @@ internal sealed class XboxLiveConfigurationComparer(
     };
 
     /// <summary>The sandbox whose published view holds the scope's published versions: the title's is <c>HIDDEN</c>.</summary>
-    private string? PublishedSet(string? sandbox) => scope switch
+    private string? PublishedSet => scope switch
     {
         XboxLiveScope.Sandbox => sandbox,
         XboxLiveScope.Title => TitlePublishedSandbox,
@@ -276,14 +301,15 @@ internal sealed class XboxLiveConfigurationComparer(
     /// <summary>
     /// The status's documents that hold <paramref name="hash"/>. The title's status also lists the
     /// title documents each sandbox's own publish makes live; a publish to <c>HIDDEN</c> doesn't
-    /// change them, so the title's comparison leaves them out, as <c>config status</c> does.
+    /// change them, so the title's comparison leaves them out, as <c>config status</c> does, unless
+    /// it keeps all the title's documents.
     /// </summary>
     private Dictionary<string, XboxLiveSnapshotDocument> Documents(
         XboxLiveConfigurationStatus status,
         Func<XboxLiveDocumentStatus, string?> hash) =>
         (status.Documents ?? [])
             .Where(document => hash(document) is not null
-                && !string.Equals(document.PublishesWith, XboxLiveConfigurationScopes.Sandbox, StringComparison.Ordinal))
+                && (allTitleDocuments || !string.Equals(document.PublishesWith, XboxLiveConfigurationScopes.Sandbox, StringComparison.Ordinal)))
             .ToDictionary(
                 document => document.Name!,
                 document => new XboxLiveSnapshotDocument(
@@ -356,8 +382,6 @@ internal sealed class XboxLiveConfigurationComparer(
         && entry.Length > XboxLiveDiffDocuments.PublishedSourcePrefix.Length
             ? entry[XboxLiveDiffDocuments.PublishedSourcePrefix.Length..]
             : null;
-
-    private static string Key(string? sandbox) => sandbox ?? string.Empty;
 }
 
 /// <summary>A comparison that can't run as asked, with a message that says what to do instead.</summary>

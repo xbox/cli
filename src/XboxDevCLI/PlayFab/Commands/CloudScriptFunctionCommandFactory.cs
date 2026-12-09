@@ -231,7 +231,8 @@ internal static class CloudScriptFunctionCommandFactory
             Output: "A row for each function, with its name, trigger, and the queue, event hub, or URL it's "
                 + "reached at. A URL is shown without its query, which can hold the function key. "
                 + "--output json writes each function's FunctionName and FunctionAddress, or with --type, its URL, "
-                + "queue, or event hub.",
+                + "queue, or event hub. Without --type, each FunctionAddress can contain a function key. With --type, "
+                + "JSON can include queue and event hub connection strings, and HTTP function URLs with function keys.",
             Terminal: TerminalView.Collection(
                 nameof(ListFunctionsResult.Functions),
                 "function",

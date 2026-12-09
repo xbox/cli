@@ -438,7 +438,7 @@ public sealed class GetTitlePlayersFromMasterPlayerAccountIdsResponse
     /// Dictionary of master player ids mapped to title player entity keys and id pairs
     /// </summary>
     [JsonPropertyName("TitlePlayerAccounts")]
-    public EntityKey? TitlePlayerAccounts { get; set; }
+    public Dictionary<string, EntityKey>? TitlePlayerAccounts { get; set; }
 
 }
 
@@ -448,7 +448,7 @@ public sealed class GetTitlePlayersFromProviderIDsResponse
     /// Dictionary of provider identifiers mapped to title_player_account lineage. Missing lineage indicates the player either doesn't exist or doesn't play the requested title.
     /// </summary>
     [JsonPropertyName("TitlePlayerAccounts")]
-    public EntityLineage? TitlePlayerAccounts { get; set; }
+    public Dictionary<string, EntityLineage>? TitlePlayerAccounts { get; set; }
 
 }
 

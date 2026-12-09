@@ -80,16 +80,16 @@ internal sealed record TerminalPrompt(
     }
 
     /// <summary>
-    /// Asks the user to type <paramref name="word"/> to go ahead, a stronger confirmation than
+    /// Asks the user to type <c>yes</c> to go ahead, a stronger confirmation than
     /// <see cref="ConfirmAsync"/> for operations that can't be undone. <c>y</c> doesn't count.
     /// A blank line comes before it, as before <see cref="ConfirmAsync"/>.
     /// </summary>
-    public async Task<bool> ConfirmTypedAsync(StepLog log, Line question, string word, CancellationToken cancellationToken)
+    public async Task<bool> ConfirmTypedAsync(StepLog log, Line question, CancellationToken cancellationToken)
     {
         EnsureInteractive();
         log.WriteLine();
-        string? answer = await AskAsync(log, question, $"[{word}/N]", cancellationToken).ConfigureAwait(false);
-        return string.Equals(answer?.Trim(), word, StringComparison.OrdinalIgnoreCase);
+        string? answer = await AskAsync(log, question, "[yes/N]", cancellationToken).ConfigureAwait(false);
+        return string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

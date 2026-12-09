@@ -17,15 +17,16 @@ See [Experimental commands](cli-command-lifecycle.md).
 
 | Command | Description |
 | --- | --- |
-| [`auth`](commands/auth.md) | Authenticate with Microsoft Entra ID. |
+| [`auth`](commands/auth.md) | Sign in with Microsoft Entra ID. |
 | [`context`](commands/context.md) | Save default values, such as the seller and PlayFab title, for later commands. |
 | [`game`](commands/game.md) | List, get, and create Partner Center games. |
 | [`seller`](commands/seller.md) | List the Partner Center sellers available to the signed-in developer. |
 | [`sandbox`](commands/sandbox.md) | List, get, and create XBOX sandboxes. |
-| [`audience`](commands/audience.md) | List, get, create, and update a seller's audiences (Experimental). |
+| [`audience`](commands/audience.md) | List, get, create, and update a seller's Playtest audiences, and request their access codes (Experimental). |
 | [`package`](commands/package.md) | List and get game packages (Experimental). |
 | [`playtest`](commands/playtest.md) | List, get, diff, create, update, publish, and delete the playtests of a game. |
 | [`store-listing`](commands/store-listing.md) | Get a game's Store listing text in one language (Experimental). |
+| [`age-rating`](commands/age-rating.md) | Get a game's age ratings (Experimental). |
 | [`pc`](commands/pc.md) | Get or switch the XBOX sandbox this Windows PC uses (Experimental). |
 | [`test-account`](commands/test-account.md) | Create, update, and delete XBOX test account batches, follow their creation jobs, read batches, and look up an account's batch and whether its access expired. |
 | [`playfab`](commands/playfab.md) | Inspect and manage PlayFab services. |

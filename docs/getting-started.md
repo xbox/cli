@@ -80,9 +80,9 @@ To work with one game, save its XBOX title ID from the `TITLE ID` column as your
 xbox context set title-id <TITLE_ID>
 ```
 
-The [`package`](commands/package.md), [`playtest`](commands/playtest.md), and
-[`store-listing`](commands/store-listing.md) commands, and the [`xbl`](commands/xbl.md#title-targeting)
-commands that take a title, then use it without `--title-id`, and find the game's Store ID or
+The [`age-rating`](commands/age-rating.md), [`package`](commands/package.md),
+[`playtest`](commands/playtest.md), and [`store-listing`](commands/store-listing.md) commands,
+and the [`xbl`](commands/xbl.md#title-targeting) commands that take a title, then use it without `--title-id`, and find the game's Store ID or
 service configuration identifier (SCID) from it. To use another game for one command, pass
 `--title-id`. See [Context](commands/context.md).
 

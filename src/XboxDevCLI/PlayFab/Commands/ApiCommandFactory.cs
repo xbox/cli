@@ -95,14 +95,15 @@ internal static class ApiCommandFactory
                 + "entity token, so operations that accept only player or game server entity tokens "
                 + "aren't authorized.",
             Output: "The response's data, indented. --output json writes the PlayFab response envelope: "
-                + "code, status, and data. --data-only with it writes only data.",
+                + "code, status, and data. --data-only with it writes only data. Responses can contain credentials, "
+                + "such as passwords, connection strings, and pre-authenticated URLs.",
             Terminal: TerminalView.Json,
             // Read-only operations with no dedicated command, and no inline JSON, which Windows
             // PowerShell 5.1 and cmd don't pass through intact.
             Examples: [
                 new("Read the title's catalog configuration", "xbox playfab api /Catalog/GetCatalogConfig"),
-                new("List matchmaking queues as one line of JSON", "xbox playfab api /Match/ListMatchmakingQueues --data-only --output json-compact"),
-                new("Search catalog items, with the request in a file", "xbox playfab api /Catalog/SearchItems --body-file search.json"),
+                new("List leaderboard definitions as one line of JSON", "xbox playfab api /Leaderboard/ListLeaderboardDefinitions --data-only --output json-compact"),
+                new("Get a leaderboard definition, with the request in a file", "xbox playfab api /Leaderboard/GetLeaderboardDefinition --body-file leaderboard.json"),
             ],
             LearnMore: [
                 "Operations, and their request and response schemas, are in PlayFab's docs:",

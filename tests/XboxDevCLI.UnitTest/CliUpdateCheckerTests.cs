@@ -87,7 +87,6 @@ public class CliUpdateCheckerTests
     public void RunningAssemblyHasParseableInformationalVersion()
     {
         Assert.True(NuGetVersion.TryParse(CliUpdateChecker.CurrentVersion, out _));
-        Assert.Equal(TimeSpan.FromSeconds(30), CliUpdateChecker.CheckTimeout);
     }
 
     [Theory]

@@ -99,7 +99,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
         var run = await InvokeAsync(
             handler,
-            ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "22222222-3333-4444-5555-666666666666",
+            ["create", "--name", "Nod Arena matchmaker", "--business-partner", "22222222-3333-4444-5555-666666666666",
                 .. Seller, "--output", "json-compact"]);
 
         Assert.Equal(0, run.ExitCode);
@@ -117,7 +117,7 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
 
         var run = await InvokeAsync(
             handler,
-            ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "22222222-3333-4444-5555-666666666666",
+            ["create", "--name", "Nod Arena matchmaker", "--business-partner", "22222222-3333-4444-5555-666666666666",
                 .. Seller]);
 
         Assert.Equal(1, run.ExitCode);
@@ -129,17 +129,37 @@ public sealed class XboxLiveWebServiceCommandTests : IDisposable
             StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Create_WithABusinessPartnerIdThatIsNotAGuid_SendsNothing()
+    [Theory]
+    [InlineData(" nod arena SERVICES ", 0)]
+    [InlineData("Nod Rally services", 1)]
+    public async Task Create_WithABusinessPartnerName_SendsTheIdOfTheOneItNames(string name, int exitCode)
     {
-        var handler = new RoutingHttpHandler(_ => RoutingHttpHandler.Json(Service, HttpStatusCode.Created));
+        var handler = new RoutingHttpHandler(request => request.Route == "businesspartners"
+            ? RoutingHttpHandler.Json(
+                """{"businessPartners":[{"businessPartnerId":"22222222-3333-4444-5555-666666666666","name":"Nod Arena services"}]}""")
+            : RoutingHttpHandler.Json(Service, HttpStatusCode.Created));
 
-        var run = await InvokeAsync(
-            handler, ["create", "--name", "Nod Arena matchmaker", "--business-partner-id", "nod", .. Seller]);
+        var run = await InvokeAsync(handler, ["create", "--name", "Nod Arena matchmaker", "--business-partner", name, .. Seller]);
 
-        Assert.Equal(1, run.ExitCode);
-        Assert.Contains("Invalid --business-partner-id 'nod': it must be a GUID", run.Stderr, StringComparison.Ordinal);
-        Assert.Empty(handler.Requests);
+        Assert.Equal(exitCode, run.ExitCode);
+        Assert.Equal("/xboxpartner/v1/xboxlive/businesspartners", handler.Requests[0].Path);
+        if (exitCode == 0)
+        {
+            Assert.Contains(
+                "✓ Business partner | Nod Arena services | 22222222-3333-4444-5555-666666666666",
+                StepRowText.Flat(run.Stderr),
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "\"businessPartnerId\":\"22222222-3333-4444-5555-666666666666\"",
+                Assert.Single(handler.Requests, request => request.Route == "create").Text,
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Single(handler.Requests);
+            Assert.Contains("no business partner named \"Nod Rally services\"", run.Stderr, StringComparison.Ordinal);
+            Assert.Contains("xbox xbl business-partner list --seller-id 1234567", run.Stderr, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

@@ -86,7 +86,7 @@ internal static class FeedbackCommandFactory
                     // Wide enough for every label with two cells after it, so the rows line up.
                     LabelWidth = rows.Select(row => row.Label.ToPlainText().Length + 1).Append(GridLayout.Steps.LabelWidth).Max(),
                 };
-                ResultWriter.WriteTerminal(new StatusGrid(rows, layout).ToRenderable(ResultWriter.Unicode(Console.Out)), Console.Out);
+                ResultWriter.WriteRows(rows, Console.Out, layout);
 
                 var log = StepLog.Start(layout);
                 log.Write(StatusRow.Warning("Privacy", "GitHub issues are public"));

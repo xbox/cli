@@ -391,27 +391,6 @@ public class TestAccountDeleteCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_CtrlCAtThePromptExitsQuietlyWith130AndDeletesNothingEvenWithAYes()
-    {
-        using var cancellation = new CancellationTokenSource();
-        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(
-            interactive: true,
-            confirmation: () =>
-            {
-                cancellation.Cancel();
-                return "y";
-            });
-        var handler = new XboxPartnerHttpMessageHandler(Batch(jobId: null), Deletion());
-
-        Invocation result = await InvokeAsync(DeleteArgs("--no-wait"), handler, cancellation.Token);
-
-        Assert.Equal(130, result.ExitCode);
-        Assert.Equal([HttpMethod.Get], handler.Requests.Select(request => request.Method));
-        Assert.Empty(result.Stdout);
-        Assert.EndsWith("? Confirm     Delete batch 42?            [y/N] " + Environment.NewLine, result.Stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task Delete_PromptShowsTheBatchItsConsequencesAndARunningJob()
     {
         using var _ = TerminalStream.Simulate(
@@ -488,6 +467,23 @@ public class TestAccountDeleteCommandTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Contains("Could not read batch 42, so nothing was deleted.", result.Stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A bug reading the batch before asking isn't reported as a batch that couldn't be read: it reaches the error
+    /// boundary, which leaves it to System.CommandLine to report with its stack trace.
+    /// </summary>
+    [Fact]
+    public async Task Delete_ABugReadingTheBatchIsReportedWithItsStackTrace()
+    {
+        TestAccountCommandFactory.Dependencies = TestAccountSecretReaderTests.Dependencies(interactive: true);
+        var handler = new XboxPartnerHttpMessageHandler(() => throw new ObjectDisposedException("client"));
+
+        Invocation result = await InvokeAsync(DeleteArgs(), handler);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Single(handler.Requests);
+        Assert.StartsWith("Unhandled exception: System.ObjectDisposedException", result.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -36,3 +36,7 @@ If you belong to several sellers and one is missing, see
 By default, `seller list` shows each seller's name and seller ID. `--output json` writes a JSON
 object with a `sellers` array. `seller list` accepts `--output table`, with `SELLER ID` and `NAME`
 columns. A failure exits `1` with the error on stderr.
+
+If your account doesn't belong to any seller, `seller list` either fails with exit `1` and an error
+that says where to start, or returns an empty list, exits `0`, and writes where to start on stderr.
+See [How commands use saved values](context.md#how-commands-use-saved-values).

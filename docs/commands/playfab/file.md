@@ -14,11 +14,11 @@ xbox playfab file <command> [flags]
 Name the entity whose files to use with `--entity <type>/<id>`, such as
 `--entity title_player_account/TITLEPLAYER123`, or with `--entity title` for the title's own
 files. You can pass `--entity-type` and `--entity-id` instead, but not both forms. For a
-player, pass their title player account ID, not their master player account ID;
-[`playfab player account get`](player.md) returns it as
-`UserInfo.TitleInfo.TitlePlayerAccount.Id`.
+player, pass their title player account ID, not their master player account ID, or name the
+player with [`--player`](player.md#name-a-player-with---player), such as `--player PLAYER123` or
+`--player psn/1000000000000000001`.
 
-Every command needs an entity. PlayFab runs these commands as the title, which can read and
+Every command needs an entity or a player. PlayFab runs these commands as the title, which can read and
 change any player's files; see
 [How PlayFab authentication works](../../authentication.md#how-playfab-authentication-works).
 
@@ -34,6 +34,18 @@ change any player's files; see
 `playfab file list` shows each file's name, size, and when it was last modified.
 `--output json` writes the files' metadata as JSON, keyed by file name, and
 `--output table` shows `FILE NAME`, `LAST MODIFIED`, and `CHECKSUM`.
+
+The `DownloadUrl` values that `--output json` writes are shared access signature (SAS) URLs:
+anyone holding one can download the file for a limited time. The default output and table
+output omit these URLs.
+
+The raw [`playfab api`](api.md) response from
+[`/File/GetFiles`](https://learn.microsoft.com/rest/api/playfab/data/file/get-files) also
+contains download URLs.
+[`/File/InitiateFileUploads`](https://learn.microsoft.com/rest/api/playfab/data/file/initiate-file-uploads)
+returns `UploadUrl` values granting upload access for five minutes.
+`file download` and `file upload` use these URLs without printing them, including with
+`--verbose`.
 
 `upload`, `download`, and `delete` are file operations, like `cp` and `rm`. They write
 nothing to stdout, and report what they did on stderr:
@@ -60,7 +72,8 @@ xbox playfab file list --entity title_player_account/TITLEPLAYER123 --output tab
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--entity <type/id>` | Yes | The entity whose files to use, or `title`. |
+| `--entity <type/id>` | Yes, or `--player` | The entity whose files to use, or `title`. |
+| `--player <player>` | Yes, or `--entity` | The player whose files to use, by PlayFab ID, title player account, or platform ID. See [`--player`](player.md#name-a-player-with---player). |
 | `--name <name>` | Yes | Name of the file to download. |
 | `--dest <dest>` | No | Local path to write. Defaults to the file's name in the current directory. Pass it when that name isn't valid locally. `-` for stdout isn't supported. |
 
@@ -82,14 +95,15 @@ $ xbox playfab file download --entity title_player_account/TITLEPLAYER123 --name
 
 | Option | Required | Description |
 | --- | --- | --- |
-| `--entity <type/id>` | Yes | The entity whose files to use, or `title`. |
+| `--entity <type/id>` | Yes, or `--player` | The entity whose files to use, or `title`. |
+| `--player <player>` | Yes, or `--entity` | The player whose files to use, by PlayFab ID, title player account, or platform ID. See [`--player`](player.md#name-a-player-with---player). |
 | `--file <file>` | Yes | Path to the local file to upload. `-` for stdin isn't supported. |
 | `--name <name>` | No | Name to store the file under. Defaults to the local file's name. |
 
 ```console
 $ xbox playfab file upload --entity title_player_account/TITLEPLAYER123 --file save.json --playfab-title-id ABC123
 · Source      D:\NodArena\save.json
-↑ Uploaded    save.json                   2048 bytes
+↑ Uploaded    save.json                   2,048 bytes
 ```
 
 ### If an upload fails
@@ -110,15 +124,17 @@ the game started.
 | Argument / option | Required | Description |
 | --- | --- | --- |
 | `<names...>` | Yes | One or more file names to delete. |
-| `--entity <type/id>` | Yes | The entity whose files to delete, or `title`. |
+| `--entity <type/id>` | Yes, or `--player` | The entity whose files to delete, or `title`. |
+| `--player <player>` | Yes, or `--entity` | The player whose files to delete, by PlayFab ID, title player account, or platform ID. See [`--player`](player.md#name-a-player-with---player). |
 | `--confirm`, `--yes`, `-y` | Outside an interactive terminal | Confirm the deletion. |
 
 ```bash
 xbox playfab file delete data.json --entity title_player_account/TITLEPLAYER123 --confirm --playfab-title-id ABC123
 ```
 
-With `--entity title`, `delete` deletes the title's own files, and you must name the title with
-`--playfab-title-id`; see
+Before it asks, `delete` names the title and whose files go. With `--entity title`, it deletes
+the title's own files. With `--entity title`, or a `--player` it looks up, such as
+`--player steam/76561190000000001`, you must name the title with `--playfab-title-id`; see
 [Values that don't come from the command line](../context.md#values-that-dont-come-from-the-command-line).
 
 ```bash

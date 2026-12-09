@@ -5,16 +5,15 @@ description: Which XBOX CLI commands only read, which ask before they change som
 
 # Safety and destructive operations
 
-The XBOX CLI acts with your permissions, often on production titles and sellers. This page covers
-which commands only read, which ask before they change something, the few that do something
-their names don't tell you, and what to do when a change's outcome is unknown. For setting up an AI
-agent and approving its changes, see [Using the XBOX CLI from agents](cli-for-agents.md).
+The XBOX CLI acts with your permissions, often on production titles and sellers. For setting up an
+AI agent and approving its changes, see [Using the XBOX CLI from agents](cli-for-agents.md).
 
 A command takes its title, seller, or sandbox from a flag, an `XBOX_` environment variable, or a
 value saved with `xbox context set`. A command that changes something names on stderr each
 value you didn't pass on its command line, and the game it finds for an XBOX title, so check
-them before a production change. See
-[Context](commands/context.md).
+them before a production change. A destructive operation whose target the title decides, such
+as `playfab file delete --entity title`, refuses a title you didn't pass. See
+[Context](commands/context.md#values-that-dont-come-from-the-command-line).
 
 ## What's read-only
 
@@ -36,7 +35,7 @@ without one, they refuse unless you pass `--confirm` (`--yes`, `-y`):
 | `playfab api /Admin/UpdatePolicy` with `"OverwritePolicy": true` in the body | Always. It also needs the title passed with `--playfab-title-id`. |
 | [`playfab service-principal revoke`](commands/playfab/service-principal.md) | Always. It refuses without `--confirm`, even in a terminal. |
 | [`playfab title-data delete`](commands/playfab/title-data.md), [`playfab player-data delete`](commands/playfab/player-data.md) | Always |
-| [`audience create`, `audience update`](commands/audience.md) | Always, except `audience update --dry-run`, which only reads. |
+| [`audience create`, `audience update`, `audience access-code request`](commands/audience.md) | Always, except `audience update --dry-run`, which only reads. |
 | [`game create`](commands/game.md) | Always |
 | [`playtest create`, `update`, `publish`, `delete`](commands/playtest.md) | Always |
 | [`sandbox create`](commands/sandbox.md) | Always |
@@ -47,7 +46,7 @@ without one, they refuse unless you pass `--confirm` (`--yes`, `-y`):
 | [`xbl relying-party create`](commands/xbl/relying-party.md) | Always |
 | [`xbl web-service delete`, `certificate create`](commands/xbl/web-service.md) | Always |
 | [`xbl config publish`](commands/xbl.md#config-publish) | To RETAIL, CERT, or CERT.DEBUG, with `--scope title` or `--scope account`, or from another sandbox. Never with `--validate-only`. |
-| [`xbl config save`, `xbl config restore`, `xbl config publish`](commands/xbl.md#title-targeting) by `--title-id` | When other titles share the configuration. `--allow-shared-configuration` gives that confirmation; `--confirm` doesn't. |
+| [`xbl config save`, `xbl config restore`, `xbl config publish`, `xbl achievement-image upload`](commands/xbl.md#title-targeting) by `--title-id` | When other titles share the configuration. `--allow-shared-configuration` gives that confirmation; `--confirm` doesn't. |
 | [`pc sandbox set`](commands/pc.md) | Always |
 
 Before a command asks, it shows what it changes as rows on stderr, such as where the change
@@ -115,7 +114,7 @@ The command says its outcome is unknown, as in this PlayFab error:
 
 | Commands | Exit code when the outcome is unknown |
 | --- | --- |
-| `audience create` and `update`, `game create`, `playtest create`, `update`, `publish`, and `delete`, `sandbox create`, `test-account batch create`, `update`, and `delete`, `xbl binding create` and `delete`, `xbl business-partner create` and `save`, `xbl achievement-image upload`, `xbl config save`, `restore`, and `publish`, `xbl global-storage upload` and `delete`, `xbl relying-party create` and `save`, and `xbl web-service create`, `update`, `delete`, and `certificate create` | `3` |
+| `audience create`, `update`, and `access-code request`, `game create`, `playtest create`, `update`, `publish`, and `delete`, `sandbox create`, `test-account batch create`, `update`, and `delete`, `xbl binding create` and `delete`, `xbl business-partner create` and `save`, `xbl achievement-image upload`, `xbl config save`, `restore`, and `publish`, `xbl global-storage upload` and `delete`, `xbl relying-party create` and `save`, and `xbl web-service create`, `update`, `delete`, and `certificate create` | `3` |
 | Other commands, including every `playfab` command | `1`. When PlayFab answered with an error, stderr ends with an `Outcome` row that says so, or, with `--output json` or `json-compact`, PlayFab's error JSON on stderr has an `outcomeUnknown` field. |
 
 Read the affected state before running the change again. Commands outside `playfab` print a

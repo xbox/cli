@@ -93,29 +93,38 @@ don't take `--sandbox-id`. The `global-storage` commands take it the same way, a
 
 ### Title targeting
 
-`config list`, and `config status`, `config diff`, `config history`, `config download`, `config save`, `config restore`,
-and `config publish` with `--scope sandbox` or `--scope title`, the
-[`achievement-image`](xbl/achievement-image.md) `get`, `list`, and `download` commands, and the
-[`global-storage`](xbl/global-storage.md) commands, take the title's service configuration
-identifier (SCID)
-with `--scid`, or its XBOX title ID with `--title-id`, but not both. With neither, they use
-`XBOX_TITLE_ID` or the saved `title-id`; see [Context](context.md). `--scid` ignores both.
+These commands take a title's service configuration identifier (SCID) with `--scid`, or its XBOX
+title ID with `--title-id`:
+
+- `config list`
+- `config status`, `config diff`, `config download`, `config save`, `config restore`, and
+  `config publish`, with `--scope sandbox` or `--scope title`
+- `config history`, with `--scope sandbox`
+- The [`achievement-image`](xbl/achievement-image.md) commands
+- The [`global-storage`](xbl/global-storage.md) commands
+
+Passing both fails. When you pass neither `--scid` nor `--title-id`, they use `XBOX_TITLE_ID` or
+the saved `title-id`; see [Context](context.md). `--scid` ignores `XBOX_TITLE_ID` and the saved
+`title-id`.
+
+For these commands:
 
 - `--title-id` is hexadecimal, as [`game get`](game.md) shows it: `00000001` through
   `7FFFFFFF`, with an optional `0x` prefix.
 - Reads of a title bound to another title's configuration use the primary title's SCID.
-- `config save`, `config restore`, and `config publish` by a bound title's ID are refused, even with
-  `--validate-only` (`bound_title_requires_scid`). The error names the primary title and
-  SCID; rerun with that `--scid`. So are `global-storage upload` and `delete`, whose error
-  names the SCID to pass.
-- Saving, restoring, or publishing by `--title-id` to configuration that other titles are bound to
-  changes it for all of them. At a terminal, the CLI lists the bound titles and asks first;
-  without one, it fails. `--allow-shared-configuration` skips the question. A write by
-  `--scid` doesn't ask.
+- `config save`, `config restore`, and `config publish` by a bound title's ID are refused, even
+  with `--validate-only`, and so is `achievement-image upload` (`bound_title_requires_scid`). The
+  error names the primary title and SCID; rerun with that `--scid`. So are `global-storage upload`
+  and `delete`, whose error names the SCID to pass.
+- Saving, restoring, publishing, or uploading an achievement image by `--title-id` to
+  configuration that other titles are bound to changes it for all of them. At a terminal, the CLI
+  lists the bound titles and asks first; without one, it fails. `--allow-shared-configuration`
+  skips the question. A write by `--scid` doesn't ask.
 - `config save`, `config restore`, and `config publish` name the seller and SCID they used in a
   `Target` row of their result. The row is on stderr instead with `--output json` or `table`, or when
   the request fails, its outcome is unknown, or a publish's wait ends before the publish finishes.
-  `global-storage upload` and `delete` by `--title-id` name them on stderr before they send. Read
+  `global-storage upload` and `delete` by `--title-id` name them on stderr before they send, and
+  `achievement-image upload` by `--title-id` after it uploads. Read
   commands do with `--verbose`.
 
 These commands save a title ID, then use it to read, download, and validate that title's
@@ -144,7 +153,9 @@ A failed request writes its error to stderr, as [Exit codes](../commands.md#exit
 describes. When the service returns an error, stderr gets a row each for its title, its `Detail`,
 its HTTP `Status`, its `Code` when the response includes one, and its `Correlation ID`. With
 `--output json` or `json-compact`, it gets a JSON error instead, with `status`, `title`, `detail`,
-`code` when the response includes one, and `correlationId`. Other failures write their message
+`code` when the response includes one, and `correlationId`. When your account doesn't belong to a
+Partner Center seller, it also gets a `hint` that says where to start; see
+[How commands use saved values](context.md#how-commands-use-saved-values). Other failures write their message
 as rows, with the correlation ID when the request was sent, whatever `--output` is. Other lines,
 such as the command to check with, can come before or after the error. The exit codes are in the
 tables below. A 429 error says how long to wait, in a `Retry after` row or `retryAfterSeconds`;

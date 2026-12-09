@@ -22,13 +22,14 @@ start, or stop an experiment, call its API with [`playfab api`](api.md).
 | --- | --- |
 | `experiment list` | None. |
 | `experiment scorecard get` | `--experiment-id` (required). |
-| `experiment treatment get` | `--entity <type>/<id>`, such as `--entity title_player_account/TITLEPLAYER123`, or `--entity-type` with `--entity-id`. It has no default. For a player, pass their title player account ID, not their master player account ID; [`playfab player account get`](player.md) returns it as `UserInfo.TitleInfo.TitlePlayerAccount.Id`. |
+| `experiment treatment get` | `--entity <type>/<id>`, such as `--entity title_player_account/TITLEPLAYER123`, or `--entity-type` with `--entity-id`. It has no default. For a player, pass their title player account ID, not their master player account ID, or name the player with [`--player`](player.md#name-a-player-with---player). |
 | `experiment exclusion-group list` | None. |
 
 ```bash
 xbox playfab experiment list --playfab-title-id ABC123
 xbox playfab experiment scorecard get --experiment-id 11111111-2222-3333-4444-555555555555 --playfab-title-id ABC123
 xbox playfab experiment treatment get --entity title_player_account/TITLEPLAYER123 --playfab-title-id ABC123
+xbox playfab experiment treatment get --player xbox/2533274900000001 --playfab-title-id ABC123
 xbox playfab experiment exclusion-group list --playfab-title-id ABC123
 ```
 

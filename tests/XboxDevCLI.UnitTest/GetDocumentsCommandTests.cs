@@ -286,7 +286,7 @@ public class GetDocumentsCommandTests
             using var client = CreateClient(new MockHttpMessageHandler(response));
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            using var _ = TerminalStream.Simulate(new TerminalCapabilities(IsTerminal: true, Color: false, Live: false, Unicode: true, Width: 100));
+            using var _ = TestEnvironment.SimulateTerminal();
 
             int exitCode = await GetDocumentsCommandFactory.RunAsync(
                 client,

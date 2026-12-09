@@ -159,7 +159,7 @@ public class CommandLifecycleTests
             .Order(StringComparer.Ordinal)
             .ToArray();
         Assert.Equal(
-            ["cloudscript", "experiment", "group", "mps",             "player", "privacy", "service-principal"],
+            ["cloudscript", "experiment", "group", "matchmaking", "mps", "player", "privacy", "service-principal"],
             experimental);
 
         using var playFabHelp = new StringWriter();
@@ -173,17 +173,34 @@ public class CommandLifecycleTests
                 .Single(line => line.TrimStart().StartsWith(family.Name + ":", StringComparison.Ordinal));
             Assert.Equal(isExperimental, familyRow.EndsWith("[Experimental]", StringComparison.Ordinal));
 
-            foreach (var command in SelfAndDescendants(family))
+            foreach (var (command, underExperimental) in SelfAndDescendants(family, isExperimental))
             {
                 using var output = new StringWriter();
                 CommandHelpWriter.Write(output, root, command, "xbox", width: 400);
                 Assert.True(
-                    isExperimental == output.ToString().Contains("EXPERIMENTAL" + Environment.NewLine, StringComparison.Ordinal),
-                    $"Help for '{command.Name}' under '{family.Name}' should{(isExperimental ? "" : " not")} be labeled Experimental.");
+                    underExperimental == output.ToString().Contains("EXPERIMENTAL" + Environment.NewLine, StringComparison.Ordinal),
+                    $"Help for '{command.Name}' under '{family.Name}' should{(underExperimental ? "" : " not")} be labeled Experimental.");
             }
         }
     }
 
-    private static IEnumerable<Command> SelfAndDescendants(Command command) =>
-        command.Subcommands.SelectMany(SelfAndDescendants).Prepend(command);
+    [Fact]
+    public void EconomyRegistration_LabelsOnlyTheCatalogGroupExperimental()
+    {
+        var economy = Program.BuildRootCommand().Subcommands.Single(command => command.Name == "playfab")
+            .Subcommands.Single(command => command.Name == "economy");
+
+        var experimental = economy.Subcommands
+            .Where(group => CommandMetadataRegistry.GetMetadata(group).Stage == CommandStage.Experimental)
+            .Select(group => group.Name);
+
+        Assert.Equal(["catalog"], experimental);
+    }
+
+    private static IEnumerable<(Command Command, bool UnderExperimental)> SelfAndDescendants(Command command, bool underExperimental)
+    {
+        underExperimental |= CommandMetadataRegistry.GetMetadata(command).Stage == CommandStage.Experimental;
+        return command.Subcommands.SelectMany(child => SelfAndDescendants(child, underExperimental))
+            .Prepend((command, underExperimental));
+    }
 }

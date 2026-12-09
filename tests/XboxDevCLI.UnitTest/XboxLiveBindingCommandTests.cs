@@ -1,15 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using System.CommandLine;
 using System.Net;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
-using XboxDevCLI.CommandLine;
 using XboxDevCLI.Commands;
 using XboxDevCLI.Presentation;
-using XboxDevCLI.Services;
-using XboxDevCLI.Terminal;
 using Xunit;
 
 namespace XboxDevCLI.UnitTest;
@@ -83,7 +78,7 @@ public class XboxLiveBindingCommandTests
     public async Task Create_WithoutATerminal_ShowsTheBindAndIsRefusedUnlessConfirmed()
     {
         var handler = Handler();
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
 
         var result = await InvokeAsync(handler, "create", "--store-id", Store, "--primary-title-id", "1234ABCD");
 
@@ -91,7 +86,7 @@ public class XboxLiveBindingCommandTests
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "✓ Game        9N0000000000",
                 "✓ Primary     1234ABCD                    The game uses 1234ABCD's XBOX services configuration, and",
                 "                                          you change and publish it there",
@@ -107,7 +102,7 @@ public class XboxLiveBindingCommandTests
     public async Task Delete_WithoutATerminal_ShowsTheUnbindAndIsRefusedUnlessConfirmed()
     {
         var handler = Handler();
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
 
         var result = await InvokeAsync(handler, "delete", "--store-id", Store);
 
@@ -115,7 +110,7 @@ public class XboxLiveBindingCommandTests
         Assert.Empty(handler.Requests);
         Assert.Empty(result.Stdout);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "✓ Game        9N0000000000",
                 "! Unbind      Its own configuration       As it was before the bind, without the changes made while",
                 "                                          it was bound",
@@ -137,7 +132,7 @@ public class XboxLiveBindingCommandTests
             (_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => true });
         TextReader originalIn = Console.In;
         Console.SetIn(new StringReader(answer + Environment.NewLine));
-        Run result;
+        XboxLiveWebServiceCommandTests.Run result;
         try
         {
             result = await InvokeAsync(
@@ -168,7 +163,7 @@ public class XboxLiveBindingCommandTests
     [Fact]
     public async Task GetAndCreate_ByDefault_ShowTheBindingAndWhetherTheGameIsBound()
     {
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
 
         var get = await InvokeAsync(
             Handler(Response(Binding("1234ABCD", "Success", bound: ["9N0000000001"]))), "get", "--store-id", Store);
@@ -178,7 +173,7 @@ public class XboxLiveBindingCommandTests
 
         Assert.Equal(0, get.ExitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "Game         9N0000000000",
                 "Title ID     12345678",
                 "Bound to     1234ABCD",
@@ -187,7 +182,7 @@ public class XboxLiveBindingCommandTests
             get.Stdout);
         Assert.Equal(0, create.ExitCode);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "● Bound       9N0000000000                to 1234ABCD",
                 "  Title ID    12345678",
                 "  Bound to    1234ABCD",
@@ -206,7 +201,7 @@ public class XboxLiveBindingCommandTests
         TextReader originalIn = Console.In;
         var reader = new CtrlCReader(cancellation);
         Console.SetIn(reader);
-        Run result;
+        XboxLiveWebServiceCommandTests.Run result;
         try
         {
             result = await InvokeAsync(
@@ -318,7 +313,7 @@ public class XboxLiveBindingCommandTests
     [Fact]
     public async Task Delete_NoWait_ShowsTheUnbindAsStartedWhileTheGameIsStillBound()
     {
-        using var terminal = TerminalStream.Simulate(new TerminalCapabilities(true, false, false, true, 100));
+        using var terminal = TestEnvironment.SimulateTerminal();
         var handler = Handler(Response(Binding("1234ABCD", "Success"), HttpStatusCode.Accepted));
 
         var result = await InvokeAsync(handler, "delete", "--store-id", Store, "--no-wait", "--confirm");
@@ -326,7 +321,7 @@ public class XboxLiveBindingCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Single(handler.Requests);
         Assert.Equal(
-            Lines(
+            StepRowText.Lines(
                 "● Started     9N0000000000                Continues on the service",
                 "  Title ID    12345678",
                 "  Bound to    1234ABCD",
@@ -440,54 +435,21 @@ public class XboxLiveBindingCommandTests
 
     private static XboxPartnerHttpMessageHandler Handler(params HttpResponseMessage[] responses) => new(responses);
 
-    private static Task<Run> InvokeAsync(HttpMessageHandler handler, params string[] arguments) =>
+    private static Task<XboxLiveWebServiceCommandTests.Run> InvokeAsync(HttpMessageHandler handler, params string[] arguments) =>
         InvokeAsync(
             handler,
             new XboxPartnerJobDependencies((_, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow, TerminalPrompt.Default with { IsTerminal = () => false }),
             CancellationToken.None,
             arguments);
 
-    private static async Task<Run> InvokeAsync(
+    private static Task<XboxLiveWebServiceCommandTests.Run> InvokeAsync(
         HttpMessageHandler handler,
         XboxPartnerJobDependencies dependencies,
         CancellationToken cancellationToken,
-        params string[] arguments)
-    {
-        RootCommand root = Program.BuildRootCommand();
-        Command xbl = root.Subcommands.Single(command => command.Name == "xbl");
-        xbl.Subcommands.Remove(xbl.Subcommands.Single(command => command.Name == "binding"));
-        xbl.Subcommands.Add(XboxLiveBindingCommandFactory.Create(dependencies));
-        CommandErrorBoundary.Install(root);
-
-        TextWriter originalOut = Console.Out;
-        TextWriter originalError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        using var httpClient = new HttpClient(handler, disposeHandler: false);
-        Console.SetOut(stdout);
-        Console.SetError(stderr);
-        Program.XboxPartnerClientFactory = _ => new XboxPartnerClient(
-            new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["XboxPartner:BaseUrl"] = "https://gateway.example" })
-                .Build(),
-            httpClient,
-            () => Task.FromResult<string?>("caller-token"));
-        try
-        {
-            int exitCode = await root.Parse(["xbl", "binding", .. arguments], Program.NoResponseFileConfig)
-                .InvokeAsync(cancellationToken: cancellationToken);
-            return new Run(exitCode, stdout.ToString(), stderr.ToString());
-        }
-        finally
-        {
-            Program.XboxPartnerClientFactory = null;
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
-    }
-
-    private sealed record Run(int ExitCode, string Stdout, string Stderr);
-
-    private static string Lines(params string[] lines) =>
-        string.Concat(lines.Select(line => line + Environment.NewLine));
+        params string[] arguments) =>
+        XboxLiveWebServiceCommandTests.InvokeXblAsync(
+            handler,
+            [XboxLiveBindingCommandFactory.Create(dependencies)],
+            ["binding", .. arguments],
+            cancellationToken: cancellationToken);
 }

@@ -378,7 +378,7 @@ public class Program
         telemetry.ShowDisclosure(
             TelemetryDisclosure.GetDefaultStateDirectory(),
             Console.Error,
-            WelcomeExperience.SupportsColor(Console.IsErrorRedirected));
+            Terminal.TerminalStream.Stderr.Capabilities.Color);
 
     private static void EmitTelemetry(
         TelemetryService telemetry,
@@ -468,7 +468,7 @@ public class Program
         }
 
         var colorEnabled =
-            useColor ?? WelcomeExperience.SupportsColor(isErrorRedirected);
+            useColor ?? Terminal.TerminalStream.For(writer).Capabilities.Color;
         if (arguments.Count == 0)
         {
             return WelcomeExperience.WriteFocusedIfFirstRun(
@@ -560,6 +560,10 @@ public class Program
         rootCommand.Subcommands.Add((playtestCommandFactory ?? PlaytestCommandFactory.Create).Invoke()
             .WithMetadata(new CommandMetadata(Category: HelpCategory.Core)));
         rootCommand.Subcommands.Add(StoreListingCommandFactory.Create()
+            .WithMetadata(new CommandMetadata(
+                Category: HelpCategory.Core,
+                Stage: CommandStage.Experimental)));
+        rootCommand.Subcommands.Add(AgeRatingCommandFactory.Create()
             .WithMetadata(new CommandMetadata(
                 Category: HelpCategory.Core,
                 Stage: CommandStage.Experimental)));
@@ -794,7 +798,9 @@ public class Program
     /// </summary>
     /// <remarks>
     /// <c>fields</c> are request fields set by named options. They're added to the body's
-    /// top-level object; a body that already sets one of them is refused.
+    /// top-level object; a body that already sets one of them is refused. <c>resolveFields</c>,
+    /// when given, gets the client and the merged body, and returns the fields to send, such as a
+    /// build's ID for its name; it throws <see cref="RequestFieldException"/> when it can't.
     /// </remarks>
     /// <returns>0 on success; 1 on failure.</returns>
     internal static async Task<int> InvokeApiAsync(
@@ -803,9 +809,11 @@ public class Program
         string? body,
         string? bodyFile,
         CancellationToken cancellationToken,
-        IReadOnlyList<RequestField>? fields = null)
+        IReadOnlyList<RequestField>? fields = null,
+        Func<PlayFabApiClient, string, IReadOnlyList<RequestField>, CancellationToken, Task<IReadOnlyList<RequestField>>>? resolveFields = null)
     {
         var verbose = parseResult.GetValue(VerboseOption);
+        PlayFabApiClient? client = null;
 
         try
         {
@@ -820,11 +828,7 @@ public class Program
             if (bodyFile == "-" && DestructiveOperations.IsDestructive(apiPath)
                 && !parseResult.GetValue(ConfirmOption))
             {
-                Terminal.ErrorWriter.WriteMessage(
-                    $"'{apiPath}' is destructive and requires --confirm when --body-file - reads stdin.",
-                    Console.Error);
-                TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
-                return 1;
+                return RefuseUnconfirmedStdinBody(apiPath);
             }
 
             var maxRequestBodyBytes = GetMaxRequestBodyBytes(config);
@@ -848,11 +852,30 @@ public class Program
 
             if (fields is { Count: > 0 })
             {
-                var merged = MergeFieldsIntoBody(jsonBody, fields, bodyFile != null ? "--body-file" : "--body");
+                var bodyOption = bodyFile != null ? "--body-file" : "--body";
+                var merged = MergeFieldsIntoBody(jsonBody, fields, bodyOption);
                 if (merged.Error is not null)
                 {
                     Terminal.ErrorWriter.WriteMessage(merged.Error, Console.Error);
                     return 1;
+                }
+
+                if (resolveFields is not null)
+                {
+                    client = PlayFabCommandHelper.CreateClient(parseResult);
+                    try
+                    {
+                        fields = await resolveFields(client, merged.Body!, fields, cancellationToken);
+                    }
+                    catch (PlayFabApiException ex) when (ex.InnerException is OperationCanceledException
+                        && ex.HttpStatusCode is null or (>= 200 and < 300)
+                        && cancellationToken.IsCancellationRequested)
+                    {
+                        // The lookups only read, so Ctrl+C here reaches CommandErrorBoundary as a quiet 130,
+                        // unless the service had already refused the lookup.
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                    merged = MergeFieldsIntoBody(jsonBody, fields, bodyOption);
                 }
 
                 jsonBody = merged.Body!;
@@ -872,20 +895,21 @@ public class Program
                 // ContextResolver refuses a context-filled target before the body is read, so a
                 // policy overwrite that only the body asks for is refused here instead.
                 if (DestructiveOperations.OverwritesPolicy(apiPath, jsonBody)
-                    && parseResult.CommandResult.Command.Options.FirstOrDefault(
-                        option => option.Name == PlayFabTitleIdOption.Name) is { } titleOption
-                    && ContextResolver.DescribeImplicitTarget(
-                        parseResult, titleOption, apiPath, "OverwritePolicy in the body") is { } refusal)
+                    && ContextResolver.RefuseImplicitTitle(parseResult, apiPath, "OverwritePolicy in the body"))
                 {
-                    Terminal.ErrorWriter.WriteMessage(refusal, Console.Error);
-                    TelemetryRecorder.RecordError(TelemetryErrorTypes.Context);
                     return 1;
+                }
+
+                // Stdin held the body, so it can't also hold the answer to a prompt.
+                if (bodyFile == "-" && !parseResult.GetValue(ConfirmOption))
+                {
+                    return RefuseUnconfirmedStdinBody(apiPath);
                 }
 
                 confirmedDestructive = await ConfirmDestructiveOperationAsync(
                     parseResult,
                     apiPath,
-                    (fields ?? []).Select(field => (FieldLabel(field.Field), (string?)field.Value)),
+                    (fields ?? []).SelectMany(ConfirmationRows),
                     cancellationToken,
                     DestructiveOperations.OverwritesPolicy(apiPath, jsonBody) ? "Replace the API policy" : null);
                 if (!confirmedDestructive)
@@ -894,7 +918,7 @@ public class Program
                 }
             }
 
-            using var client = PlayFabCommandHelper.CreateClient(parseResult);
+            client ??= PlayFabCommandHelper.CreateClient(parseResult);
             var response = await client.CallApiAsync(apiPath, jsonBody, cancellationToken, confirmedDestructive);
             WriteVerbose(verbose, () => "Request succeeded.");
             PlayFabCommandHelper.WriteResponse(response, OutputOptions.From(parseResult), Console.Out, Console.Error);
@@ -905,6 +929,11 @@ public class Program
             Terminal.ErrorWriter.Write(ex, Console.Error);
             return 1;
         }
+        catch (RequestFieldException ex)
+        {
+            Terminal.ErrorWriter.WriteRows(ex.Rows, Console.Error);
+            return 1;
+        }
         catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex)
             || ex is ArgumentException { ParamName: "apiPath" } or DecoderFallbackException)
         {
@@ -913,13 +942,42 @@ public class Program
             Terminal.ErrorWriter.WriteMessage($"Request failed: {TerminalText.Message(ex.Message)}", Console.Error);
             return 1;
         }
+        finally
+        {
+            client?.Dispose();
+        }
+    }
+
+    private static int RefuseUnconfirmedStdinBody(string apiPath)
+    {
+        Terminal.ErrorWriter.WriteMessage(
+            $"'{apiPath}' is destructive and requires --confirm when --body-file - reads stdin.",
+            Console.Error);
+        TelemetryRecorder.RecordError(TelemetryErrorTypes.NotConfirmed);
+        return 1;
     }
 
     /// <summary>A request field set by a named option, such as <c>--build</c> setting <c>BuildId</c>.</summary>
     /// <param name="Option">The option's name, for errors.</param>
     /// <param name="Field">The top-level JSON field it sets.</param>
     /// <param name="Value">The value given.</param>
-    internal sealed record RequestField(string Option, string Field, string Value);
+    /// <param name="Name">The name a lookup found <paramref name="Value"/> by, such as a build's name.</param>
+    internal sealed record RequestField(string Option, string Field, string Value, string? Name = null);
+
+    /// <summary>
+    /// The rows a destructive command's question shows for <paramref name="field"/>: its name, when
+    /// it was looked up, as in <c>Build</c> before <c>Build ID</c>, and its value.
+    /// </summary>
+    private static IEnumerable<(string Label, string? Value)> ConfirmationRows(RequestField field)
+    {
+        var label = FieldLabel(field.Field);
+        if (field.Name is not null && label.EndsWith(" ID", StringComparison.Ordinal))
+        {
+            yield return (label[..^" ID".Length], field.Name);
+        }
+
+        yield return (label, field.Value);
+    }
 
     /// <summary>
     /// A request field's name as a label in sentence case, such as <c>Image name</c> for
@@ -1163,7 +1221,7 @@ public class Program
         log.Write(Terminal.StatusRow.Warning("Destructive", apiPath, "Can't be undone"));
         subject ??= DestructiveOperations.GetOperationName(apiPath);
         var question = string.IsNullOrWhiteSpace(titleId) ? $"{subject}?" : $"{subject} on {titleId}?";
-        return await log.ConfirmAsync(confirmed, prompt, question, cancellationToken, "Nothing was changed.", word: "yes")
+        return await log.ConfirmAsync(confirmed, prompt, question, cancellationToken, "Nothing was changed.", typed: true)
             .ConfigureAwait(false);
     }
 

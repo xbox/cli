@@ -24,6 +24,9 @@ Most commands on this page are Experimental, so their options and output might c
 - Permission to manage the game's packages in Partner Center. Without it, the `package` and
   `playtest` commands fail with 403 `package_permission_denied`. Ask a manager of your Partner
   Center account for it, or pass `--seller-id` if the game belongs to another seller.
+- Partner Center's customer groups Write permission for the seller, to create the audience in step
+  2, and Read, to add it to the playtest and publish it. Without Read, the `playtest` commands fail
+  with 403 `audience_permission_denied`.
 - Sign in with `xbox auth login`, and choose a seller, as in [Getting started](getting-started.md).
 
 A playtest runs in the RETAIL sandbox. If the build uses XBOX sign-in or other XBOX services,
@@ -70,42 +73,25 @@ Then check the package requirements in
 
 ## 2. Create an audience
 
-An audience decides who can install the playtest. Partner Center calls it a customer group. In
-Partner Center's **Apps and games** workspace, select **Customer groups**, then
-**Create new group**. Choose **Known user group**, add your testers, and save it.
-
-Or list your testers' email addresses in `testers.txt`, one per line, and create it with the
-Experimental [`audience create`](commands/audience.md#creating-an-audience) command:
+An audience decides who can install the playtest. List your testers' email addresses in `testers.txt`,
+one per line, and create the audience with the Experimental
+[`audience create`](commands/audience.md#creating-an-audience) command:
 
 ```bash
-xbox audience create --name "Nod Arena testers" --members-file testers.txt
+xbox audience create --name "Nod Arena testers" --player-title "Nod Arena alpha" --members-file testers.txt --seller-id 1234567
 ```
-
-Note the audience's `ID` for when you add it to the playtest.
 
 ## 3. Create the playtest
 
-If you created the audience with `audience create`, use the `ID` it printed. If you
-created the group in Partner Center, find its `AUDIENCE ID`:
+Create the playtest with the audience's ID in `--audience-id`. `audience create` printed it in step
+2, and `xbox audience list` shows it too:
 
 ```bash
-xbox audience list
-```
-
-If `xbox audience list` times out, a [known issue](known-issues.md#xbox-audience-list-can-time-out),
-leave out `--audience-id` when you create the playtest. Afterward, in Partner Center, open the
-playtest from the game's Playtest page under **Services**, choose the group from step 2, and save
-it without publishing.
-
-Create the playtest:
-
-```bash
-xbox playtest create --title-id 1234ABCD --name "Nod Arena playtest" --start 2026-12-01 --end 2026-12-15 --pc-package-id 11111111-2222-3333-4444-555555555555 --audience-id 1152921504606846976
+xbox playtest create --title-id 1234ABCD --name "Nod Arena playtest" --start 2026-12-01 --end 2026-12-15 --pc-package-id 11111111-2222-3333-4444-555555555555 --audience-id 22222222-3333-4444-5555-666666666666 --seller-id 1234567
 ```
 
 - `--pc-package-id` takes the package ID from step 1. Use `--console-package-id` for a console
   package.
-- `--audience-id` takes the audience's ID. Repeat it to add more audiences.
 - Testers can install the playtest from `--start` until `--end`. A date without a time means
   midnight UTC. To give a length instead of an end date, pass `--duration 2w` in place of `--end`.
 

@@ -126,10 +126,7 @@ internal static partial class TestAccountCommandFactory
                 result.AddError("--subscription must be Silver or Gold.");
             }
         });
-        var confirmOption = new Option<bool>("--confirm", "--yes", "-y")
-        {
-            Description = "Create without asking first.",
-        };
+        var confirmOption = XboxLiveCommandSupport.CreateConfirmOption("Create without asking first.");
         var noWaitOption = new Option<bool>("--no-wait")
         {
             Description = "Return once the service accepts the job.",
@@ -268,9 +265,7 @@ internal static partial class TestAccountCommandFactory
                         token,
                         prompt: $"Answer to \"{securityQuestion}\"").ConfigureAwait(false);
                 },
-                parseResult.GetResult(confirmOption) is { Implicit: false }
-                    ? parseResult.GetValue(confirmOption)
-                    : parseResult.GetValue(Program.ConfirmOption),
+                XboxLiveCommandSupport.IsConfirmed(parseResult, confirmOption),
                 parseResult.GetValue(noWaitOption),
                 ReadTimeout(parseResult, timeoutOption),
                 dependencies,
@@ -414,7 +409,8 @@ internal static partial class TestAccountCommandFactory
                 },
                 outcomeUnknown: exception => sentCorrelationId is not null && IsOutcomeUnknownOnceSent(exception)).ConfigureAwait(false);
         }
-        catch (Exception exception) when (sentCorrelationId is null)
+        catch (Exception exception) when (sentCorrelationId is null
+            && (exception is OperationCanceledException || CommandErrorBoundary.IsExpected(exception)))
         {
             if (exception is OperationCanceledException)
             {
@@ -458,7 +454,7 @@ internal static partial class TestAccountCommandFactory
             WriteFailure(stderr, $"Request failed: {exception.Message} The request did not reach the service.");
             return 1;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (sentCorrelationId is not null)
         {
             WriteFailure(stderr, exception switch
             {
@@ -529,7 +525,7 @@ internal static partial class TestAccountCommandFactory
             $"2. Run: {recovery.Build("batch", "list", "--mine", "--email-prefix", emailPrefix)}",
             $"   and look for a batch created at or after {started}.",
             "3. If that batch's jobId is set, follow it: " + recovery.Template(
-                "job", "wait", RecoveryCommands.JobIdPlaceholder, "--batch-id", RecoveryCommands.BatchIdPlaceholder),
+                "job", "wait", "--batch-id", RecoveryCommands.BatchIdPlaceholder),
             "   If its jobId is null, the job has stopped; inspect it: " +
                 recovery.Template("batch", "get", RecoveryCommands.BatchIdPlaceholder),
             "4. Create again only if no such batch exists."));
@@ -657,7 +653,6 @@ internal static partial class TestAccountCommandFactory
     private sealed class RecoveryCommands(ParseResult parseResult, long? sellerId)
     {
         /// <summary>Left unquoted so the reader sees what to substitute; nothing else is.</summary>
-        public const string JobIdPlaceholder = "<job-id>";
         public const string BatchIdPlaceholder = "<batch-id>";
 
         /// <summary>Builds a runnable command; every argument is quoted.</summary>
@@ -673,7 +668,7 @@ internal static partial class TestAccountCommandFactory
         {
             var parts = new List<string> { "test-account" };
             parts.AddRange(arguments.Select(argument =>
-                keepPlaceholders && argument is JobIdPlaceholder or BatchIdPlaceholder
+                keepPlaceholders && argument is BatchIdPlaceholder
                     ? argument
                     : ShellQuoting.Quote(argument)));
             if (sellerId is { } id)

@@ -83,18 +83,28 @@ internal static class BusinessPartnerCommandFactory
     private static Command CreateGet()
     {
         var seller = new XdtsSellerOption();
-        var id = CreateIdArgument();
+        var businessPartner = CreateBusinessPartnerArgument();
         var command = new Command("get", "Get one business partner");
-        command.Arguments.Add(id);
+        command.Arguments.Add(businessPartner);
         seller.AddTo(command);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            ReadAsync(
-                result,
-                seller,
-                "Reading the business partner",
-                async (client, sellerId) => (await client.GetBusinessPartnerAsync(
-                    sellerId, Guid.Parse(result.GetRequiredValue(id)), cancellationToken)).Body,
-                cancellationToken));
+            RunAsync(result, seller, async (client, sellerId) =>
+            {
+                if (await BusinessPartnerLookup.FindAsync(
+                    client, result, sellerId, result.GetRequiredValue(businessPartner), cancellationToken) is not { } target)
+                {
+                    return 1;
+                }
+
+                string body;
+                using (RequestProgress.Start("Reading the business partner"))
+                {
+                    body = (await client.GetBusinessPartnerAsync(sellerId, target.Id, cancellationToken)).Body;
+                }
+
+                Write(result, body);
+                return 0;
+            }, cancellationToken));
         return command.WithMetadata(new CommandMetadata(
             Safety: CommandSafety.ReadOnly,
             Details: ReadPermission,
@@ -103,6 +113,7 @@ internal static class BusinessPartnerCommandFactory
             Examples:
             [
                 new("Get a business partner", "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555"),
+                new("Get a business partner by its name", "xbox xbl business-partner get \"Nod Arena services\""),
                 new("Get it as a table", "xbox xbl business-partner get 11111111-2222-3333-4444-555555555555 --output table"),
             ],
             Terminal: XboxLiveTerminalViews.BusinessPartner,
@@ -193,19 +204,26 @@ internal static class BusinessPartnerCommandFactory
     private static Command CreateSave()
     {
         var seller = new XdtsSellerOption();
-        var id = CreateIdArgument();
+        var target = CreateBusinessPartnerArgument();
         var name = CreateNameOption("New name, the only setting a business partner can change.");
         var command = new Command("save", "Rename a business partner in the account's draft");
-        command.Arguments.Add(id);
+        command.Arguments.Add(target);
         seller.AddTo(command);
         command.Options.Add(name);
         command.SetAction((ParseResult result, CancellationToken cancellationToken) =>
-            RunAsync(result, seller, (client, sellerId) =>
+            RunAsync(result, seller, async (client, sellerId) =>
             {
-                Guid businessPartner = Guid.Parse(result.GetRequiredValue(id));
+                if (await BusinessPartnerLookup.FindAsync(
+                    client, result, sellerId, result.GetRequiredValue(target), cancellationToken) is not { } found)
+                {
+                    return 1;
+                }
+
+                BusinessPartnerLookup.WriteFound(found);
+                Guid businessPartner = found.Id;
                 var request = new XboxLiveUpdateBusinessPartnerRequest(
                     sellerId, businessPartner, result.GetRequiredValue(name).Trim());
-                return ChangeAsync(
+                return await ChangeAsync(
                     result,
                     new Change(
                         $"Saving business partner {businessPartner:D}",
@@ -228,6 +246,7 @@ internal static class BusinessPartnerCommandFactory
             Examples:
             [
                 new("Rename a business partner", "xbox xbl business-partner save 11111111-2222-3333-4444-555555555555 --name \"Nod Arena services\" --seller-id 1234567"),
+                new("Rename a business partner, finding it by its current name", "xbox xbl business-partner save \"Nod Arena services\" --name \"Nod Arena backend\" --seller-id 1234567"),
             ],
             ExitCodes:
             [
@@ -239,15 +258,14 @@ internal static class BusinessPartnerCommandFactory
             Table: RecordTable));
     }
 
-    private static Argument<string> CreateIdArgument()
+    private static Argument<string> CreateBusinessPartnerArgument()
     {
-        var id = new Argument<string>("business-partner-id")
+        var businessPartner = new Argument<string>("business-partner")
         {
-            Description = "ID of the business partner, as business-partner list shows it.",
+            Description = "ID or name of the business partner, as business-partner list shows it.",
         };
-        id.Validators.Add(ValidateGuid(value =>
-            $"Invalid business partner ID '{value}': it must be a GUID, such as 11111111-2222-3333-4444-555555555555."));
-        return id;
+        businessPartner.Validators.Add(BusinessPartnerLookup.ValidateNotEmpty("The business partner"));
+        return businessPartner;
     }
 
     private static Option<string> CreateNameOption(string description)

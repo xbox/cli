@@ -94,7 +94,7 @@ internal static class PlaytestTerminalViews
         TerminalValues.Read(playtest, "audiences.audienceIds") is { ValueKind: JsonValueKind.Array };
 
     private static bool HasWindow(JsonElement details) =>
-        String(details, "startDate") is not null || String(details, "endDate") is not null;
+        TerminalValues.String(details, "startDate") is not null || TerminalValues.String(details, "endDate") is not null;
 
     /// <summary>
     /// One of the playtests a name matched, from <c>playtest list</c>: its ID, then its status and window,
@@ -105,7 +105,7 @@ internal static class PlaytestTerminalViews
         TerminalValues.Text(playtest, "playtestId"),
         Line.Join(
         [
-            String(playtest, "name") is { } name && !string.Equals(name.Trim(), typed, StringComparison.Ordinal)
+            TerminalValues.String(playtest, "name") is { } name && !string.Equals(name.Trim(), typed, StringComparison.Ordinal)
                 ? TerminalValues.Text(playtest, "name")
                 : null,
             TerminalValues.Text(playtest, "status"),
@@ -121,13 +121,23 @@ internal static class PlaytestTerminalViews
     // A list shows the dates only, to fit; a playtest's own view shows the times too.
     private static (Line Range, Line Detail) Window(JsonElement details, bool times = true) =>
         HasWindow(details)
-            ? TerminalValues.DateRange(String(details, "startDate"), String(details, "endDate"), times)
+            ? TerminalValues.DateRange(TerminalValues.String(details, "startDate"), TerminalValues.String(details, "endDate"), times)
             : (TerminalValues.Missing, Line.Empty);
 
-    private static Line Audiences(JsonElement playtest) =>
-        TerminalValues.Read(playtest, "audiences.audienceIds") is { ValueKind: JsonValueKind.Array } ids
-            ? TerminalValues.Count(ids.GetArrayLength(), "audience")
-            : TerminalValues.Missing;
+    // Groups the service can't name, such as ones added in Partner Center, count toward the total
+    // and are noted apart, since audience list doesn't show them.
+    private static Line Audiences(JsonElement playtest)
+    {
+        if (TerminalValues.Read(playtest, "audiences.audienceIds") is not { ValueKind: JsonValueKind.Array } ids)
+        {
+            return TerminalValues.Missing;
+        }
+
+        var others = TerminalValues.Read(playtest, "audiences.otherAudienceCount") is { ValueKind: JsonValueKind.Number } other
+            && other.TryGetInt32(out var count) && count > 0 ? count : 0;
+        var total = TerminalValues.Count(ids.GetArrayLength() + others, "audience");
+        return others > 0 ? total.Then($" ({others} not in audience list)") : total;
+    }
 
     private static Line Packages(JsonElement playtest)
     {
@@ -139,7 +149,4 @@ internal static class PlaytestTerminalViews
 
         return Line.Join(packages.EnumerateArray().Select(package => (Line?)TerminalValues.Text(package, "platform")));
     }
-
-    private static string? String(JsonElement element, string property) =>
-        TerminalValues.Read(element, property) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 }

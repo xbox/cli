@@ -6,9 +6,16 @@ using Xunit;
 
 namespace XboxDevCLI.UnitTest;
 
-/// <summary>Reads the step rows a command writes to stderr, so a test can find a row by its cells.</summary>
+/// <summary>
+/// The text of the rows a command writes: reads the step rows on stderr, so a test can find a row
+/// by its cells, and builds the lines a test expects.
+/// </summary>
 internal static partial class StepRowText
 {
+    /// <summary><paramref name="lines"/>, each ending with a line break, as a command writes its rows.</summary>
+    internal static string Lines(params string[] lines) =>
+        string.Concat(lines.Select(line => line + Environment.NewLine));
+
     /// <summary>
     /// <paramref name="text"/> with each line's indentation removed and its columns separated by
     /// <c> | </c>, as in <c>✓ Publish | Started | job 11111111-2222-3333-4444-555555555555</c>.

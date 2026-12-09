@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
+using XboxDevCLI.Presentation;
 using XboxDevCLI.Services;
 using XboxDevCLI.Terminal;
 
@@ -33,20 +34,21 @@ internal static class AchievementImageCommandFactory
         JsonNamingPolicy.CamelCase.ConvertName(nameof(XboxLiveAchievementImageCollection.Images)),
         ImageColumns);
 
-    public static Command Create()
+    public static Command Create(TerminalPrompt? terminalPrompt = null)
     {
         var image = new Command("achievement-image", "Upload, get, list, and download registered achievement images");
-        image.Subcommands.Add(CreateUpload());
+        image.Subcommands.Add(CreateUpload(terminalPrompt ?? TerminalPrompt.Default));
         image.Subcommands.Add(CreateGet());
         image.Subcommands.Add(CreateList());
         image.Subcommands.Add(DownloadAchievementImagesCommandFactory.Create());
         return image;
     }
 
-    private static Command CreateUpload()
+    private static Command CreateUpload(TerminalPrompt prompt)
     {
         var sellerOption = new XdtsSellerOption();
-        var scidOption = CreateScidOption();
+        var target = new XboxLiveConfigurationTarget();
+        var allowSharedOption = XboxLiveConfigurationTarget.CreateAllowSharedConfigurationOption();
         var fileOption = new Option<string>("--file")
         {
             Description = ".png file, exactly 1920x1080 pixels and at most 20 MiB.",
@@ -60,7 +62,8 @@ internal static class AchievementImageCommandFactory
                 + "type, and URL. --output json writes the registered image, including iconImageId.",
             Examples:
             [
-                new("Upload an achievement image", "xbox xbl achievement-image upload --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --file achievement-1920x1080.png --seller-id 1234567"),
+                new("Upload an achievement image for a title", "xbox xbl achievement-image upload --title-id 1234ABCD --file achievement-1920x1080.png --seller-id 1234567"),
+                new("Upload an achievement image for a SCID", "xbox xbl achievement-image upload --scid aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee --file achievement-1920x1080.png --seller-id 1234567"),
             ],
             ExitCodes:
             [
@@ -71,38 +74,53 @@ internal static class AchievementImageCommandFactory
             Terminal: XboxLiveTerminalViews.ImageUploaded,
             Table: ImageRecordTable));
         sellerOption.AddTo(command);
-        command.Options.Add(scidOption);
+        target.AddTo(command);
         command.Options.Add(fileOption);
+        command.Options.Add(allowSharedOption);
         command.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
-            await InvokeAsync(
+        {
+            XboxLiveResolvedConfigurationTarget? resolved = null;
+            return await InvokeAsync(
                 parseResult,
                 sellerOption,
-                sellerId => Task.FromResult(
-                    new XboxLiveConfigurationTarget.SelectedTarget(sellerId, parseResult.GetValue(scidOption), null)),
-                (client, sellerId, scid, token) =>
-                    UploadAsync(client, sellerId, scid, parseResult.GetValue(fileOption)!, token),
+                sellerId => target.SelectAsync(parseResult, sellerId),
+                (client, selected, token) => UploadAsync(
+                    client, selected, parseResult.GetValue(fileOption)!, parseResult.GetValue(allowSharedOption),
+                    prompt, resolvedTarget => resolved = resolvedTarget, token),
                 action: "upload",
-                cancellationToken).ConfigureAwait(false));
+                cancellationToken,
+                resolvedTarget: () => resolved).ConfigureAwait(false);
+        });
         return command;
     }
 
-    private static async Task<XboxLiveAchievementImage> UploadAsync(
+    private static async Task<XboxLiveAchievementImage?> UploadAsync(
         XboxPartnerClient client,
-        long? sellerId,
-        Guid scid,
+        XboxLiveConfigurationTarget.SelectedTarget selected,
         string path,
+        bool allowSharedConfiguration,
+        TerminalPrompt prompt,
+        Action<XboxLiveResolvedConfigurationTarget> targetResolved,
         CancellationToken cancellationToken)
     {
-        using var progress = new AchievementImageUploadProgress(
-            Console.Error,
-            ProgressLine.StderrIsTerminal,
-            Path.GetFileName(path),
-            new FileInfo(path).Length);
-        using var blobClient = Program.AchievementImageUploadClientFactory?.Invoke()
-            ?? AchievementImageBlobUploader.CreateClient();
-        return await client.UploadAchievementImageAsync(
-            sellerId, scid, path, cancellationToken, blobClient,
-            progress.SetPhase, progress.ReportBytes).ConfigureAwait(false);
+        // A refusal at initialize uploaded nothing.
+        return await XboxLiveConfigurationTarget.SendConfirmingSharedConfigurationAsync(
+            allowSharedConfiguration, SendAsync, validateOnly: false, prompt, Console.Error, cancellationToken)
+            .ConfigureAwait(false);
+
+        async Task<XboxLiveAchievementImage> SendAsync(bool allowShared)
+        {
+            using var progress = new AchievementImageUploadProgress(
+                Console.Error,
+                ProgressLine.StderrIsTerminal,
+                Path.GetFileName(path),
+                new FileInfo(path).Length);
+            using var blobClient = Program.AchievementImageUploadClientFactory?.Invoke()
+                ?? AchievementImageBlobUploader.CreateClient();
+            return await client.UploadAchievementImageAsync(
+                selected.SellerId, selected.Scid, selected.TitleId, path, cancellationToken, blobClient,
+                progress.SetPhase, progress.ReportBytes, allowShared, targetResolved).ConfigureAwait(false);
+        }
     }
 
     private static Command CreateGet()
@@ -142,11 +160,12 @@ internal static class AchievementImageCommandFactory
                 parseResult,
                 sellerOption,
                 sellerId => target.SelectAsync(parseResult, sellerId),
-                async (client, sellerId, scid, token) =>
+                async (client, selected, token) =>
                 {
                     using var progress = RequestProgress.Start("Getting achievement image");
                     return await client.GetAchievementImageAsync(
-                        sellerId, scid, parseResult.GetValue(assetIdOption)!, token).ConfigureAwait(false);
+                        selected.SellerId, selected.Scid!.Value, parseResult.GetValue(assetIdOption)!, token)
+                        .ConfigureAwait(false);
                 },
                 action: "get",
                 cancellationToken).ConfigureAwait(false));
@@ -177,38 +196,15 @@ internal static class AchievementImageCommandFactory
                 parseResult,
                 sellerOption,
                 sellerId => target.SelectAsync(parseResult, sellerId),
-                async (client, sellerId, scid, token) =>
+                async (client, selected, token) =>
                 {
                     using var progress = ListProgress.Start("Reading achievement images");
-                    return await client.ListAchievementImagesAsync(sellerId, scid, token, progress.PageRead)
-                        .ConfigureAwait(false);
+                    return await client.ListAchievementImagesAsync(
+                        selected.SellerId, selected.Scid!.Value, token, progress.PageRead).ConfigureAwait(false);
                 },
                 action: "list",
                 cancellationToken).ConfigureAwait(false));
         return command;
-    }
-
-    /// <summary>
-    /// <c>upload</c>'s <c>--scid</c>. Titles bound to a title share its configuration and images, and an upload by
-    /// title ID couldn't be checked for them, so <c>upload</c> takes no title ID.
-    /// </summary>
-    private static Option<Guid> CreateScidOption()
-    {
-        var option = new Option<Guid>("--scid")
-        {
-            Description = "Service configuration ID (SCID) of the XBOX title, as xbox xbl config status --scope "
-                + "title shows it.",
-            Required = true,
-        };
-        option.Validators.Add(result =>
-        {
-            if (result.Tokens.Count > 0 &&
-                (!Guid.TryParse(result.Tokens[0].Value, out Guid value) || value == Guid.Empty))
-            {
-                result.AddError("--scid must be a non-empty GUID.");
-            }
-        });
-        return option;
     }
 
     /// <summary>
@@ -243,19 +239,23 @@ internal static class AchievementImageCommandFactory
         return resolved!.Scid;
     }
 
+    /// <summary>
+    /// Runs an achievement image request. A get or list by title ID first looks up the title's SCID. An upload sends
+    /// the title ID itself, and <paramref name="resolvedTarget"/> returns the configuration the service used.
+    /// </summary>
     private static async Task<int> InvokeAsync<TResult>(
         ParseResult parseResult,
         XdtsSellerOption sellerOption,
         Func<long?, Task<XboxLiveConfigurationTarget.SelectedTarget>> select,
-        Func<XboxPartnerClient, long?, Guid, CancellationToken, Task<TResult>> send,
+        Func<XboxPartnerClient, XboxLiveConfigurationTarget.SelectedTarget, CancellationToken, Task<TResult?>> send,
         string action,
-        CancellationToken cancellationToken)
-        where TResult : IXboxLiveAchievementImageResult
+        CancellationToken cancellationToken,
+        Func<XboxLiveResolvedConfigurationTarget?>? resolvedTarget = null)
+        where TResult : class, IXboxLiveAchievementImageResult
     {
         var output = OutputOptions.From(parseResult);
         long? sellerId = sellerOption.GetSellerId(parseResult);
         var selected = await select(sellerId);
-        Guid scid = Guid.Empty;
         try
         {
             var configuration = Program.GetConfiguration(parseResult);
@@ -265,7 +265,15 @@ internal static class AchievementImageCommandFactory
                     authenticationService: Program.GetAuthentication(parseResult))
                 : Program.XboxPartnerClientFactory(configuration);
             _ = XboxPartnerCommandSupport.ResolveBaseUrl(configuration);
-            scid = await ResolveScidAsync(parseResult, client, selected, cancellationToken).ConfigureAwait(false);
+            if (action != "upload")
+            {
+                selected = selected with
+                {
+                    Scid = await ResolveScidAsync(parseResult, client, selected, cancellationToken).ConfigureAwait(false),
+                    TitleId = null,
+                };
+            }
+
             string operation = action switch
             {
                 "upload" => "Uploading achievement image",
@@ -275,13 +283,23 @@ internal static class AchievementImageCommandFactory
             };
             Program.WriteVerbose(
                 parseResult.GetValue(Program.VerboseOption),
-                () => $"{operation} for SCID {scid:D}" +
+                () => $"{operation} for " +
+                    (selected.TitleId is { } title ? $"title {title}" : $"SCID {selected.Scid:D}") +
                     (sellerId is { } id ? $" (seller {id})" : string.Empty));
-            TResult result = await send(
-                client, sellerId, scid, cancellationToken)
-                .ConfigureAwait(false);
+            // An upload to shared configuration that wasn't confirmed has said why.
+            if (await send(client, selected, cancellationToken).ConfigureAwait(false) is not { } result)
+            {
+                return 1;
+            }
+
+            if (resolvedTarget?.Invoke() is { } resolved)
+            {
+                XboxLiveConfigurationTarget.WriteResolved(resolved, sellerId, Console.Error);
+            }
+
             if (output.IsTerminal)
             {
+                ResultWriter.SetApart(Console.Error);
                 ResultWriter.Write(FormatImageJson(result, compact: true), output, Console.Out, Console.Error, envelope: false);
                 return 0;
             }
@@ -321,7 +339,8 @@ internal static class AchievementImageCommandFactory
             log.Write(StatusRow.Warning(
                 "Upload", "Outcome unknown", "The service did not confirm image registration"));
             log.Note("Inspect registered image metadata and CDN image contents by running:");
-            log.Note(BuildRecoveryCommand(parseResult, scid, sellerId, ex.AssetId));
+            log.Note(BuildRecoveryCommand(
+                parseResult, resolvedTarget?.Invoke()?.Scid ?? selected.Scid!.Value, sellerId, ex.AssetId));
             log.Note("Use the existing asset ID if you find your image, or retry the upload.");
             log.Note("Each upload creates a separate image asset.");
             return XboxPartnerCommandSupport.OutcomeUnknownExitCode;

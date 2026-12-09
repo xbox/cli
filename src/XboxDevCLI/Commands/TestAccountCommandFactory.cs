@@ -6,6 +6,7 @@ using System.CommandLine.Parsing;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using XboxDevCLI.CommandLine;
 using XboxDevCLI.Output;
 using XboxDevCLI.Services;
@@ -243,9 +244,9 @@ internal static partial class TestAccountCommandFactory
                     Program.WriteVerbose(verbose, () => verboseMessage);
                     return await run(client, sellerId, Console.Out, Console.Error, output, token).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
+                catch (Exception ex) when (ConfigStatusCommandFactory.IsReadFailure(ex, cancellationToken))
                 {
-                    WriteFailure(Console.Error, $"Request failed: {ex.Message}", ex);
+                    WriteFailure(Console.Error, RequestFailure(ex), ex);
                     return 1;
                 }
             },
@@ -283,7 +284,7 @@ internal static partial class TestAccountCommandFactory
                 throw;
             }
         }
-        catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
+        catch (Exception ex) when (CommandErrorBoundary.IsExpected(ex))
         {
             WriteFailure(Console.Error, $"Request failed: {ex.Message}");
             return 1;
@@ -326,8 +327,7 @@ internal static partial class TestAccountCommandFactory
             ex => DescribeFailure(ex.StatusCode, ex.ResponseBody, TestAccountRequest.List),
             output,
             stdout,
-            stderr,
-            cancellationToken).ConfigureAwait(false);
+            stderr).ConfigureAwait(false);
         if (exitCode == 0 && bounded)
         {
             Steps(stderr).Note(
@@ -352,8 +352,7 @@ internal static partial class TestAccountCommandFactory
             ex => DescribeFailure(ex.StatusCode, ex.ResponseBody, TestAccountRequest.Get),
             output,
             stdout,
-            stderr,
-            cancellationToken);
+            stderr);
 
     private static async Task<int> RunAsync(
         Func<Task<string>> send,
@@ -361,8 +360,7 @@ internal static partial class TestAccountCommandFactory
         Func<XboxPartnerApiException, string?> describeFailure,
         OutputOptions output,
         TextWriter stdout,
-        TextWriter stderr,
-        CancellationToken cancellationToken)
+        TextWriter stderr)
     {
         try
         {
@@ -402,12 +400,14 @@ internal static partial class TestAccountCommandFactory
             WriteFailure(stderr, $"Request failed: {ex.Message}", correlationId: ex.CorrelationId);
             return 1;
         }
-        catch (Exception ex) when (!XboxPartnerCommandSupport.IsCallerCancellation(ex, cancellationToken))
-        {
-            WriteFailure(stderr, $"Request failed: {ex.Message}", ex);
-            return 1;
-        }
     }
+
+    /// <summary>
+    /// The message for a request that failed without an answer from the service. Its callers don't
+    /// catch the caller's cancellation, so a cancellation here is the client's timeout.
+    /// </summary>
+    private static string RequestFailure(Exception exception) =>
+        exception is OperationCanceledException ? "Request timed out." : $"Request failed: {exception.Message}";
 
     /// <summary>The steps, warnings, and guidance a test account command writes to <paramref name="stderr"/>.</summary>
     private static StepLog Steps(TextWriter stderr) => new(TerminalStream.For(stderr));
@@ -451,6 +451,54 @@ internal static partial class TestAccountCommandFactory
     /// <summary>The running job that keeps the service from accepting this change.</summary>
     private static StatusRow RunningJobRow(string jobId, string change) =>
         StatusRow.Warning("Job", Clean(jobId), $"Running; the service refuses the {change} until it stops");
+
+    /// <summary>
+    /// Writes a delete's or update's answer, <paramref name="response"/>, after the steps, with
+    /// <paramref name="state"/> in place of the service's when the CLI knows more than the answer did. Other
+    /// fields pass through as the service sent them. The terminal format's result says whether the change is
+    /// done, and is set apart from the steps by a blank line; in the other formats, a row saying
+    /// <paramref name="done"/> comes first once it is.
+    /// </summary>
+    private static void WriteChangeAfterSteps(
+        string response,
+        long batchId,
+        string? state,
+        string done,
+        Func<XboxPartnerTableFormatter.TestAccountTable> formatTable,
+        OutputOptions output,
+        TextWriter stdout,
+        TextWriter stderr,
+        TimeSpan? elapsed)
+    {
+        if (output.IsTerminal)
+        {
+            ResultWriter.SetApart(stderr);
+        }
+        else if (state is not null)
+        {
+            Steps(stderr).Write(StatusRow.Outcome(done, FormattableString.Invariant($"Batch {batchId}")));
+        }
+
+        if (output.TableView is not null)
+        {
+            var table = formatTable();
+            stdout.WriteLine(table.Text);
+            foreach (string note in table.Notes)
+            {
+                stderr.WriteLine(note);
+            }
+
+            return;
+        }
+
+        if (state is not null && JsonNode.Parse(response) is JsonObject json)
+        {
+            json["state"] = state;
+            response = json.ToJsonString();
+        }
+
+        ResultWriter.Write(response, output, stdout, stderr, envelope: false, elapsed: elapsed);
+    }
 
     /// <summary>
     /// Writes a failure the error formatter described, <paramref name="formatted"/>, as a row naming

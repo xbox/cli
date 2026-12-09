@@ -26,15 +26,19 @@ internal sealed record TerminalCapabilities(bool IsTerminal, bool Color, bool Li
     /// Decides what a stream can show. A redirected stream gets the same layout with no color or
     /// animation. A terminal gets color unless <c>NO_COLOR</c> is set, <c>CLICOLOR</c> is
     /// <c>0</c>, or <c>TERM</c> is <c>dumb</c>, and animation unless <c>TERM</c> is <c>dumb</c>.
+    /// A terminal that would show escape codes as text, such as a Windows console that can't
+    /// interpret them, keeps its width and glyphs but gets neither; <paramref name="interpretsEscapes"/>
+    /// says whether the terminal interprets them.
     /// </summary>
-    internal static TerminalCapabilities Detect(bool isRedirected, bool unicode, Func<int> width)
+    internal static TerminalCapabilities Detect(bool isRedirected, bool unicode, Func<int> width, Func<bool> interpretsEscapes)
     {
-        if (isRedirected || !Environment.UserInteractive)
+        if (isRedirected)
         {
             return Redirected with { Unicode = unicode };
         }
 
         var dumb = string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase);
+        var escapes = interpretsEscapes();
         int? columns;
         try
         {
@@ -47,8 +51,8 @@ internal sealed record TerminalCapabilities(bool IsTerminal, bool Color, bool Li
 
         return new TerminalCapabilities(
             IsTerminal: true,
-            Color: WelcomeExperience.SupportsColor(isRedirected: false),
-            Live: !dumb,
+            Color: escapes && WelcomeExperience.EnvironmentAllowsColor(),
+            Live: escapes && !dumb,
             Unicode: unicode,
             Width: columns);
     }
@@ -118,9 +122,6 @@ internal sealed partial class TerminalStream
 
     internal bool Unicode => Capabilities.Unicode;
 
-    /// <summary>Standard output.</summary>
-    internal static TerminalStream Stdout => For(System.Console.Out);
-
     /// <summary>Standard error.</summary>
     internal static TerminalStream Stderr => For(System.Console.Error);
 
@@ -139,11 +140,13 @@ internal sealed partial class TerminalStream
         }
 
         var unicode = UnicodeSupported(writer, isStdout || isStderr);
-        var capabilities = isStdout
-            ? TerminalCapabilities.Detect(System.Console.IsOutputRedirected, unicode, () => System.Console.WindowWidth)
-            : isStderr
-                ? TerminalCapabilities.Detect(System.Console.IsErrorRedirected, unicode, () => System.Console.WindowWidth)
-                : TerminalCapabilities.Redirected with { Unicode = unicode };
+        var capabilities = isStdout || isStderr
+            ? TerminalCapabilities.Detect(
+                !Environment.UserInteractive || (isStdout ? System.Console.IsOutputRedirected : System.Console.IsErrorRedirected),
+                unicode,
+                () => System.Console.WindowWidth,
+                () => WindowsConsole.InterpretsEscapes(stderr: !isStdout))
+            : TerminalCapabilities.Redirected with { Unicode = unicode };
         return new TerminalStream(writer, capabilities);
     }
 
@@ -193,23 +196,19 @@ internal sealed partial class TerminalStream
         return text.EndsWith('\n') ? text : text + Environment.NewLine;
     }
 
-    /// <summary><paramref name="line"/> as this stream would show it, on one line whatever its width.</summary>
-    internal string RenderWhole(Line line)
-    {
-        using var buffer = new StringWriter();
-        CreateConsole(buffer, Capabilities with { Width = RedirectedWidth }).Write(line.ToRenderable(Unicode));
-        return TrailingSpace().Replace(buffer.ToString(), match => match.Value.Contains('\u001b') ? "\u001b[0m" : string.Empty);
-    }
+    /// <summary>
+    /// <paramref name="line"/> as this stream would show it, on one line whatever its width, without
+    /// a line break.
+    /// </summary>
+    internal string RenderWhole(Line line) =>
+        new TerminalStream(TextWriter.Null, Capabilities with { Width = null }).Render(line.ToRenderable(Unicode)).TrimEnd('\r', '\n');
 
     /// <summary>
     /// <paramref name="line"/> as text with its styles' escape codes, for output written outside
     /// a <see cref="TerminalStream"/> that has already decided to use color, such as Help.
     /// </summary>
-    internal static string Ansi(Line line)
-    {
-        var stream = new TerminalStream(TextWriter.Null, new TerminalCapabilities(true, true, false, true, null));
-        return stream.Render(line.ToRenderable(unicode: true)).TrimEnd('\r', '\n');
-    }
+    internal static string Ansi(Line line) =>
+        new TerminalStream(TextWriter.Null, new TerminalCapabilities(true, true, false, true, null)).RenderWhole(line);
 
     /// <summary>
     /// An example command as Help and the welcome show it: <c>$ xbox ...</c>, with the <c>$</c>
@@ -219,7 +218,7 @@ internal sealed partial class TerminalStream
         color ? $"{Ansi(Line.Styled("$", StyleNames.CommandPrompt))} {command}" : $"$ {command}";
 
     /// <summary>Writes <paramref name="line"/> and a line break.</summary>
-    internal void WriteLine(Line line) => Write(line.ToRenderable(Unicode).AsLine());
+    internal void WriteLine(Line line) => Write(new Rows(line.ToRenderable(Unicode)));
 
     /// <summary>Writes a blank line.</summary>
     internal void WriteLine() => Write(Environment.NewLine);
@@ -236,15 +235,10 @@ internal sealed partial class TerminalStream
         var encoding = isConsole ? ConsoleEncoding() : writer.Encoding;
         return encoding.GetString(encoding.GetBytes("✓·→●↓↑✗⠋")) == "✓·→●↓↑✗⠋";
     }
-
-    private sealed class Restore(Action restore) : IDisposable
-    {
-        public void Dispose() => restore();
-    }
 }
 
-internal static class RenderableExtensions
+/// <summary>Puts something back as it was when disposed, such as a terminal's mode.</summary>
+internal sealed class Restore(Action restore) : IDisposable
 {
-    /// <summary>The renderable followed by a line break.</summary>
-    internal static IRenderable AsLine(this IRenderable renderable) => new Rows(renderable);
+    public void Dispose() => restore();
 }

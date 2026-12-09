@@ -58,8 +58,7 @@ internal static partial class PlaytestCommandFactory
 
             _playtests ??= await ReadAsync(cancellationToken);
             var matches = _playtests
-                .Where(playtest => string.Equals(
-                    ReadString(playtest, "name")?.Trim(), target, StringComparison.OrdinalIgnoreCase))
+                .Where(playtest => NameMatch.Is(XboxPartnerCommandSupport.ReadString(playtest, "name"), target))
                 .ToList();
             if (matches.Count != 1)
             {
@@ -67,8 +66,9 @@ internal static partial class PlaytestCommandFactory
             }
 
             // The ID goes into the request's path, so it must be one.
-            return ReadString(matches[0], "playtestId") is { } id && IsPlaytestId(id)
-                ? new PlaytestTarget(id, ReadString(matches[0], "name"))
+            var id = XboxPartnerCommandSupport.ReadString(matches[0], "playtestId");
+            return IsPlaytestId(id)
+                ? new PlaytestTarget(id, XboxPartnerCommandSupport.ReadString(matches[0], "name"))
                 : throw new InvalidOperationException(
                     $"The playtest named \"{XboxPartnerCommandSupport.ForTerminal(target)}\" was listed without a valid ID.");
         }
@@ -95,38 +95,15 @@ internal static partial class PlaytestCommandFactory
         }
     }
 
-    private static string? ReadString(JsonElement element, string property) =>
-        element.ValueKind == JsonValueKind.Object
-        && element.TryGetProperty(property, out var value)
-        && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
     /// <summary>A name that matched no playtest of the game, or more than one.</summary>
-    private sealed class PlaytestNameException(string name, IReadOnlyList<JsonElement> matches)
-        : Exception(matches.Count == 0
-            ? $"The game has no playtest named \"{name}\"."
-            : $"{matches.Count} playtests of the game are named \"{name}\".")
+    private sealed class PlaytestNameException(string name, IReadOnlyList<JsonElement> matches) : Exception
     {
         /// <summary>
         /// The failure as rows: that nothing has the name, with <paramref name="listCommand"/> to see what
         /// does, or that several playtests have it, with a row for each.
         /// </summary>
-        public IEnumerable<StatusRow> Rows(string listCommand)
-        {
-            var quoted = $"\"{XboxPartnerCommandSupport.ForTerminal(name)}\"";
-            if (matches.Count == 0)
-            {
-                return ErrorWriter.MessageRows(
-                    $"The game has no playtest named {quoted}. To see its playtests, run: {listCommand}");
-            }
-
-            return
-            [
-                .. ErrorWriter.MessageRows(
-                    $"{matches.Count} playtests are named {quoted}. Pass the ID of the playtest you want."),
-                .. matches.Select(match => PlaytestTerminalViews.Match(match, name)),
-            ];
-        }
+        public IEnumerable<StatusRow> Rows(string listCommand) =>
+            NameMatch.FailureRows(
+                "game", "playtest", name, matches.Count, listCommand, matches.Select(match => PlaytestTerminalViews.Match(match, name)));
     }
 }
